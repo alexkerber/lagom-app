@@ -39,12 +39,15 @@ every agent can be turned against the user, and limits what a turned agent can d
 - A Read agent has no acting command. No message it reads can change that, because the level
   belongs to its token and the app checks it on every request.
 - Sending mail and changing a calendar event need a click by a person in the app. This is on by
-  default. The approval covers everything that leaves, as shown.
+  default. The approval covers everything that leaves, as shown, except drafts: a Triage agent's
+  draft syncs to the account's Drafts folder on the server without a click.
 - The socket has no command that changes levels, tokens or settings, and none that approves a
   confirmation. Only the Settings page does that.
-- Agents never delete for good. Triage can move a mail to Trash. It cannot empty Trash.
+- Agents never delete mail for good. Triage can move a mail to Trash. It cannot empty Trash.
+  The one exception is a draft the same agent created: `draft delete` removes it, not to Trash.
 - Agents get plain text, never HTML. Reading triggers no remote content.
-- Write commands are rate-limited, and every call is logged.
+- Write commands are rate-limited, and every call is logged. A call whose account is removed
+  while it runs leaves no row.
 
 Limits that stay:
 
@@ -209,7 +212,7 @@ Use the `thread` column with `lagom thread <id>`.
   Archive, Trash or Drafts folder, as it does for a person.
 - `availability` is free and busy time from synced events. The sync window is 7 days back and 60
   days ahead; outside it the answer is `unsupported`.
-- Not available to agents: empty Trash, delete for good, unsubscribe, account and sign-in
+- Not available to agents: empty Trash, delete mail for good, unsubscribe, account and sign-in
   commands, settings.
 
 ## 6. Protocol
