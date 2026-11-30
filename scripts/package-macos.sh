@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build a universal (Apple Silicon + Intel) lagom.app, sign it, notarize and staple it, and pack it
-# in a .dmg. Usage: scripts/package-macos.sh [version] [--build-only|--sign-only]
+# in a .dmg. Usage: scripts/package-macos.sh [version [--build-only|--sign-only]]
 # (version without the "v", e.g. 1.2.3). --build-only stops at the unsigned target/macos/lagom.app;
 # --sign-only signs that app, packs, notarizes and staples the dmg, and runs no cargo or git.
 # Signing: LAGOM_SIGN_IDENTITY (default "Developer ID Application"); "-" signs ad hoc, which also
@@ -15,7 +15,7 @@ cd -- "$repo"
 version=${1:-0.1.0}
 mode=${2-}
 if [[ ! $mode =~ ^(--build-only|--sign-only)?$ || $# -gt 2 ]]; then
-    echo "Usage: $0 [version] [--build-only|--sign-only]" >&2
+    echo "Usage: $0 [version [--build-only|--sign-only]]" >&2
     exit 2
 fi
 if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then

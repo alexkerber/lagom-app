@@ -148,7 +148,7 @@ jobs:
         with:
           name: macos-app
           path: ${{ runner.temp }}/in
-      # Before any credential is on this runner. The hash comes from the build job.
+      # Before any step gets a credential. The hash comes from the build job.
       - name: Unpack the app
         env:
           SHA256: ${{ needs.build.outputs.sha256 }}
@@ -191,7 +191,8 @@ jobs:
           SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           [[ $SIGNED == 1 ]] || export LAGOM_SIGN_IDENTITY=-
-          dmg=$(scripts/package-macos.sh "$VERSION" --sign-only | tail -1)
+          # tee: the notarytool verdict stays in the log.
+          dmg=$(scripts/package-macos.sh "$VERSION" --sign-only | tee /dev/stderr | tail -1)
           {
             echo "dmg=$(basename "$dmg")"
             echo "path=$dmg"

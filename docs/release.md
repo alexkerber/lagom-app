@@ -56,7 +56,8 @@ Signing and upload secrets live in the GitHub environment `release`, not in the 
 - The environment's deployment policy admits only tags that match `v*`. A job with
   `environment: release` on a branch or a pull request stops at the gate and gets no secret.
 - A tag ruleset lets only repository admins create, update or delete `v*` tags. So only an admin
-  starts a run that reaches the secrets.
+  chooses the code that reaches the secrets. Anyone with write access can still start a
+  `workflow_dispatch` on an existing `v*` tag: it runs that tag's code again.
 - A job that holds a release credential runs no cargo, no rustup, no build script and no code from
   an artifact. It runs on a fresh GitHub-hosted runner, checks out `github.sha` and checks each
   artifact against a hash from the job that made it. A compromised Rust dependency then runs code
@@ -84,28 +85,30 @@ Workflow: `.github/workflows/package-macos.yml`. Script: `scripts/package-macos.
 
 - The dmg holds one universal app (Apple Silicon and Intel), built with `lipo`. Minimum macOS 13.
 - Tags `v*`: build, sign with the Developer ID, notarize, staple and upload to the draft release.
-- Pull requests that change packaging: build an ad-hoc signed dmg as a workflow artifact.
+- Pull requests that change packaging: a dmg with an ad-hoc signed app, as a workflow artifact.
+  The dmg itself is unsigned.
 - `workflow_dispatch` on a branch: as a pull request, with the version `0.0.0-dev.<sha>`. It never
-  signs: the keys are in the `release` environment, which admits only `v*` tags. On a `v*` tag it
-  runs as a tag push.
-- When the environment lacks `MACOS_CERTIFICATE_P12` or `APPLE_NOTARY_KEY`, a tag run attaches an
-  ad-hoc signed dmg and warns. Gatekeeper blocks that dmg on other Macs. Use it only for tests.
+  uses the Developer ID: the keys are in the `release` environment, which admits only `v*` tags. On
+  a `v*` tag it runs as a tag push.
+- When the environment lacks `MACOS_CERTIFICATE_P12` or `APPLE_NOTARY_KEY`, a tag run attaches a dmg
+  with an ad-hoc signed app and warns. Gatekeeper blocks it on other Macs. Use it only for tests.
 - No entitlements file. The app is not sandboxed, and the hardened runtime allows the network,
   keychain, notifications and WKWebView.
 
 CI jobs. No job that runs cargo, a build script or code from an artifact gets a release credential
 or a write token:
 
-| Job       | Runs                                                                                                                                                                                                                                                                         | Secrets                               |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| `build`   | cargo, `package-macos.sh --build-only`: the unsigned universal `lagom.app`. Uploads it as a tar, with its SHA-256 as a job output.                                                                                                                                           | `LAGOM_OAUTH_ENV` (a build input)     |
-| `check`   | Not `v*` tags. A fresh runner, a sparse checkout of this commit. `unpack-macos-app.sh`, then `package-macos.sh --sign-only` ad hoc. The dmg is a workflow artifact.                                                                                                          | None                                  |
-| `sign`    | `environment: release`, `v*` tags only. As `check`: `unpack-macos-app.sh` checks the hash and the entries before any key is on the runner. Then `--sign-only` signs with the Developer ID, packs, notarizes and staples. No cargo, no rustup, nothing from the tar runs. | `MACOS_*`, `APPLE_NOTARY_*`           |
-| `release` | `v*` tags after `sign`. No environment. Checks the dmg hash from `sign` and attaches it to the draft.                                                                                                                                                                         | `GITHUB_TOKEN` with `contents: write` |
+| Job       | Runs                                                                                                                                                                                                                                                                | Secrets                               |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `build`   | cargo, `package-macos.sh --build-only`: the unsigned universal `lagom.app`. Uploads it as a tar, with its SHA-256 as a job output.                                                                                                                                  | `LAGOM_OAUTH_ENV` (a build input)     |
+| `check`   | Not `v*` tags. A fresh runner, a sparse checkout of this commit. `unpack-macos-app.sh`, then `package-macos.sh --sign-only` ad hoc. The dmg is a workflow artifact.                                                                                                 | None                                  |
+| `sign`    | `environment: release`, `v*` tags only. As `check`: `unpack-macos-app.sh` checks the hash and the entries before any step gets a key. Then `--sign-only` signs with the Developer ID, packs, notarizes and staples. No cargo, no rustup, nothing from the tar runs. | `MACOS_*`, `APPLE_NOTARY_*`           |
+| `release` | `v*` tags after `sign`. No environment. Checks the dmg hash from `sign` and attaches it to the draft.                                                                                                                                                               | `GITHUB_TOKEN` with `contents: write` |
 
 `unpack-macos-app.sh` allows only the files that `--build-only` writes, as plain files and folders.
 Tested locally 2026-11-30 with test tars: a wrong or malformed hash, a symbolic link, a hard link,
-an extra file and a path outside `lagom.app` each stop it. Not verified: a tag run.
+an extra or a missing file and a path outside `lagom.app` each stop it. An app from
+`--build-only` passes, and `--sign-only` makes an ad-hoc dmg from it. Not verified: a tag run.
 
 Local release from a Mac with the Developer ID in the login keychain:
 
@@ -125,14 +128,14 @@ notarization. Notarization uses the keychain profile `lagom-notary` unless `LAGO
 `LAGOM_OAUTH_ENV` is a repository secret. All others are secrets of the `release` environment (see
 [Release credentials](#release-credentials-the-release-environment)).
 
-| Secret                       | Content                                                                                                                                            |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MACOS_CERTIFICATE_P12`      | Base64 of the "Developer ID Application" certificate and private key, exported as .p12                                                             |
-| `MACOS_CERTIFICATE_PASSWORD` | The .p12 export password                                                                                                                           |
-| `APPLE_NOTARY_KEY`           | The full text of the App Store Connect API key file `AuthKey_<id>.p8`                                                                              |
-| `APPLE_NOTARY_KEY_ID`        | The API key ID (10 characters)                                                                                                                     |
-| `APPLE_NOTARY_ISSUER_ID`     | The issuer ID (a UUID) from the same App Store Connect page                                                                                        |
-| `LAGOM_OAUTH_ENV`            | The full text of `.env.oauth` (Google and Microsoft client IDs). Optional; without it OAuth sign-in is off. Linux uses the same secret.             |
+| Secret                       | Content                                                                                                                                 |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `MACOS_CERTIFICATE_P12`      | Base64 of the "Developer ID Application" certificate and private key, exported as .p12                                                  |
+| `MACOS_CERTIFICATE_PASSWORD` | The .p12 export password                                                                                                                |
+| `APPLE_NOTARY_KEY`           | The full text of the App Store Connect API key file `AuthKey_<id>.p8`                                                                   |
+| `APPLE_NOTARY_KEY_ID`        | The API key ID (10 characters)                                                                                                          |
+| `APPLE_NOTARY_ISSUER_ID`     | The issuer ID (a UUID) from the same App Store Connect page                                                                             |
+| `LAGOM_OAUTH_ENV`            | The full text of `.env.oauth` (Google and Microsoft client IDs). Optional; without it OAuth sign-in is off. Linux uses the same secret. |
 
 ### Human steps for macOS (once)
 
@@ -187,20 +190,20 @@ Workflow: `.github/workflows/package-windows.yml`. Script: `scripts/package-wind
 CI jobs. No job that runs cargo, a build script or code from an artifact gets a release credential
 or a write token:
 
-| Job       | Runs                                                                                                                                                                                                                                                        | Secrets                                                      |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `build`   | cargo, `package-windows.ps1 -BuildOnly`. Uploads `lagom.exe`, with its SHA-256 as a job output.                                                                                                                                                             | `LAGOM_GOOGLE_*`, `LAGOM_MICROSOFT_CLIENT_ID` (build inputs) |
-| `check`   | Not `v*` tags. A fresh runner, a sparse checkout of this commit. Checks the hash, then `package-windows.ps1 -PackageOnly` without a certificate. The installer is a workflow artifact.                                                                       | None                                                         |
+| Job       | Runs                                                                                                                                                                                                                                                      | Secrets                                                      |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `build`   | cargo, `package-windows.ps1 -BuildOnly`. Uploads `lagom.exe`, with its SHA-256 as a job output.                                                                                                                                                           | `LAGOM_GOOGLE_*`, `LAGOM_MICROSOFT_CLIENT_ID` (build inputs) |
+| `check`   | Not `v*` tags. A fresh runner, a sparse checkout of this commit. Checks the hash, then `package-windows.ps1 -PackageOnly` without a certificate. The installer is a workflow artifact.                                                                    | None                                                         |
 | `sign`    | `environment: release`, `v*` tags only. As `check`, with the certificate: Inno Setup packs `lagom.exe`, and signtool signs it, the uninstaller and the installer. Checks the Authenticode signature. No cargo, no rustup, nothing from the artifact runs. | `WINDOWS_CERTIFICATE*`                                       |
-| `release` | `v*` tags after `sign`. No environment. Checks the installer hash from `sign` and attaches it to the draft.                                                                                                                                                 | `GITHUB_TOKEN` with `contents: write`                        |
+| `release` | `v*` tags after `sign`. No environment. Checks the installer hash from `sign` and attaches it to the draft.                                                                                                                                               | `GITHUB_TOKEN` with `contents: write`                        |
 
 `scripts/package-windows.ps1 [version]` builds and packs in one go. `-BuildOnly` stops at
 `target\release\lagom.exe`. `-PackageOnly` packs that exe and runs no cargo. Not verified: a tag run.
 
-| Secret                                                                              | Content                                                                    |
-| ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `WINDOWS_CERTIFICATE`                                                               | Base64 of the code signing .pfx. A secret of the `release` environment.    |
-| `WINDOWS_CERTIFICATE_PASSWORD`                                                      | The .pfx password. A secret of the `release` environment.                  |
+| Secret                                                                              | Content                                                                            |
+| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `WINDOWS_CERTIFICATE`                                                               | Base64 of the code signing .pfx. A secret of the `release` environment.            |
+| `WINDOWS_CERTIFICATE_PASSWORD`                                                      | The .pfx password. A secret of the `release` environment.                          |
 | `LAGOM_GOOGLE_CLIENT_ID`, `LAGOM_GOOGLE_CLIENT_SECRET`, `LAGOM_MICROSOFT_CLIENT_ID` | Sign-in client IDs, build inputs. Repository secrets. Without them sign-in is off. |
 
 - Human step: get a code signing service. Azure Trusted Signing (Artifact Signing) is the cheapest

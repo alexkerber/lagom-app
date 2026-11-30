@@ -27,4 +27,6 @@ rm -rf target/macos
 mkdir -p target/macos
 tar -xf "$tar" -C target/macos
 [[ -z $(find target/macos ! -type f ! -type d) && -z $(find target/macos -type f -links +1) ]] || fail "holds links or special files"
-[[ -f target/macos/lagom.app/Contents/MacOS/lagom && -f target/macos/lagom.app/Contents/Info.plist ]] || fail "lacks the executable or Info.plist"
+for file in Info.plist MacOS/lagom Resources/AppIcon.icns Resources/Assets.car; do
+    [[ -f target/macos/lagom.app/Contents/$file ]] || fail "lacks Contents/$file"
+done
