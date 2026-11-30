@@ -286,11 +286,12 @@ pub(super) fn dispatch(
                 };
                 for id in ids {
                     let (revision, agent) = store.agent_draft_meta(&a, &id)?;
-                    let (to, subject) = store.agent_draft_head(&id)?;
-                    let mut value = json!({"id":ObjectId::Draft(a.clone(),id.clone()).encode(),"account":a,"agent":agent,"subject":clean(&subject),"to":clean(&to)});
+                    // Only show decodes the whole draft; a list reads two fields in SQLite.
+                    let shown = if cmd == "draft.show" { Some(store.draft(&id).map_err(error)?) } else { None };
+                    let (to, subject) = match &shown { Some(d) => (d.to.clone(), d.subject.clone()), None => store.agent_draft_head(&id)? };
+                    let mut value = json!({"id":ObjectId::Draft(a.clone(),id).encode(),"account":a,"agent":agent,"subject":clean(&subject),"to":clean(&to)});
                     if agent.as_deref() == Some(who.agent_id()) { value["revision"] = json!(revision); }
-                    if cmd == "draft.show" {
-                        let d = store.draft(&id).map_err(error)?;
+                    if let Some(d) = shown {
                         value["cc"] = json!(clean(&d.cc));
                         value["bcc"] = json!(clean(&d.bcc));
                         let end = d.text.char_indices().nth(100_000).map(|(i, _)| i);

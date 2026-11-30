@@ -974,6 +974,14 @@ fn draft_create_stops_at_the_agent_draft_cap() {
     assert_eq!(f.store.drafts().unwrap().len(), lagom_core::agent::MAX_AGENT_DRAFTS as usize);
     let edited = f.write("draft.edit", json!({"id":first["result"]["id"],"revision":first["result"]["revision"],"body":"still editable"}));
     assert_eq!(edited["ok"], true);
+    // Seeded past the cap, even a plain edit is refused and rolls back.
+    f.store.save_draft(&lagom_core::outbox::Draft { id: "over".into(), account: f.account.id.clone(), ..Default::default() }).unwrap();
+    db.execute("INSERT INTO agent_drafts VALUES('over',?)", params![f.agent]).unwrap();
+    let refused = f.write("draft.edit", json!({"id":first["result"]["id"],"revision":edited["result"]["revision"],"body":"lost"}));
+    assert_eq!(refused["error"]["code"], "too_large");
+    let ObjectId::Draft(_, raw) = ObjectId::decode(first["result"]["id"].as_str().unwrap()).unwrap() else { panic!() };
+    assert_eq!(f.store.draft(&raw).unwrap().text, "still editable");
+    assert_eq!(json!(f.store.draft_revision(&raw).unwrap()), edited["result"]["revision"]);
     let listing = response(f.start("draft.list", json!({})));
     let listed = &listing["result"]["drafts"];
     assert!(listed.as_array().unwrap().iter().any(|d| d["subject"] == "kept" && d["to"] == "a@example.com"));
