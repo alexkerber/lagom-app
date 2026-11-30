@@ -33,11 +33,13 @@ struct Notice {
 
 fn notice(messages: &[MessageSummary]) -> Option<Notice> {
     let first = messages.first()?;
+    // D-Bus strings may not hold NUL; no backend needs other control characters in sender or subject.
+    let plain = |s: &str| s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>();
     Some(Notice {
         title: if messages.len() == 1 {
-            if first.from_name.is_empty() { first.from_address.clone() } else { first.from_name.clone() }
+            plain(if first.from_name.is_empty() { &first.from_address } else { &first.from_name })
         } else { "lagom".into() },
-        body: if messages.len() == 1 { first.subject.clone() } else { format!("{} new messages", messages.len()) },
+        body: if messages.len() == 1 { plain(&first.subject) } else { format!("{} new messages", messages.len()) },
         target: Target { account: first.account.clone(), message: (messages.len() == 1).then_some(first.id) },
     })
 }
@@ -270,5 +272,14 @@ mod tests {
         assert_eq!(batch.target, Target { account: "fixture".into(), message: None });
         let bytes = serde_json::to_string(&single.target).unwrap();
         assert_eq!(serde_json::from_str::<Target>(&bytes).unwrap(), single.target);
+    }
+
+    #[test]
+    fn control_characters_never_reach_a_backend() {
+        let mut m = message(11);
+        m.from_name = "Evil\0 Sender\u{1b}".into();
+        m.subject = "Re:\0 hi\r\nthere".into();
+        let n = notice(&[m]).unwrap();
+        assert_eq!((n.title.as_str(), n.body.as_str()), ("Evil  Sender ", "Re:  hi  there"));
     }
 }

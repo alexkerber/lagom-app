@@ -2680,7 +2680,8 @@ fn reading_view(
                     .font_weight(FontWeight::SEMIBOLD).child(initials.to_uppercase()))
                 .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(2.))
                     .child(div().font_weight(FontWeight::SEMIBOLD).one_line().child(m.from.clone()))
-                    .child(div().id(("sender-address", id)).text_size(px(size::SMALL)).text_color(t.ink2).one_line()
+                    .child(div().id(("sender-address", id)).text_size(px(size::SMALL)).text_color(t.ink2)
+                        // Wraps, so a long lookalike address still shows its real domain at the end.
                         .debug_selector({ let address = address.clone(); move || format!("sender-address-{address}") })
                         .child(address.clone()).tooltip(move |_, cx| cx.new(|_| Tip(theme, address.clone())).into()))
                     .child(div().flex().gap(px(3.)).text_size(px(size::SMALL)).text_color(t.ink2)
