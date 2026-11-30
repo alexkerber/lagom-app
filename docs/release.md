@@ -90,8 +90,13 @@ Workflow: `.github/workflows/package-macos.yml`. Script: `scripts/package-macos.
 - `workflow_dispatch` on a branch: as a pull request, with the version `0.0.0-dev.<sha>`. It never
   uses the Developer ID: the keys are in the `release` environment, which admits only `v*` tags. On
   a `v*` tag it runs as a tag push.
-- When the environment lacks `MACOS_CERTIFICATE_P12` or `APPLE_NOTARY_KEY`, a tag run attaches a dmg
-  with an ad-hoc signed app and warns. Gatekeeper blocks it on other Macs. Use it only for tests.
+- When the environment lacks `MACOS_CERTIFICATE_P12` or `APPLE_NOTARY_KEY`, a tag run fails in `sign`
+  and attaches nothing. An ad-hoc release would not open on other Macs, and its new signature would
+  make the keychain ask about every saved password after an update.
+- Keychain prompts: the login keychain trusts the app by its designated requirement, which for a
+  Developer ID build is the identifier `app.lagommail.desktop` and team `3KFU9JQ5LH`. A Developer ID
+  update therefore reads the saved passwords without a prompt. Switching between an ad-hoc or Xcode
+  development build and a Developer ID build asks once per item.
 - No entitlements file. The app is not sandboxed, and the hardened runtime allows the network,
   keychain, notifications and WKWebView.
 

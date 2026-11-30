@@ -162,9 +162,11 @@ jobs:
           NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
         run: |
+          # An ad-hoc release would not open on another Mac, and its new signature would make the
+          # keychain ask about every saved password after an update.
           if [[ -z $P12 || -z $NOTARY_KEY ]]; then
-            echo '::warning::The release environment lacks MACOS_CERTIFICATE_P12 or APPLE_NOTARY_KEY: the dmg is signed ad hoc and not notarized.'
-            exit 0
+            echo '::error::The release environment lacks MACOS_CERTIFICATE_P12 or APPLE_NOTARY_KEY. A release must be Developer ID signed and notarized.'
+            exit 1
           fi
           keychain=$RUNNER_TEMP/lagom-signing.keychain-db
           keychain_password=$(uuidgen)
@@ -183,14 +185,11 @@ jobs:
             echo "LAGOM_NOTARY_KEY_ID=$NOTARY_KEY_ID"
             echo "LAGOM_NOTARY_ISSUER=$NOTARY_ISSUER"
           } >> "$GITHUB_ENV"
-          echo "signed=1" >> "$GITHUB_OUTPUT"
       - name: Sign, pack, notarize and staple
         id: package
         env:
           VERSION: ${{ needs.build.outputs.version }}
-          SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
-          [[ $SIGNED == 1 ]] || export LAGOM_SIGN_IDENTITY=-
           # tee: the notarytool verdict stays in the log.
           dmg=$(scripts/package-macos.sh "$VERSION" --sign-only | tee /dev/stderr | tail -1)
           {
