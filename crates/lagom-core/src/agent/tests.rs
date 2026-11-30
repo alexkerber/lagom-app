@@ -74,6 +74,29 @@ fn draft_list_keeps_creation_order_across_autosaves() {
 }
 
 #[test]
+fn agent_drafts_have_a_count_and_storage_cap() {
+    let (_dir, store, account, _) = setup();
+    let agent = store.create_agent("test","capped","local",false).unwrap();
+    let other = store.create_agent("test","other","local",false).unwrap();
+    let save = |id: &str, owner: &str, bytes: usize| {
+        let attachments = vec![crate::smtp::OutgoingAttachment { filename:"a".into(), mime_type:"text/plain".into(), data:vec![255; bytes] }];
+        store.save_draft(&crate::outbox::Draft { id:id.into(), account:account.id.clone(), to:"to@example.org".into(), subject:"s".into(), attachments, ..Default::default() }).unwrap();
+        store.db.execute("INSERT OR IGNORE INTO agent_drafts VALUES(?,?)", [id, owner]).unwrap();
+    };
+    for i in 0..super::MAX_AGENT_DRAFTS { save(&format!("d{i}"), &agent, 0); }
+    store.check_agent_drafts(&agent).unwrap();
+    save("over", &agent, 0);
+    assert_eq!(store.check_agent_drafts(&agent), Err(Code::TooLarge));
+    store.delete_draft("over").unwrap();
+    // Each byte 255 stores as four characters, so a quarter of the cap fills it.
+    save("big", &other, super::MAX_AGENT_DRAFT_BYTES as usize / 4);
+    assert_eq!(store.check_agent_drafts(&other), Err(Code::TooLarge));
+    store.check_agent_drafts(&agent).unwrap();
+    assert_eq!(store.agent_draft_head("big").unwrap(), ("to@example.org".into(), "s".into()));
+    assert_eq!(store.agent_draft_head("missing"), Err(Code::NotFound));
+}
+
+#[test]
 fn effective_intersects_live_matrices_and_token_scope() {
     let (_dir, s, a, _) = setup();
     let b = Account::new("b@example.org".into(), a.imap.clone(), a.smtp.clone()).unwrap();

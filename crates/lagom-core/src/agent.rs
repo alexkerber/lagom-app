@@ -14,6 +14,14 @@ use protocol::Code;
 use rusqlite::{OpenFlags, OptionalExtension};
 use std::path::Path;
 
+pub const MAX_AGENT_DRAFTS: i64 = 50;
+// Draft JSON stores each attachment byte as a number, about 3.6 bytes, so this holds about 100 MiB of attachments.
+#[cfg(not(test))]
+pub const MAX_AGENT_DRAFT_BYTES: i64 = 384 << 20;
+// Unit tests fill the cap without writing hundreds of MiB.
+#[cfg(test)]
+pub const MAX_AGENT_DRAFT_BYTES: i64 = 1 << 20;
+
 impl Store {
     pub fn agent_change<T>(&self, change: impl FnOnce() -> Result<T, audit::Failure>) -> Result<T, audit::Failure> {
         let tx = self.write_transaction()?;
@@ -36,6 +44,20 @@ impl Store {
     pub fn set_draft_agent(&self, draft: &str, who: &token::Identity) -> Result<(), Code> {
         self.db.execute("INSERT INTO agent_drafts VALUES(?,?)", [draft,who.agent_id()])?;
         Ok(())
+    }
+
+    /// Forwarded attachments live in draft JSON, so each agent's drafts have a count and a storage cap.
+    pub fn check_agent_drafts(&self, agent: &str) -> Result<(), Code> {
+        let (count, bytes): (i64, i64) = self.db.query_row("SELECT count(*),coalesce(sum(octet_length(d.content)),0)
+            FROM agent_drafts a JOIN drafts d ON d.id=a.draft WHERE a.agent=?", [agent], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        if count > MAX_AGENT_DRAFTS || bytes > MAX_AGENT_DRAFT_BYTES { return Err(Code::TooLarge); }
+        Ok(())
+    }
+
+    /// List fields come from SQLite, so attachment bytes never decode in Rust.
+    pub fn agent_draft_head(&self, id: &str) -> Result<(String, String), Code> {
+        self.db.query_row("SELECT json_extract(content,'$.to'),json_extract(content,'$.subject') FROM drafts WHERE id=?", [id],
+            |r| Ok((r.get(0)?, r.get(1)?))).optional()?.ok_or(Code::NotFound)
     }
 
     /// A request sees one snapshot of both authorization and mail.
