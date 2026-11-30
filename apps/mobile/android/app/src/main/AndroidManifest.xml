@@ -39,6 +39,8 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <!-- Notification taps only: other apps can't start it, so MainActivity trusts its message extras. -->
+        <activity-alias android:name=".OpenNotification" android:targetActivity=".MainActivity" android:exported="false" />
         <!-- The browser returns a Google or Microsoft sign-in here. The core takes only the pending sign-in's redirect and state. -->
         <activity android:name=".SignInRedirectActivity" android:exported="true" android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>

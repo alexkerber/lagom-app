@@ -16,6 +16,12 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 internal data class MailTarget(val account: String, val message: Long)
+
+/** The manifest's non-exported alias of MainActivity. The exported launcher path ignores the message extras. */
+internal const val NOTIFICATION_ENTRY = "app.lagommail.android.OpenNotification"
+internal fun notificationTarget(entry: String?, account: String?, message: Long?): MailTarget? =
+    if (entry == NOTIFICATION_ENTRY && account != null && message != null) MailTarget(account, message) else null
+
 internal data class MailNotice(val target: MailTarget, val title: String, val body: String)
 
 internal fun mailNotices(rows: List<MailRow>): List<MailNotice> = rows.groupBy { it.account }.toSortedMap().map { (account, mail) ->
@@ -35,7 +41,7 @@ class MailRefreshWorker(context: Context, parameters: WorkerParameters) : Corout
         manager.createNotificationChannel(NotificationChannel("new-mail", "New mail", NotificationManager.IMPORTANCE_DEFAULT))
         if (manager.areNotificationsEnabled()) for (notice in mailNotices(rows)) {
             currentCoroutineContext().ensureActive()
-            val intent = Intent(applicationContext, MainActivity::class.java)
+            val intent = Intent().setClassName(applicationContext, NOTIFICATION_ENTRY)
                 .setAction("app.lagommail.OPEN.${notice.target.account}")
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra("account", notice.target.account).putExtra("message", notice.target.message)

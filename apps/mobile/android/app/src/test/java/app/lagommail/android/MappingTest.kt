@@ -116,4 +116,20 @@ class MappingTest {
         assertFalse("a link's signature alone is no draft", sharedDraft("account", "me@example.test", empty, "\n\n-- \nTeam").hasContent)
         assertTrue(ComposeDraft(LocalDraft("id", "account", "", "", "", "", null, emptyList(), emptyList(), "b@example.test")).showBcc)
     }
+    @Test fun onlyTheNotificationAliasOpensAMessage() {
+        assertEquals(MailTarget("a", 7), notificationTarget(NOTIFICATION_ENTRY, "a", 7))
+        assertNull("the exported launcher", notificationTarget("app.lagommail.android.MainActivity", "a", 7))
+        assertNull(notificationTarget(null, "a", 7))
+        assertNull(notificationTarget(NOTIFICATION_ENTRY, null, 7))
+        assertNull(notificationTarget(NOTIFICATION_ENTRY, "a", null))
+    }
+    @Test fun sharesRefuseLagomsOwnProviderAlsoWithAUserPrefix() {
+        val own = "com.alexkerber.lagom.files"
+        assertTrue(shareableUri("content", "media", own))
+        assertTrue("another app's user-qualified provider", shareableUri("content", "10@media", own))
+        assertFalse(shareableUri("content", own, own))
+        assertFalse(shareableUri("content", "0@$own", own))
+        assertFalse(shareableUri("content", "1@0@$own", own))
+        assertFalse(shareableUri("file", null, own))
+    }
 }
