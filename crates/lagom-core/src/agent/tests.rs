@@ -83,10 +83,15 @@ fn agent_drafts_have_a_count_and_storage_cap() {
         store.save_draft(&crate::outbox::Draft { id:id.into(), account:account.id.clone(), to:"to@example.org".into(), subject:"s".into(), attachments, ..Default::default() }).unwrap();
         store.db.execute("INSERT OR IGNORE INTO agent_drafts VALUES(?,?)", [id, owner]).unwrap();
     };
-    for i in 0..super::MAX_AGENT_DRAFTS { save(&format!("d{i}"), &agent, 0); }
+    for i in 1..super::MAX_AGENT_DRAFTS { save(&format!("d{i}"), &agent, 0); }
+    // An unsent queued draft keeps its place, so Undo cannot restore past the cap.
+    store.db.execute("INSERT INTO outbox(id,account,content,raw,draft,ready_at,draft_agent) VALUES('queued',?1,'{}',x'','{}',0,?2)",
+        params![account.id, agent]).unwrap();
     store.check_agent_drafts(&agent).unwrap();
     save("over", &agent, 0);
     assert_eq!(store.check_agent_drafts(&agent), Err(Code::TooLarge));
+    store.db.execute("UPDATE outbox SET submitted=1", []).unwrap();
+    store.check_agent_drafts(&agent).unwrap();
     store.delete_draft("over").unwrap();
     // Each byte 255 stores as four characters, so a quarter of the cap fills it.
     save("big", &other, super::MAX_AGENT_DRAFT_BYTES as usize / 4);

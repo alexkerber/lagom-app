@@ -234,9 +234,9 @@ Both lines are JSON objects in UTF-8, ended by `\n`.
   Base64 downloads have a wire budget based on 76 encoded characters per line, CRLF and up to two padding characters.
   Dense wrapping can exceed this budget even when the decoded part fits. The app also checks the actual decoded size.
   Forwarded attachments share one 20 MiB budget measured after decoding.
-  Each agent owns at most 50 drafts, which together store at most 384 MiB locally.
+  Each agent owns at most 50 drafts, which together store at most 384 MiB locally. Its unsent queued drafts count too.
   A stored attachment takes about 3.6 bytes per byte, so this is about 100 MiB of attachments.
-  `draft create`, and `draft edit` with a forward, give `too_large` over either cap and change nothing.
+  `draft create` and `draft edit` give `too_large` over either cap and change nothing.
   A send accepts up to 100 recipients across To, Cc and Bcc.
   An event accepts up to 100 guests. Mail and event writes deduplicate by the whole case-insensitive address with its punycode domain, keeping the first occurrence.
   Recipients and guests with quoted or non-ASCII local parts give `invalid_request`.
@@ -378,7 +378,7 @@ Undo and revocation keep any newer Compose draft. Successful revocation cleanup 
 The `draft.send` row says `ok` when the mail is queued, before the Undo window and SMTP.
 Later outcomes of an agent send add `draft.send` rows in the same transaction as the outbox change:
 `undone` for Undo, `failed` for a refused send and `uncertain` when delivery is unknown, also after an interrupted send.
-A retry after a temporary failure adds no row. Delivery adds no row.
+A retry after a temporary failure or a sign-in stop adds no row. Delivery adds no row.
 Sending from Compose replaces an unclaimed, unsent agent message and audits `superseded` in the enqueue transaction.
 Reconnecting cannot release an old send. A message already submitted to SMTP stays submitted.
 
@@ -570,7 +570,7 @@ Tests that prove the required properties:
 |                              | f    | `lagom remote` with `SSH_CONNECTION` and `SSH_ORIGINAL_COMMAND` set: inside and outside the range. Shell characters, `--token` and `--agent` in both spellings, path flags and unknown subcommands are refused. A missing token file fails with `LAGOM_TOKEN` set. The line for `authorized_keys` parses back to the same agent, ranges and expiry. A removed agent's line reaches no newer agent.  |
 | Fixed errors                 | b    | Every error line matches the table in section 6. A forced internal error carries no path or SQL.                                                                                                                                                                                                                                                                                                    |
 | Audit                        | b, d | Each call, also a refused one, adds one row. A filter that holds a subject and a token leaves neither in the log. Revoke stops the next request. Undo, a refused send, an unknown delivery and an interrupted send of an agent's queued mail each add one `draft.send` row; a temporary failure adds none.                                                                                          |
-| Agent draft caps             | d    | The 51st agent draft gives `too_large` and stores nothing. A plain edit still works over the cap. The storage cap counts stored draft bytes per agent.                                                                                                                                                                                                                                              |
+| Agent draft caps             | d    | The 51st agent draft gives `too_large` and stores nothing. An edit at the count cap still works. An unsent queued draft counts; a submitted one does not.                                                                                                                                                                                                                                              |
 | Connect writes on click only | e    | With a temporary home: detection writes nothing; Connect writes only the listed files, the token file is 0600, and a `lagom` on `PATH` that the app did not link stays. The MCP entry starts with the agent's own identity. Disconnect removes what Connect wrote.                                                                                                                                  |
 
 ## 16. Deferred and open

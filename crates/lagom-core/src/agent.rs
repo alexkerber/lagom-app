@@ -47,9 +47,12 @@ impl Store {
     }
 
     /// Forwarded attachments live in draft JSON, so each agent's drafts have a count and a storage cap.
+    /// Unsent queued drafts count too, so Undo and revocation cannot restore past the cap.
     pub fn check_agent_drafts(&self, agent: &str) -> Result<(), Code> {
-        let (count, bytes): (i64, i64) = self.db.query_row("SELECT count(*),coalesce(sum(octet_length(d.content)),0)
-            FROM agent_drafts a JOIN drafts d ON d.id=a.draft WHERE a.agent=?", [agent], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let (count, bytes): (i64, i64) = self.db.query_row("SELECT count(*),coalesce(sum(n),0) FROM (
+            SELECT octet_length(d.content) n FROM agent_drafts a JOIN drafts d ON d.id=a.draft WHERE a.agent=?1
+            UNION ALL SELECT octet_length(draft) FROM outbox WHERE draft_agent=?1 AND submitted=0 AND draft IS NOT NULL)",
+            [agent], |r| Ok((r.get(0)?, r.get(1)?)))?;
         if count > MAX_AGENT_DRAFTS || bytes > MAX_AGENT_DRAFT_BYTES { return Err(Code::TooLarge); }
         Ok(())
     }
