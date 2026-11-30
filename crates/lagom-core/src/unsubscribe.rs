@@ -29,9 +29,14 @@ impl Unsubscribe {
         match self {
             Self::OneClick(_) => "lagom asks the list to remove you.".into(),
             // Address and subject come from the sender's header, so the person sees what goes where.
-            // Debug quoting escapes direction marks and other invisible characters in the subject.
+            // Controls, direction marks, line separators and quotes show escaped, so the subject cannot
+            // reorder or close this text; other letters and marks stay readable.
             Self::Mail(url) => match outgoing(url) {
-                Some(mail) => format!("lagom sends {:?} from your account to {}.", mail.subject, mail.to[0]),
+                Some(mail) => format!("lagom sends \"{}\" from your account to {}.", mail.subject.chars().map(|c| match c {
+                    '"' | '\\' => format!("\\{c}"),
+                    c if c.is_control() || crate::attachment::is_bidi(c) || matches!(c, '\u{2028}' | '\u{2029}') => c.escape_unicode().to_string(),
+                    c => c.to_string(),
+                }).collect::<String>(), mail.to[0]),
                 None => "lagom sends an unsubscribe email from your account.".into(),
             },
             Self::Link(_) => "Opens the list's unsubscribe page in your browser.".into(),
@@ -251,6 +256,11 @@ mod tests {
         assert_eq!(explain, "lagom sends \"Unsubscribe\" from your account to leave@list.example.");
         let explain = Unsubscribe::Mail(url("mailto:leave@list.example?subject=Stop%20%E2%80%AEnow")).explain();
         assert_eq!(explain, "lagom sends \"Stop \\u{202e}now\" from your account to leave@list.example.");
+        // Combining marks and variation selectors stay as written.
+        let explain = Unsubscribe::Mail(url("mailto:leave@list.example?subject=hindi%E0%A4%BF%20%E2%9D%A4%EF%B8%8F%20e%CC%81")).explain();
+        assert_eq!(explain, "lagom sends \"hindi\u{93f} \u{2764}\u{fe0f} e\u{301}\" from your account to leave@list.example.");
+        let explain = Unsubscribe::Mail(url("mailto:leave@list.example?subject=a%22%E2%80%A8b")).explain();
+        assert_eq!(explain, "lagom sends \"a\\\"\\u{2028}b\" from your account to leave@list.example.");
         let plain = outgoing(&url("mailto:leave@list.example")).unwrap();
         assert_eq!((plain.to[0].as_str(), plain.subject.as_str()), ("leave@list.example", "Unsubscribe"));
         assert!(outgoing(&url("mailto:a@x.example,b@x.example")).is_none());
