@@ -86,7 +86,14 @@ pub struct Contacts {
     text: String,
     /// (word-start offset in text, entry) in rank order. A prefix map would grow with every prefix of every word.
     words: Vec<(usize, usize)>,
+    /// The same word starts sorted by their first `KEY` bytes, so a narrow query finds its range by binary search.
+    sorted: Vec<(usize, usize)>,
 }
+
+const KEY: usize = 16;
+/// A query whose sorted range is smaller than this reads only that range; a wider one scans in rank order,
+/// where matches are dense enough that six come early.
+const NARROW: usize = 4096;
 
 impl Contacts {
     pub fn new(mut entries: Vec<Contact>) -> Self {
@@ -105,7 +112,9 @@ impl Contacts {
                 text.push('\n');
             }
         }
-        Self { entries, text, words }
+        let mut sorted = words.clone();
+        sorted.sort_unstable_by(|a, b| key(&text, a.0).cmp(key(&text, b.0)).then(a.1.cmp(&b.1)));
+        Self { entries, text, words, sorted }
     }
 
     pub fn entries(&self) -> &[Contact] { &self.entries }
@@ -115,6 +124,15 @@ impl Contacts {
         let query = folded(query.trim());
         if query.is_empty() || query.contains(char::is_whitespace) { return Vec::new(); }
         let (text, query) = (self.text.as_bytes(), query.as_bytes());
+        let head = &query[..query.len().min(KEY)];
+        let lo = self.sorted.partition_point(|w| key(&self.text, w.0) < head);
+        let hi = lo + self.sorted[lo..].partition_point(|w| key(&self.text, w.0).starts_with(head));
+        if hi - lo < NARROW {
+            let mut ids: Vec<usize> = self.sorted[lo..hi].iter().filter(|w| text[w.0..].starts_with(query)).map(|w| w.1).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            return ids.into_iter().take(6).map(|id| self.entries[id].clone()).collect();
+        }
         let mut found: Vec<Contact> = Vec::new();
         let mut last = usize::MAX;
         for &(at, id) in &self.words {
@@ -127,6 +145,8 @@ impl Contacts {
         found
     }
 }
+
+fn key(text: &str, at: usize) -> &[u8] { &text.as_bytes()[at..(at + KEY).min(text.len())] }
 
 impl Store {
     /// Stream distinct correspondents until the caller's reply budget is exhausted.
@@ -273,11 +293,24 @@ mod tests {
         let index = Contacts::new((0..1000).map(|i| Contact {
             name: labels(128), address: format!("{}.v{i}@{}", labels(100), labels(27)), score: 1., written: false,
         }).collect());
-        assert!(index.text.len() + 16 * index.words.len() <= 1000 * 2 * 257 * 20);
+        assert!(index.text.len() + 16 * (index.words.len() + index.sorted.len()) <= 1000 * 2 * 257 * 36);
         for (query, found) in [("a", 6), ("v999@", 1), ("v1", 6), ("missing", 0), (".a", 0)] {
             assert_eq!(index.suggest(query).len(), found, "{query}");
         }
         assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn long_queries_match_past_the_sorted_key_in_rank_order() {
+        // Eight contacts share the first 16 bytes; only the full query decides, and rank order holds.
+        let index = Contacts::new((0..8).map(|i| Contact {
+            name: format!("abcdefghijklmnop{} abcdefghijklmnopx", if i % 2 == 0 { "x" } else { "y" }),
+            address: format!("c{i}@example.test"), score: (8 - i) as f64, written: false,
+        }).collect());
+        let found = |q: &str| index.suggest(q).into_iter().map(|c| c.address).collect::<Vec<_>>();
+        assert_eq!(found("abcdefghijklmnopx"), (0..6).map(|i| format!("c{i}@example.test")).collect::<Vec<_>>());
+        assert_eq!(found("abcdefghijklmnopy"), ["c1@example.test", "c3@example.test", "c5@example.test", "c7@example.test"]);
+        assert!(found("abcdefghijklmnopz").is_empty());
     }
 
     #[test]
