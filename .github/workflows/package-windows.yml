@@ -1,9 +1,14 @@
 name: Windows installer
 
-# Builds target\windows\lagom-<version>-windows-x64-setup.exe. On a v* tag it also attaches it to that
-# tag's GitHub release. Optional secrets: LAGOM_GOOGLE_CLIENT_ID, LAGOM_GOOGLE_CLIENT_SECRET and
-# LAGOM_MICROSOFT_CLIENT_ID (sign-in), WINDOWS_CERTIFICATE (base64 .pfx) and
-# WINDOWS_CERTIFICATE_PASSWORD (code signing). Missing secrets give an unsigned build without sign-in.
+# Builds lagom-<version>-windows-x64-setup.exe. On a v* tag it signs it and attaches it to that tag's
+# draft GitHub release. Pull requests and every other run build it unsigned, as a workflow artifact.
+# No job that runs cargo, build scripts or code from an artifact gets a release credential or a
+# write token: build (cargo, no secrets) -> check (unsigned, not v* tags) or sign (release
+# environment, v* tags) -> release (GITHUB_TOKEN only).
+# Repository secrets, build inputs for sign-in: LAGOM_GOOGLE_CLIENT_ID, LAGOM_GOOGLE_CLIENT_SECRET and
+# LAGOM_MICROSOFT_CLIENT_ID. Release environment secrets: WINDOWS_CERTIFICATE (base64 .pfx) and
+# WINDOWS_CERTIFICATE_PASSWORD. Without them a tag run attaches an unsigned installer and warns.
+# docs/release.md, "Release credentials", has the rule; "Windows" has the job layout.
 on:
   pull_request:
     paths:
@@ -23,11 +28,14 @@ permissions:
   contents: read
 
 jobs:
-  installer:
-    name: Windows installer
+  # Runs cargo and the build scripts of all dependencies, so it gets no release secret and no write
+  # token. It makes lagom.exe (package-windows.ps1 -BuildOnly) for the installer jobs.
+  build:
+    name: lagom.exe
     runs-on: windows-latest
-    permissions:
-      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha256: ${{ steps.hash.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -46,27 +54,172 @@ jobs:
         run: |
           if [[ $REF_TYPE == tag ]]; then version=${REF_NAME#v}; else version=0.0.0-dev.${SHA:0:7}; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Build installer
+      # Client IDs that ship in the app: build inputs, not release credentials.
+      - name: Build lagom.exe
         shell: pwsh
         env:
           LAGOM_GOOGLE_CLIENT_ID: ${{ secrets.LAGOM_GOOGLE_CLIENT_ID }}
           LAGOM_GOOGLE_CLIENT_SECRET: ${{ secrets.LAGOM_GOOGLE_CLIENT_SECRET }}
           LAGOM_MICROSOFT_CLIENT_ID: ${{ secrets.LAGOM_MICROSOFT_CLIENT_ID }}
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
           VERSION: ${{ steps.version.outputs.version }}
-        run: scripts/package-windows.ps1 $env:VERSION
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        run: scripts/package-windows.ps1 $env:VERSION -BuildOnly
+      - name: Hash lagom.exe
+        id: hash
+        shell: bash
+        run: echo "sha256=$(sha256sum target/release/lagom.exe | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-exe
+          path: target/release/lagom.exe
+          if-no-files-found: error
+
+  # Pull requests, branches and non-v* tags: the same steps as sign, without a certificate.
+  check:
+    name: Windows installer (unsigned)
+    needs: build
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/package-windows.ps1
+            scripts/package-windows.iss
+            brand/app-icon/export/lagom.ico
+            brand/app-icon/export/lagom-512.png
+            apps/desktop/assets/fonts/OFL-*.txt
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: windows-exe
+          path: ${{ runner.temp }}/in
+      - name: Check lagom.exe
+        shell: bash
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          in=$(cygpath -u "$RUNNER_TEMP")/in
+          [[ $SHA256 =~ ^[0-9a-f]{64}$ && $(ls -A "$in") == lagom.exe && -f $in/lagom.exe && ! -L $in/lagom.exe ]]
+          echo "$SHA256  $in/lagom.exe" | sha256sum -c --strict -
+          mkdir -p target/release
+          cp "$in/lagom.exe" target/release/lagom.exe
+      - name: Pack the installer
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: scripts/package-windows.ps1 $env:VERSION -PackageOnly
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: lagom-windows-x64
           path: target/windows/lagom-*-setup.exe
           if-no-files-found: error
-      - name: Attach to the GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
+
+  # A fresh runner with the code signing certificate. It runs no cargo, no rustup and nothing from
+  # the artifact: Inno Setup and signtool only read lagom.exe. The secrets live in the `release`
+  # environment, which admits only v* tags.
+  sign:
+    name: Signed Windows installer
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    environment: release
+    timeout-minutes: 30
+    outputs:
+      installer: ${{ steps.hash.outputs.installer }}
+      sha256: ${{ steps.hash.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/package-windows.ps1
+            scripts/package-windows.iss
+            brand/app-icon/export/lagom.ico
+            brand/app-icon/export/lagom-512.png
+            apps/desktop/assets/fonts/OFL-*.txt
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: windows-exe
+          path: ${{ runner.temp }}/in
+      # Before any step gets a credential. The hash comes from the build job.
+      - name: Check lagom.exe
         shell: bash
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          in=$(cygpath -u "$RUNNER_TEMP")/in
+          [[ $SHA256 =~ ^[0-9a-f]{64}$ && $(ls -A "$in") == lagom.exe && -f $in/lagom.exe && ! -L $in/lagom.exe ]]
+          echo "$SHA256  $in/lagom.exe" | sha256sum -c --strict -
+          mkdir -p target/release
+          cp "$in/lagom.exe" target/release/lagom.exe
+      # package-windows.ps1 writes the .pfx to a random temporary file and deletes it in a finally block.
+      - name: Pack and sign the installer
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          $installer = scripts/package-windows.ps1 $env:VERSION -PackageOnly | Select-Object -Last 1
+          if ($env:WINDOWS_CERTIFICATE) {
+            $signature = Get-AuthenticodeSignature $installer
+            $signature | Format-List Status, SignerCertificate, TimeStamperCertificate
+            if ($signature.Status -ne 'Valid') { throw "The installer signature is $($signature.Status)" }
+          } else {
+            Write-Output '::warning::The release environment lacks WINDOWS_CERTIFICATE: the installer is unsigned.'
+          }
+      - name: Hash the installer
+        id: hash
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          installer=lagom-$VERSION-windows-x64-setup.exe
+          {
+            echo "installer=$installer"
+            echo "sha256=$(sha256sum "target/windows/$installer" | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: lagom-windows-x64
+          path: target/windows/lagom-*-setup.exe
+          if-no-files-found: error
+
+  # No environment: it holds only GITHUB_TOKEN.
+  release:
+    name: Attach to the GitHub release
+    needs: sign
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/upload-release.sh
+          sparse-checkout-cone-mode: false
+          path: repo
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: lagom-windows-x64
+          path: ${{ runner.temp }}/release
+      # release-draft.yml creates the draft; a human publishes it after docs/release.md.
+      - name: Upload to the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        # release-draft.yml creates the draft; a human publishes it after docs/release.md.
-        run: scripts/upload-release.sh "$TAG" target/windows/lagom-*-setup.exe
+          INSTALLER: ${{ needs.sign.outputs.installer }}
+          SHA256: ${{ needs.sign.outputs.sha256 }}
+        run: |
+          upload=$GITHUB_WORKSPACE/repo/scripts/upload-release.sh
+          cd "$RUNNER_TEMP/release"
+          [[ $SHA256 =~ ^[0-9a-f]{64}$ && $INSTALLER =~ ^lagom-[0-9A-Za-z.-]+-windows-x64-setup\.exe$ ]]
+          echo "$SHA256  $INSTALLER" | sha256sum -c --strict -
+          "$upload" "$TAG" "$INSTALLER"
