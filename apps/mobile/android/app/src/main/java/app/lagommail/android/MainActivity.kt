@@ -141,6 +141,11 @@ class SignInRedirectActivity : Activity() {
     }
 }
 
+/** Only another app's content: file:// or our own provider could attach lagom's private mail.
+ *  Android drops a `user@` prefix before it finds the provider, so the compare does too. */
+internal fun shareableUri(scheme: String?, authority: String?, own: String) =
+    scheme == "content" && authority?.substringAfterLast('@') != own
+
 private const val SHARED_FILES_LIMIT = 25 * 1024 * 1024
 
 /** Stops soon after `limit`, so a huge share never fills memory. InputStream.readNBytes needs API 33. */
@@ -156,9 +161,8 @@ class MainActivity : ComponentActivity() {
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     private fun readNotification(intent: Intent) {
-        val account = intent.getStringExtra("account") ?: return
-        if (!intent.hasExtra("message")) return
-        notificationTarget = MailTarget(account, intent.getLongExtra("message", 0))
+        notificationTarget = notificationTarget(intent.component?.className, intent.getStringExtra("account"),
+            intent.takeIf { it.hasExtra("message") }?.getLongExtra("message", 0)) ?: return
         intent.removeExtra("account"); intent.removeExtra("message")
     }
 
@@ -181,8 +185,7 @@ class MainActivity : ComponentActivity() {
             else listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
         var room = SHARED_FILES_LIMIT
         val files = uris.map { uri ->
-            // Only another app's content: file:// or our own provider could attach lagom's private mail.
-            require(uri.scheme == "content" && uri.authority != "$packageName.files") { "lagom can't attach this file." }
+            require(shareableUri(uri.scheme, uri.authority, "$packageName.files")) { "lagom can't attach this file." }
             val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
             val data = contentResolver.openInputStream(uri)?.use { it.readAtMost(room) } ?: error("lagom can't read this file.")
             require(data.size <= room) { "Shared files over 25 MB stay out of mail." }
