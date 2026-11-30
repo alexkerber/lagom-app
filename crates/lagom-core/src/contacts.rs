@@ -82,36 +82,71 @@ fn folded(value: &str) -> String {
 #[derive(Default)]
 pub struct Contacts {
     entries: Vec<Contact>,
-    prefixes: HashMap<String, Vec<usize>>,
+    /// Folded name and address of each entry, each field ended by a newline.
+    text: String,
+    /// (word-start offset in text, entry) in rank order. A prefix map would grow with every prefix of every word.
+    words: Vec<(usize, usize)>,
+    /// The same word starts sorted by their first `KEY` bytes, so a narrow query finds its range by binary search.
+    sorted: Vec<(usize, usize)>,
 }
+
+const KEY: usize = 16;
+/// A query whose sorted range is smaller than this reads only that range; a wider one scans in rank order,
+/// where matches are dense enough that six come early.
+const NARROW: usize = 4096;
 
 impl Contacts {
     pub fn new(mut entries: Vec<Contact>) -> Self {
         entries.sort_by(|a, b| b.written.cmp(&a.written).then(b.score.total_cmp(&a.score)).then(a.address.cmp(&b.address)));
-        let mut prefixes: HashMap<String, Vec<usize>> = HashMap::new();
+        let (mut text, mut words) = (String::new(), Vec::new());
         for (id, contact) in entries.iter().enumerate() {
             for value in [&contact.name, &contact.address] {
-                // shortcut: index only the first 256 folded characters per field to bound untrusted headers; use a compact index if longer matches are needed.
-                let text: String = folded(value).chars().take(256).collect();
-                // Index word starts, retaining punctuation in the suffix so full addresses match too.
-                for (at, _) in text.char_indices().filter(|(at, c)| c.is_alphanumeric() && (*at == 0 || !text[..*at].chars().next_back().unwrap().is_alphanumeric())) {
-                    for (end, c) in text[at..].char_indices() {
-                        if c.is_whitespace() { break; }
-                        let ids = prefixes.entry(text[at..at + end + c.len_utf8()].to_owned()).or_default();
-                        if ids.len() < 6 && ids.last() != Some(&id) { ids.push(id); }
-                    }
+                // shortcut: match only the first 256 folded characters per field to bound untrusted headers; extend if longer matches are needed.
+                let mut previous = '\n';
+                for c in value.nfd().filter(|c| !is_combining_mark(*c)).flat_map(char::to_lowercase).take(256) {
+                    // A word starts at an alphanumeric character after a non-alphanumeric one, so full addresses match too.
+                    if c.is_alphanumeric() && !previous.is_alphanumeric() { words.push((text.len(), id)); }
+                    text.push(c);
+                    previous = c;
                 }
+                text.push('\n');
             }
         }
-        Self { entries, prefixes }
+        let mut sorted = words.clone();
+        sorted.sort_unstable_by(|a, b| key(&text, a.0).cmp(key(&text, b.0)).then(a.1.cmp(&b.1)));
+        Self { entries, text, words, sorted }
     }
 
     pub fn entries(&self) -> &[Contact] { &self.entries }
 
+    /// Up to six contacts in rank order with a word that starts with the query. Matches stop at whitespace.
     pub fn suggest(&self, query: &str) -> Vec<Contact> {
-        self.prefixes.get(&folded(query.trim())).into_iter().flatten().map(|i| self.entries[*i].clone()).collect()
+        let query = folded(query.trim());
+        if query.is_empty() || query.contains(char::is_whitespace) { return Vec::new(); }
+        let (text, query) = (self.text.as_bytes(), query.as_bytes());
+        let head = &query[..query.len().min(KEY)];
+        let lo = self.sorted.partition_point(|w| key(&self.text, w.0) < head);
+        let hi = lo + self.sorted[lo..].partition_point(|w| key(&self.text, w.0).starts_with(head));
+        if hi - lo < NARROW {
+            let mut ids: Vec<usize> = self.sorted[lo..hi].iter().filter(|w| text[w.0..].starts_with(query)).map(|w| w.1).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            return ids.into_iter().take(6).map(|id| self.entries[id].clone()).collect();
+        }
+        let mut found: Vec<Contact> = Vec::new();
+        let mut last = usize::MAX;
+        for &(at, id) in &self.words {
+            if id != last && text[at] == query[0] && text[at..].starts_with(query) {
+                found.push(self.entries[id].clone());
+                if found.len() == 6 { break; }
+                last = id;
+            }
+        }
+        found
     }
 }
+
+fn key(text: &str, at: usize) -> &[u8] { &text.as_bytes()[at..(at + KEY).min(text.len())] }
 
 impl Store {
     /// Stream distinct correspondents until the caller's reply budget is exhausted.
@@ -231,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn long_headers_have_bounded_prefix_storage() {
+    fn long_headers_have_bounded_match_storage() {
         let (_temp, store, account, inbox, _) = fixture();
         for name in ["x".repeat(1024), "x".repeat(200_000), "Ö-".repeat(100_000)] {
             store.save_message(&Message { summary: MessageSummary {
@@ -240,11 +275,42 @@ mod tests {
                 ..Default::default()
             }, ..Default::default() }).unwrap();
             let index = store.contacts(&account.id, 0).unwrap();
-            assert!(index.prefixes.keys().all(|key| key.chars().count() <= 256));
-            assert!(index.prefixes.keys().map(String::len).sum::<usize>() < 4 * 1024 * 1024);
+            assert!(index.text.split('\n').all(|field| field.chars().count() <= 256));
             assert_eq!(index.suggest("long@example.com")[0].name, name);
             assert_eq!(index.suggest(&name.chars().next().unwrap().to_string()).len(), 1);
         }
+    }
+
+    #[test]
+    fn one_letter_labels_build_fast_in_bounded_memory() {
+        // Every prefix of every word start used to become a key: about 3 GiB for one hostile To header.
+        let mut seed = 1u64;
+        let mut labels = |n: usize| (0..n).map(|_| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            char::from(b'a' + (seed >> 33) as u8 % 26).to_string()
+        }).collect::<Vec<_>>().join(".");
+        let start = std::time::Instant::now();
+        let index = Contacts::new((0..1000).map(|i| Contact {
+            name: labels(128), address: format!("{}.v{i}@{}", labels(100), labels(27)), score: 1., written: false,
+        }).collect());
+        assert!(index.text.len() + 16 * (index.words.len() + index.sorted.len()) <= 1000 * 2 * 257 * 36);
+        for (query, found) in [("a", 6), ("v999@", 1), ("v1", 6), ("missing", 0), (".a", 0)] {
+            assert_eq!(index.suggest(query).len(), found, "{query}");
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn long_queries_match_past_the_sorted_key_in_rank_order() {
+        // Eight contacts share the first 16 bytes; only the full query decides, and rank order holds.
+        let index = Contacts::new((0..8).map(|i| Contact {
+            name: format!("abcdefghijklmnop{} abcdefghijklmnopx", if i % 2 == 0 { "x" } else { "y" }),
+            address: format!("c{i}@example.test"), score: (8 - i) as f64, written: false,
+        }).collect());
+        let found = |q: &str| index.suggest(q).into_iter().map(|c| c.address).collect::<Vec<_>>();
+        assert_eq!(found("abcdefghijklmnopx"), (0..6).map(|i| format!("c{i}@example.test")).collect::<Vec<_>>());
+        assert_eq!(found("abcdefghijklmnopy"), ["c1@example.test", "c3@example.test", "c5@example.test", "c7@example.test"]);
+        assert!(found("abcdefghijklmnopz").is_empty());
     }
 
     #[test]

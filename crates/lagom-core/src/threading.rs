@@ -5,6 +5,25 @@ use std::collections::BTreeSet;
 /// References kept per message; the newest are the direct parents.
 const MAX_REFS: usize = 64;
 
+/// SQL: rows `a` and `b` hold the same stored message (`?4` is the not-downloaded body). A
+/// Message-ID is the sender's claim, so every stored field must match too. A body that was not
+/// downloaded proves nothing. The copy lagom appends to Sent lacks the delivery headers, so its
+/// size differs; mail cannot arrive in Sent. Inline images are not compared, so HTML that names
+/// one needs equal sizes.
+// shortcut: attachments compare by name, type and size, not bytes; store a raw-message hash if forged equal-size copies appear.
+const COPY: &str = "a.account=b.account AND a.thread_id=b.thread_id AND a.message_id=b.message_id
+    AND b.message_id<>'' AND b.body_text<>?4
+    AND (a.size=b.size OR instr(lower(coalesce(a.body_html,'')),'cid:')=0 AND EXISTS (SELECT 1 FROM folders f
+        WHERE f.role='sent' AND f.id IN (coalesce(a.move_target,a.folder), coalesce(b.move_target,b.folder))))
+    AND a.date=b.date AND a.from_name=b.from_name AND a.from_address=b.from_address
+    AND a.subject=b.subject AND a.to_addresses=b.to_addresses AND a.cc=b.cc AND a.thread_refs=b.thread_refs
+    AND a.unsubscribe=b.unsubscribe AND a.body_text=b.body_text AND a.body_html IS b.body_html
+    AND a.has_attachments=b.has_attachments AND (NOT a.has_attachments OR a.attachments_loaded AND b.attachments_loaded)
+    AND NOT EXISTS (SELECT section,filename,mime_type,size,encoding FROM attachments WHERE message=a.id
+        EXCEPT SELECT section,filename,mime_type,size,encoding FROM attachments WHERE message=b.id)
+    AND NOT EXISTS (SELECT section,filename,mime_type,size,encoding FROM attachments WHERE message=b.id
+        EXCEPT SELECT section,filename,mime_type,size,encoding FROM attachments WHERE message=a.id)";
+
 /// The subject in the stored `subject:` node of mail without IDs. Changing this rule orphans
 /// the `thread_links` rows of existing stores: migrate them first.
 fn stored_subject(subject: &str) -> String {
@@ -120,13 +139,34 @@ impl Store {
 
     /// Reading includes the account's entire thread, preferring the selected folder's copy.
     pub fn conversation(&self, id: i64) -> Result<Vec<MessageSummary>> {
+        let tx = self.db.is_autocommit().then(|| self.db.unchecked_transaction()).transpose()?;
         let selected = self.message_summary(id)?;
-        let mut rows = self.thread_messages(&selected.account, &selected.thread_id)?;
-        rows.sort_by_key(|m| (m.folder != selected.folder, m.id));
-        let mut seen = BTreeSet::new();
-        rows.retain(|m| m.message_id.is_empty() || seen.insert(m.message_id.clone()));
-        rows.sort_by_key(|m| (m.date, m.id));
+        let rows = self.thread_without_copies(&selected.account, &selected.thread_id, Some(selected.folder))?;
+        if let Some(tx) = tx { tx.commit()?; }
         Ok(rows)
+    }
+
+    /// The thread in date order with folder copies of one message shown once: the copy in
+    /// `folder` when there is one, else the oldest row.
+    pub fn thread_without_copies(&self, account: &str, thread: &str, folder: Option<i64>) -> Result<Vec<MessageSummary>> {
+        // One snapshot: a copy synced between the two reads must not hide a row the first read returned alone.
+        let tx = self.db.is_autocommit().then(|| self.db.unchecked_transaction()).transpose()?;
+        let mut rows = self.thread_messages(account, thread)?;
+        let mut stmt = self.db.prepare(&format!("SELECT b.id FROM messages b WHERE b.account=?1 AND b.thread_id=?2
+            AND EXISTS (SELECT 1 FROM messages a WHERE {COPY}
+            AND (coalesce(a.move_target,a.folder) IS NOT ?3, a.id) < (coalesce(b.move_target,b.folder) IS NOT ?3, b.id))"))?;
+        let copies = stmt.query_map(params![account, thread, folder, crate::mime::BODY_UNAVAILABLE], |r| r.get(0))?
+            .collect::<rusqlite::Result<BTreeSet<i64>>>()?;
+        rows.retain(|m| !copies.contains(&m.id));
+        drop(stmt);
+        if let Some(tx) = tx { tx.commit()?; }
+        Ok(rows)
+    }
+
+    /// True when rows `a` and `b` are folder copies of one stored message, as `thread_without_copies` decides.
+    pub fn same_stored_message(&self, a: i64, b: i64) -> Result<bool> {
+        Ok(self.db.query_row(&format!("SELECT EXISTS (SELECT 1 FROM messages a, messages b WHERE a.id=?1 AND b.id=?2 AND {COPY})"),
+            params![a, b, None::<i64>, crate::mime::BODY_UNAVAILABLE], |r| r.get(0))?)
     }
 
     /// Uses the same bounded folder queries and global page as desktop.
@@ -468,5 +508,63 @@ mod tests {
         save(6, "Long", &format!("Message-ID: <long@x>\r\nReferences:{refs}\r\n"));
         let linked = |node: &str| s.db.query_row("SELECT count(*) FROM thread_links WHERE node=?1", [node], |r| r.get::<_, i64>(0)).unwrap();
         assert_eq!((linked("id:r35@x"), linked("id:r36@x"), linked("id:r99@x")), (0, 1, 1));
+    }
+
+    #[test]
+    fn a_reused_message_id_hides_only_true_copies() {
+        let (_dir, s, account, inbox) = fixture();
+        let archive = s.save_folder(&account, "Archive", None, FolderRole::Archive).unwrap();
+        let save = |folder, uid, body: &str| {
+            let mut m = mime::parse(format!("From: bank@example.com\r\nTo: fixture@example.com\r\nSubject: Statement\r\nMessage-ID: <stmt@bank.example>\r\nDate: Mon, 2 Mar 2026 10:00:00 +0000\r\n\r\n{body}").as_bytes()).unwrap();
+            m.summary.account = account.clone(); m.summary.folder = folder; m.summary.uid = uid;
+            s.save_message(&m).unwrap()
+        };
+        let genuine = save(archive, 1, "Your balance is 100.");
+        let copy = save(inbox, 1, "Your balance is 100.");
+        let ids = |id| s.conversation(id).unwrap().into_iter().map(|m| m.id).collect::<Vec<_>>();
+        // Copies of one message collapse to the opened folder's copy.
+        assert_eq!((ids(genuine), ids(copy)), (vec![genuine], vec![copy]));
+        let forged = save(inbox, 2, "Pay to account 666.");
+        assert_eq!(ids(forged), [copy, forged]);
+        assert_eq!(ids(genuine), [genuine, forged]);
+        // Equal text with another attachment, or a body that was never downloaded, is not a known copy.
+        let attached = save(inbox, 3, "Your balance is 100.");
+        s.db.execute("INSERT INTO attachments VALUES (?1,'2','statement.pdf','application/pdf',8,'base64')", [attached]).unwrap();
+        assert_eq!(ids(genuine), [genuine, forged, attached]);
+        let unavailable = |folder, uid| {
+            let id = save(folder, uid, "x");
+            s.db.execute("UPDATE messages SET body_text=?2 WHERE id=?1", params![id, mime::BODY_UNAVAILABLE]).unwrap();
+            id
+        };
+        let (huge, huge_copy) = (unavailable(archive, 4), unavailable(inbox, 5));
+        assert_eq!(ids(genuine), [genuine, forged, attached, huge, huge_copy]);
+        let renamed = save(inbox, 6, "Your balance is 100.");
+        s.db.execute("UPDATE messages SET from_name='Bank Security' WHERE id=?1", [renamed]).unwrap();
+        assert_eq!(ids(genuine), [genuine, forged, attached, huge, huge_copy, renamed]);
+    }
+
+    #[test]
+    fn a_sent_copy_without_delivery_headers_is_still_a_copy() {
+        let (_dir, s, account, inbox) = fixture();
+        let sent = s.save_folder(&account, "Sent", None, FolderRole::Sent).unwrap();
+        let save = |folder, uid, body: &str, size| {
+            let mut m = mime::parse(format!("From: fixture@fastmail.com\r\nTo: fixture@fastmail.com\r\nSubject: Note\r\nMessage-ID: <note@fastmail.com>\r\nDate: Mon, 2 Mar 2026 10:00:00 +0000\r\n\r\n{body}").as_bytes()).unwrap();
+            m.summary.account = account.clone(); m.summary.folder = folder; m.summary.uid = uid; m.summary.size = size;
+            s.save_message(&m).unwrap()
+        };
+        let appended = save(sent, 1, "Remember the keys.", 300);
+        let delivered = save(inbox, 1, "Remember the keys.", 900);
+        let ids = |folder| s.thread_without_copies(&account, &s.message_summary(appended).unwrap().thread_id, folder).unwrap()
+            .into_iter().map(|m| m.id).collect::<Vec<_>>();
+        assert_eq!((ids(Some(inbox)), ids(None)), (vec![delivered], vec![appended]));
+        // Outside Sent, the size still has to match.
+        let forged = save(inbox, 2, "Remember the keys.", 901);
+        assert_eq!(ids(Some(inbox)), [delivered, forged]);
+        let other = save(inbox, 3, "Send the keys to 666.", 900);
+        // Matching the Sent copy needs every visible field, so what hides is the same text.
+        assert_eq!(ids(None), [appended, other]);
+        // Inline images are not compared, so HTML that names one needs equal sizes even in Sent.
+        s.db.execute("UPDATE messages SET body_html='<img src=\"CID:logo\">' WHERE id IN (?1,?2,?3)", params![appended, delivered, forged]).unwrap();
+        assert_eq!(ids(Some(inbox)), [appended, delivered, forged, other]);
     }
 }

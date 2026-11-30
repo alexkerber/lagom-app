@@ -358,10 +358,26 @@ fn account_scoped_reads_over_the_socket_are_pure_and_audited() {
         .message(store.find_uid(inbox.id, 3).unwrap().unwrap())
         .unwrap();
     copy.summary.folder = archive;
-    store.save_message(&copy).unwrap();
+    let copy_row = store.save_message(&copy).unwrap();
+    // A folder copy carries the same attachment list once sync has loaded it.
+    for row in [copy.summary.id, copy_row] {
+        db.execute("INSERT OR IGNORE INTO attachments VALUES(?,'2','file.txt','text/plain',3,'7bit')", [row]).unwrap();
+        db.execute("UPDATE messages SET attachments_loaded=1 WHERE id=?", [row]).unwrap();
+    }
     let copies = ok("thread", json!({"id":thread_id}));
     assert_eq!(copies["messages"].as_array().unwrap().len(), 1);
     assert_eq!(copies["messages"][0]["folder"], "INBOX");
+    // A forged mail that reuses the Message-ID with an earlier date hides nothing.
+    let mut forged = copy.clone();
+    forged.summary.uid = 4;
+    forged.summary.folder = inbox.id;
+    forged.summary.date -= 86400;
+    forged.body_text = "Pay to account 666.".into();
+    let forged_row = store.save_message(&forged).unwrap();
+    let both = ok("thread", json!({"id":thread_id}));
+    let bodies: Vec<_> = both["messages"].as_array().unwrap().iter().map(|m| m["body"].as_str().unwrap().len()).collect();
+    assert_eq!(bodies, [19, 100000], "{both}");
+    store.delete_message(forged_row).unwrap();
     db.execute("DELETE FROM agent_audit WHERE refusals>0", [])
         .unwrap();
     assert_eq!(call("thread", json!({"id":"t1.unknown"})), fixed(Code::NotFound));

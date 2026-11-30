@@ -27,7 +27,11 @@ pub(crate) fn decode(bytes: &[u8], encoding: &str) -> Result<Vec<u8>> {
 
 /// Bidi and format controls let `invoice\u{202E}fdp.exe` display as `invoiceexe.pdf`.
 pub(crate) fn strip_bidi(name: &str) -> String {
-    name.chars().filter(|c| !matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{061C}' | '\u{FEFF}')).collect()
+    name.chars().filter(|c| !is_bidi(*c)).collect()
+}
+
+pub(crate) fn is_bidi(c: char) -> bool {
+    matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{061C}' | '\u{FEFF}')
 }
 
 /// Call on a worker: the destination is created exclusively, never overwritten.

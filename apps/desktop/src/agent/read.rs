@@ -121,7 +121,8 @@ fn escape_text(s: &str, sheet: bool) -> String {
 fn message(store: &Store, mut m: MessageSummary, body: bool) -> Result<Value> {
     let (key, mut folder, resolved) = store.agent_message_row(&m.account, m.id)?;
     let id = key.encode();
-    if body && resolved.row != m.id {
+    // Show the preferred folder's copy only for a true copy: a forged mail can share the Message-ID.
+    if body && resolved.row != m.id && store.same_stored_message(resolved.row, m.id).map_err(error)? {
         let preferred = store.message_summary(resolved.row).map_err(error)?;
         if preferred.thread_id == m.thread_id {
             m = preferred;
@@ -365,11 +366,8 @@ pub(super) fn dispatch(
                 ObjectId::ThreadHash(_, hash) => store.agent_thread_key(account, hash)?,
                 _ => return Err(Code::NotFound.into()),
             };
-            let mut headers = std::collections::HashSet::new();
-            for m in store.thread_messages(account, &thread).map_err(error)? {
-                if !m.message_id.is_empty() && !headers.insert(m.message_id.clone()) {
-                    continue;
-                }
+            // A shared Message-ID alone must not hide a message: the sender chooses it.
+            for m in store.thread_without_copies(account, &thread, None).map_err(error)? {
                 push(message(store, m, true)?)?;
             }
             if rows.is_empty() {

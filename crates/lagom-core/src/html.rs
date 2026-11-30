@@ -358,17 +358,40 @@ fn web_url(url: &str) -> Option<String> {
     (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")).then(|| url.to_owned())
 }
 
-/// Inline CSS without script hooks (`expression`, `behavior`, bindings, escapes) or `position`,
-/// which would let the quote paint over the reply in the recipient's mail. Images in CSS are web
-/// URLs only: a `data:` SVG background would draw what `<img>` refuses.
+/// Properties a quote keeps. Nothing that paints outside the quote's box (`position`, `float`,
+/// `transform`, `z-index`, `all`, shadows, `border-image`), which would let it cover the reply.
+const STYLE_PROPERTIES: &[&str] = &["box-sizing", "color", "direction", "display", "height", "letter-spacing", "line-height",
+    "max-height", "max-width", "min-height", "min-width", "opacity", "overflow", "overflow-wrap", "overflow-x", "overflow-y",
+    "table-layout", "text-align", "text-decoration", "text-decoration-color", "text-decoration-line", "text-decoration-style",
+    "text-indent", "text-overflow", "text-transform", "vertical-align", "visibility", "white-space", "width", "word-break",
+    "word-spacing", "word-wrap"];
+/// Shorthands kept with their `-…` longhands.
+const STYLE_FAMILIES: &[&str] = &["background", "border", "font", "list-style", "margin", "padding"];
+
+/// Inline CSS from the allowlist, without script hooks (`expression`, `behavior`, bindings,
+/// escapes), negative numbers or functions other than colours and `url`: a negative margin or a
+/// `calc()` would also move the quote. Images in CSS are web URLs only: a `data:` SVG background
+/// would draw what `<img>` refuses.
 fn style(value: &str) -> Option<String> {
     let lower = value.to_ascii_lowercase();
     if lower.contains('\\') || ["expression", "javascript:", "vbscript:", "behavior", "-moz-binding", "@import", "/*"].iter().any(|b| lower.contains(b)) {
         return None;
     }
-    let kept: Vec<_> = value.split(';').filter(|d| d.split_once(':').is_some_and(|(p, _)| {
-        let p = p.trim().to_ascii_lowercase();
-        !p.is_empty() && p != "position" && css_images_web(d)
+    let kept: Vec<_> = value.split(';').filter(|d| d.split_once(':').is_some_and(|(p, v)| {
+        let (p, v) = (p.trim().to_ascii_lowercase(), v.to_ascii_lowercase());
+        let allowed = STYLE_PROPERTIES.contains(&p.as_str()) && !(p == "vertical-align" && v.contains(|c: char| c.is_ascii_digit()))
+            || STYLE_FAMILIES.iter().any(|n| p.strip_prefix(n).is_some_and(|rest| rest.is_empty() || rest.starts_with('-')))
+                && !p.starts_with("border-image");
+        // shortcut: parentheses inside quoted font names count as functions, so such a declaration goes.
+        let functions = v.match_indices('(').all(|(at, _)| {
+            let name = v[..at].rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '-').next().unwrap_or_default();
+            ["url", "rgb", "rgba", "hsl", "hsla"].contains(&name)
+        });
+        // A sign after anything but an identifier starts a new number: `10%-20px` is two values. URLs are addresses, not numbers.
+        let v: String = v.split("url(").enumerate().map(|(i, s)| if i == 0 { s } else { s.split_once(')').map_or("", |(_, rest)| rest) }).collect();
+        let negative = v.char_indices().any(|(at, c)| c == '-' && v[at + 1..].starts_with(|n: char| n.is_ascii_digit() || n == '.')
+            && v[..at].chars().next_back().is_none_or(|b| !b.is_ascii_alphabetic() && b != '-' && b != '_'));
+        allowed && functions && !negative && css_images_web(d)
     })).map(str::trim).collect();
     (!kept.is_empty()).then(|| kept.join(";"))
 }
@@ -464,6 +487,19 @@ mod tests {
         let css = sanitize(r#"<div style="color:red;background:url(data:image/svg+xml;base64,PHN2Zy8+);background-image:image-set('x.svg' 1x)">a</div><div style="background:url( 'https://img.example/a.png' )">b</div>"#);
         assert!(css.contains("style=\"color:red\"") && !css.contains("data:") && !css.contains("image-set"), "{css}");
         assert!(css.contains("https://img.example/a.png"), "{css}");
+    }
+
+    #[test]
+    fn quote_styles_cannot_move_the_quote_over_the_reply() {
+        let moving = "margin-top:-400px;margin:0 -20px;transform:translateY(-300px);translate:0 -300px;float:left;z-index:9;all:unset;\
+            position:absolute;top:0;inset:0;margin-top:calc(0px - 400px);text-indent:-.5em;vertical-align:400px;\
+            margin:10%-20px;margin:0-30px;border-image-outset:900px;border-image:url(https://x.example/a.png) 30 / 1px / 900px;\
+            text-shadow:0 900px red;box-shadow:0 0 0 900px red;outline-offset:900px;color:xrgb(1,2,3);color:var(--x)";
+        let kept = "color:#333;background-color:rgb(1, 2, 3);font-family:sans-serif;font-size:14px;text-align:center;\
+            line-height:1.4;margin:0 0 8px;padding-left:12px;border-left:2px solid #ccc;max-width:600px;display:none;\
+            vertical-align:top;background:url(https://img.example/2026-11/a-1.png) 0 0";
+        let out = sanitize(&format!("<div style=\"{moving};{kept}\">q</div>"));
+        assert_eq!(out, format!("<div style=\"{kept}\">q</div>"));
     }
     use std::borrow::Cow;
 
