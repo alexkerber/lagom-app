@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Build a universal (Apple Silicon + Intel) lagom.app, sign it, notarize and staple it, and pack it
-# in a .dmg. Usage: scripts/package-macos.sh [version]   (version without the "v", e.g. 1.2.3)
+# in a .dmg. Usage: scripts/package-macos.sh [version] [--build-only|--sign-only]
+# (version without the "v", e.g. 1.2.3). --build-only stops at the unsigned target/macos/lagom.app;
+# --sign-only signs that app, packs, notarizes and staples the dmg, and runs no cargo or git.
 # Signing: LAGOM_SIGN_IDENTITY (default "Developer ID Application"); "-" signs ad hoc, which also
 # skips notarization. Notarization: an App Store Connect API key (LAGOM_NOTARY_KEY path,
 # LAGOM_NOTARY_KEY_ID, LAGOM_NOTARY_ISSUER) or else the notarytool keychain profile
@@ -11,6 +13,11 @@ set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$repo"
 version=${1:-0.1.0}
+mode=${2-}
+if [[ ! $mode =~ ^(--build-only|--sign-only)?$ || $# -gt 2 ]]; then
+    echo "Usage: $0 [version] [--build-only|--sign-only]" >&2
+    exit 2
+fi
 if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
     echo "Version must look like 1.2.3 or 1.2.3-beta.1, not '$version'." >&2
     exit 2
@@ -23,41 +30,43 @@ dmg=$out/lagom-$version.dmg
 mas=${LAGOM_MAS:-0}
 bundle_id=app.lagommail.desktop
 [[ $mas == 0 ]] || bundle_id=com.alexkerber.lagom
+[[ -z $mode || $mas == 0 ]] || { echo "LAGOM_MAS=1 builds and signs in one go; drop $mode." >&2; exit 2; }
 # Releases are universal. LAGOM_MAC_TARGETS=aarch64-apple-darwin gives a local build on a Mac without the Intel Rust target.
 read -ra targets <<< "${LAGOM_MAC_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}"
 
-# The single version source for code that needs it (option_env!), see docs/release.md.
-export LAGOM_VERSION=$version
-# Intel builds otherwise target macOS 10.12; match LSMinimumSystemVersion below.
-export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-13.0}
-[[ -f .env.oauth ]] || echo 'warning: no .env.oauth, so Google and Microsoft sign-in are off in this build' >&2
-for target in "${targets[@]}"; do
-    if [[ -f .env.oauth ]]; then
-        CARGO_BUILD_TARGET=$target scripts/build-release.sh
-    else
-        cargo build --release --locked -p lagom --target "$target"
-    fi
-done
+if [[ $mode != --sign-only ]]; then
+    # The single version source for code that needs it (option_env!), see docs/release.md.
+    export LAGOM_VERSION=$version
+    # Intel builds otherwise target macOS 10.12; match LSMinimumSystemVersion below.
+    export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-13.0}
+    [[ -f .env.oauth ]] || echo 'warning: no .env.oauth, so Google and Microsoft sign-in are off in this build' >&2
+    for target in "${targets[@]}"; do
+        if [[ -f .env.oauth ]]; then
+            CARGO_BUILD_TARGET=$target scripts/build-release.sh
+        else
+            cargo build --release --locked -p lagom --target "$target"
+        fi
+    done
 
-rm -rf "$out"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-binaries=()
-for target in "${targets[@]}"; do binaries+=("target/$target/release/lagom"); done
-lipo -create -output "$app/Contents/MacOS/lagom" "${binaries[@]}"
-# One arch per check: Xcode 27 lipo reads a second arch as an input file.
-[[ -n ${LAGOM_MAC_TARGETS:-} ]] || for arch in arm64 x86_64; do lipo "$app/Contents/MacOS/lagom" -verify_arch "$arch"; done
-cp brand/app-icon/export/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
-# Assets.car carries the dark and tinted icons for macOS 26 (CFBundleIconName); older macOS uses the .icns.
-icons=$(mktemp -d)
-xcrun actool brand/app-icon/AppIcon.icon --compile "$icons" --platform macosx \
-    --minimum-deployment-target "$MACOSX_DEPLOYMENT_TARGET" --app-icon AppIcon --include-all-app-icons \
-    --output-partial-info-plist "$icons/partial.plist" >/dev/null
-cp "$icons/Assets.car" "$app/Contents/Resources/Assets.car"
-rm -rf "$icons"
-# The bundle version is the commit time, so rebuilding one commit gives the same Info.plist.
-build_number=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M)
-year=${build_number:0:4}
-cat > "$app/Contents/Info.plist" <<PLIST
+    rm -rf "$out"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+    binaries=()
+    for target in "${targets[@]}"; do binaries+=("target/$target/release/lagom"); done
+    lipo -create -output "$app/Contents/MacOS/lagom" "${binaries[@]}"
+    # One arch per check: Xcode 27 lipo reads a second arch as an input file.
+    [[ -n ${LAGOM_MAC_TARGETS:-} ]] || for arch in arm64 x86_64; do lipo "$app/Contents/MacOS/lagom" -verify_arch "$arch"; done
+    cp brand/app-icon/export/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+    # Assets.car carries the dark and tinted icons for macOS 26 (CFBundleIconName); older macOS uses the .icns.
+    icons=$(mktemp -d)
+    xcrun actool brand/app-icon/AppIcon.icon --compile "$icons" --platform macosx \
+        --minimum-deployment-target "$MACOSX_DEPLOYMENT_TARGET" --app-icon AppIcon --include-all-app-icons \
+        --output-partial-info-plist "$icons/partial.plist" >/dev/null
+    cp "$icons/Assets.car" "$app/Contents/Resources/Assets.car"
+    rm -rf "$icons"
+    # The bundle version is the commit time, so rebuilding one commit gives the same Info.plist.
+    build_number=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M)
+    year=${build_number:0:4}
+    cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -92,7 +101,10 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-plutil -lint "$app/Contents/Info.plist" >/dev/null
+    plutil -lint "$app/Contents/Info.plist" >/dev/null
+fi
+[[ $mode != --build-only ]] || { echo "$app"; exit 0; }
+[[ -f $app/Contents/MacOS/lagom ]] || { echo "No $app: build it first (--build-only)." >&2; exit 1; }
 
 if [[ $mas != 0 ]]; then
     # Sign locally with the sandbox entitlements; Xcode re-signs for the store and keeps them.
@@ -153,6 +165,8 @@ fi
 codesign --verify --strict --deep "$app"
 
 stage=$out/dmg
+# --sign-only can run again on the same app.
+rm -rf "$stage" "$dmg"
 mkdir -p "$stage"
 cp -R "$app" "$stage/"
 ln -s /Applications "$stage/Applications"

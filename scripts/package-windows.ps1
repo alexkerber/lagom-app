@@ -1,17 +1,20 @@
 # Build lagom.exe and its per-user installer, target\windows\lagom-<version>-windows-x64-setup.exe.
-# Usage: scripts\package-windows.ps1 [version]   (PowerShell 7.3+, Rust with the MSVC toolchain, Inno Setup 6)
+# Usage: scripts\package-windows.ps1 [version] [-BuildOnly | -PackageOnly]
+# (PowerShell 7.3+, Rust with the MSVC toolchain, Inno Setup 6). -BuildOnly stops at
+# target\release\lagom.exe; -PackageOnly packs and signs that exe and runs no cargo.
 # The version is the release tag without the v (docs/release.md); without one it is 0.0.0-dev. Google and Microsoft sign-in need LAGOM_GOOGLE_CLIENT_ID,
 # LAGOM_GOOGLE_CLIENT_SECRET and LAGOM_MICROSOFT_CLIENT_ID in the environment at build time.
 # Signing is optional: set WINDOWS_CERTIFICATE (base64 .pfx) and WINDOWS_CERTIFICATE_PASSWORD, and
 # optionally WINDOWS_TIMESTAMP_URL. Without them the installer is unsigned.
 #Requires -Version 7.3
+param([string]$Version = '0.0.0-dev', [switch]$BuildOnly, [switch]$PackageOnly)
 $ErrorActionPreference = 'Stop'
 # A native command that exits non-zero stops the script too.
 $PSNativeCommandUseErrorActionPreference = $true
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
 
-$version = if ($args.Count -gt 0) { $args[0] } else { '0.0.0-dev' }
+if ($BuildOnly -and $PackageOnly) { throw 'Pass -BuildOnly or -PackageOnly, not both.' }
 if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') { throw "Version must look like 1.2.3 or 1.2.3-beta.1, got $version" }
 # build.rs reads it for VERSIONINFO.
 $env:LAGOM_VERSION = $version
@@ -19,7 +22,10 @@ $env:LAGOM_VERSION = $version
 $numeric = ($version -split '[-+]')[0] + '.0'
 # Static CRT: a clean Windows has no VCRUNTIME140.dll, and the installer ships no VC++ redistributable.
 $env:RUSTFLAGS = "$env:RUSTFLAGS -C target-feature=+crt-static".Trim()
-cargo build --release --locked -p lagom
+$exe = Join-Path $repo 'target\release\lagom.exe'
+if (-not $PackageOnly) { cargo build --release --locked -p lagom }
+if ($BuildOnly) { return $exe }
+if (-not (Test-Path $exe -PathType Leaf)) { throw "No $exe; build it first (-BuildOnly)." }
 
 $out = Join-Path $repo 'target\windows'
 $cache = Join-Path $out 'cache'
@@ -41,7 +47,7 @@ if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 not found; install it with: wi
 
 $defines = @(
     "/DVersion=$version", "/DNumericVersion=$numeric", "/DRepo=$repo",
-    "/DExe=$repo\target\release\lagom.exe", "/DBootstrapper=$bootstrapper", "/DOutputDir=$out"
+    "/DExe=$exe", "/DBootstrapper=$bootstrapper", "/DOutputDir=$out"
 )
 $pfx = $null
 try {
