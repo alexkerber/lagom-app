@@ -127,8 +127,12 @@ impl Store {
 
     /// Undo cannot race an SMTP submission: claiming a row and cancelling it are exclusive.
     pub fn undo_send(&self, id: &str) -> Result<bool> {
-        let tx = self.db.unchecked_transaction()?;
+        // Take the write lock first: a read before the first write could fail to upgrade.
+        let tx = self.write_transaction()?;
+        let owner: Option<(String, String)> = self.db.query_row("SELECT draft_agent,account FROM outbox
+            WHERE id=?1 AND draft_agent IS NOT NULL", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
         let removed = self.restore_queued_draft(id)?;
+        if let (true, Some((agent, account))) = (removed, owner) { self.audit_queue_change(id, &agent, &account, "undone")?; }
         tx.commit()?;
         Ok(removed)
     }
@@ -210,8 +214,10 @@ impl Store {
 
     fn audit_queue_change(&self, id: &str, agent: &str, account: &str, result: &str) -> Result<()> {
         let target = crate::agent::id::ObjectId::Draft(account.to_owned(), id.into()).encode();
+        // Insert as pending and finish it, like a dispatched write, so the read-row cap never removes it.
         self.db.execute("INSERT INTO agent_audit(at,agent,account,command,target,result,dispatched_write)
-            VALUES(unixepoch(),?,?,'draft.send',?,?,1)", params![agent, account, target, result])?;
+            VALUES(unixepoch(),?,?,'draft.send',?,'pending',1)", params![agent, account, target])?;
+        self.db.execute("UPDATE agent_audit SET result=? WHERE id=?", params![result, self.db.last_insert_rowid()])?;
         Ok(())
     }
 
@@ -243,7 +249,13 @@ impl Store {
     /// Only the worker starting up calls this; in-flight sends belong to its previous process.
     pub fn recover_outbox(&self) -> Result<()> {
         let mut tx = self.write_transaction()?;
-        self.db.execute("UPDATE outbox SET started=0,state=CASE WHEN submitted=0 THEN 'uncertain' ELSE 'ready' END,error=CASE WHEN submitted=0 THEN 'Delivery uncertain after interruption' ELSE error END WHERE started=1", [])?;
+        let mut stmt = self.db.prepare("UPDATE outbox SET started=0,state=CASE WHEN submitted=0 THEN 'uncertain' ELSE 'ready' END,error=CASE WHEN submitted=0 THEN 'Delivery uncertain after interruption' ELSE error END WHERE started=1
+            RETURNING id,draft_agent,account,submitted=0")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_,String>(0)?, r.get::<_,Option<String>>(1)?, r.get::<_,String>(2)?, r.get::<_,bool>(3)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (id, agent, account, uncertain) in rows {
+            if let (Some(agent), true) = (agent, uncertain) { self.audit_queue_change(&id, &agent, &account, "uncertain")?; }
+        }
         self.return_agent_queue(&mut tx)?;
         tx.commit()?;
         Ok(())
@@ -266,12 +278,17 @@ impl Store {
             _ => "ready",
         };
         let mut tx = self.write_transaction()?;
-        let agent: Option<bool> = tx.query_row("UPDATE outbox SET started=0,error=?2,state=?3,
+        let row: Option<(Option<String>, String, bool)> = tx.query_row("UPDATE outbox SET started=0,error=?2,state=?3,
             ready_at=?4+min(60000*(1 << min(attempts,6)),3600000),attempts=attempts+1
-            WHERE id=?1 AND started=1 RETURNING submitted=0 AND state<>'uncertain' AND draft_agent IS NOT NULL",
-            params![id, error.to_string(), state, now], |r| r.get(0)).optional()?;
-        // Revocation may have skipped this row while the worker held its claim.
-        if agent == Some(true) { self.restore_revoked_send(&mut tx, id)?; }
+            WHERE id=?1 AND started=1 RETURNING draft_agent,account,submitted=0",
+            params![id, error.to_string(), state, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+        if let Some((Some(agent), account, true)) = row {
+            // A queued agent send already audited ok; a stop that waits for a person is audited too.
+            // Sign-in resumes a reauthorization stop by itself, like a retry.
+            if state != "ready" && !matches!(error, Error::ReauthRequired) { self.audit_queue_change(id, &agent, &account, state)?; }
+            // Revocation may have skipped this row while the worker held its claim.
+            if state != "uncertain" { self.restore_revoked_send(&mut tx, id)?; }
+        }
         tx.commit()?;
         Ok(())
     }
@@ -426,6 +443,33 @@ mod tests {
         assert_eq!(store.agent_audit(1).unwrap()[0].result, "superseded");
         assert!(store.undo_send(&id).unwrap());
         assert_eq!(store.draft(&id).unwrap(), personal);
+    }
+
+    #[test]
+    fn agent_send_audits_undo_and_stops_after_queueing() {
+        for outcome in ["undone", "failed", "uncertain", "retry", "reauth", "interrupted"] {
+            let (_dir, store, _, id, ..) = queued_agent(false);
+            let before = store.agent_audit(100).unwrap().len();
+            if outcome == "undone" { assert!(store.undo_send(&id).unwrap()); }
+            else {
+                assert!(store.claim_send(&id, 0).unwrap());
+                match outcome {
+                    "failed" => store.send_failed(&id, &Error::Rejected, 0).unwrap(),
+                    "uncertain" => store.send_failed(&id, &Error::MaybeSent, 0).unwrap(),
+                    "retry" => store.send_failed(&id, &Error::Network("offline"), 0).unwrap(),
+                    "reauth" => store.send_failed(&id, &Error::ReauthRequired, 0).unwrap(),
+                    _ => Store::open(store.path()).unwrap().recover_outbox().unwrap(),
+                }
+                // The worker may record the same failure twice; only the claim release audits.
+                store.send_failed(&id, &Error::Rejected, 0).unwrap();
+            }
+            let audit = store.agent_audit(100).unwrap();
+            let expected = match outcome { "retry" | "reauth" => None, "interrupted" => Some("uncertain"), other => Some(other) };
+            assert_eq!(audit.len() - before, expected.is_some() as usize, "{outcome}");
+            if let Some(result) = expected { assert_eq!(audit[0].result, result); }
+            // Send outcomes keep write retention: the read-row cap never counts them.
+            assert_eq!(store.db.query_row("SELECT count(*) FROM agent_audit WHERE read_seq IS NOT NULL", [], |r| r.get::<_,i64>(0)).unwrap(), 0);
+        }
     }
 
     #[test]

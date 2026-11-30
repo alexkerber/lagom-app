@@ -618,6 +618,7 @@ pub fn draft_change(
     if creating {
         store.set_draft_agent(&id, &who)?;
     }
+    store.check_agent_drafts(who.agent_id())?;
     Ok(
         json!({"id":ObjectId::Draft(account.id.clone(),id.clone()).encode(),"revision":store.draft_revision(&id).map_err(error)?}),
     )
