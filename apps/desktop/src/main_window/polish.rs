@@ -349,6 +349,14 @@ mod tests {
         popup.run_until_parked();
         let address = popup.debug_bounds("sender-address-attacker@example.test").unwrap();
         assert!(address.left() >= px(0.) && address.right() <= px(420.));
+        let short = address.size.height;
+        // A long lookalike address wraps inside the pane, so its real domain stays visible.
+        let long = "service@paypal.com.account-security-notice-verify-identity-now-or-lose-access.attacker.example";
+        view.update(cx, |v, cx| { v.inbox.mail[0].address = long.into(); cx.notify(); });
+        popup.run_until_parked();
+        let address = popup.debug_bounds(format!("sender-address-{long}").leak()).unwrap();
+        assert!(address.right() <= px(420.) && address.size.height > short, "{address:?}");
+        view.update(cx, |v, cx| { v.inbox.mail[0].address = "attacker@example.test".into(); cx.notify(); });
         view.update(cx, |v, cx| {
             v.inbox.mail[0].thread_id = "fixture-thread".into();
             v.inbox.mail[1].thread_id = "fixture-thread".into();

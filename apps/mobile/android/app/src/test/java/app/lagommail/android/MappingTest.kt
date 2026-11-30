@@ -8,6 +8,16 @@ internal fun row(id: Long, account: String = "fixture", unread: Boolean = false)
     id, account, "", "sender@example.test", "", "Preview", 1_700_000_000, unread, true, "thread-$id", 1u, listOf(id))
 
 class MappingTest {
+    @Test fun readingCapKeepsShortBodiesAndNeverSplitsAPair() {
+        assertEquals("Hello", readingCap("Hello"))
+        assertEquals(100_000, readingCap("a".repeat(100_001)).length)
+        // An emoji straddling the cap is dropped whole, not cut in half.
+        val straddle = readingCap("a".repeat(99_999) + "\uD83D\uDE00" + "b")
+        assertEquals(99_999, straddle.length)
+        assertFalse(straddle.last().isHighSurrogate())
+        // A combining accent stays with its letter.
+        assertEquals("a".repeat(99_999), readingCap("a".repeat(99_999) + "e\u0301"))
+    }
     @Test fun rowMappingPreservesFlagsDateAndFallbacks() {
         val value = RowPresentation(row(42, unread = true))
         assertEquals("sender@example.test", value.sender)

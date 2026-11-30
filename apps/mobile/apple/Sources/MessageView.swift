@@ -59,6 +59,7 @@ struct MessageView: View {
     @Environment(\.railInset) private var railInset
     @Environment(\.openURL) private var openURL
     @State private var showText = false
+    @State private var fullText = false
     @State private var confirmUnsubscribe = false
 
     var body: some View {
@@ -106,7 +107,7 @@ struct MessageView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(Theme.ink)
         .quickLookPreview($model.attachmentURL)
-        .onChange(of: message.row.id) { _, _ in showText = false }
+        .onChange(of: message.row.id) { _, _ in showText = false; fullText = false }
     }
 
     /// One quiet line above the body. Nothing runs before the confirm.
@@ -178,12 +179,20 @@ struct MessageView: View {
                     .id("\(message.row.id)-\(model.inlineRevision)")
             }
         } else {
+            let text = message.textBody.isEmpty ? message.row.preview : message.textBody
+            // One Text lays out the whole string; a body of several MB stalls it. Desktop caps at the same length.
+            let shown = fullText ? text[...] : text.prefix(100_000)
             ScrollView {
-                Text(message.textBody.isEmpty ? message.row.preview : message.textBody)
-                    .lagomFont(.body).lineSpacing(3)
-                    .foregroundStyle(message.textBody.isEmpty ? Theme.secondary : Theme.ink)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(shown)
+                        .lagomFont(.body).lineSpacing(3)
+                        .foregroundStyle(message.textBody.isEmpty ? Theme.secondary : Theme.ink)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if shown.endIndex < text.endIndex {
+                        Button("Show full message") { fullText = true }.buttonStyle(HouseButtonStyle())
+                    }
+                }
             }
         }
     }

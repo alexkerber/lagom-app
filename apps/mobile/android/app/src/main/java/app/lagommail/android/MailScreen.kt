@@ -807,10 +807,21 @@ private data class Reading(val id: Long, val messages: List<MailMessage>)
     }
 }
 
+private const val READING_CAP = 100_000
+
+/** At most [READING_CAP] UTF-16 units, cut between visible characters. One Text lays out the whole string, and a body
+ *  of several MB stalls it; desktop caps at the same length. */
+internal fun readingCap(text: String): String {
+    if (text.length <= READING_CAP) return text
+    val chars = java.text.BreakIterator.getCharacterInstance().apply { setText(text) }
+    return text.take(if (chars.isBoundary(READING_CAP)) READING_CAP else chars.preceding(READING_CAP))
+}
+
 /** The reading pane: a bar with Back, Reply, Later, More and Done filled, the same set and order as Mac and iOS; then the
  *  subject, the sender with the message menu, the body, attachments, and Reply. */
 @Composable private fun MessageScreen(model: MailModel, message: MailMessage, close: (() -> Unit)?, bar: Boolean = true) {
     var plain by remember(message.row.id) { mutableStateOf(false) }
+    var full by remember(message.row.id) { mutableStateOf(false) }
     val context = LocalContext.current
     val c = lagom
     fun openAttachment(part: MailAttachment, share: Boolean = false) {
@@ -850,9 +861,13 @@ private data class Reading(val id: Long, val messages: List<MailMessage>)
             }
             Box(Modifier.weight(1f)) {
                 if (!plain && message.htmlBody != null) MailHtml(id, message.htmlBody!!, id in model.remoteImagesIds)
-                else SelectionContainer {
-                    Text(message.textBody, Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = TextSize.body, lineHeight = TextSize.body * ReadingLeading))
+                else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    val shown = if (full) message.textBody else readingCap(message.textBody)
+                    SelectionContainer {
+                        Text(shown, Modifier.fillMaxWidth(),
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = TextSize.body, lineHeight = TextSize.body * ReadingLeading))
+                    }
+                    if (shown.length < message.textBody.length) HouseButton("Show full message") { full = true }
                 }
             }
             if (message.attachments.isNotEmpty()) {
