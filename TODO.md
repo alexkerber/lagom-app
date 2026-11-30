@@ -435,6 +435,23 @@ Spec: `docs/calendar-tasks.md` (2026-11-08). Open decisions are in its last sect
 - [x] Confirmed server moves survive a failed follow-up sync: report the refresh failure separately and discard the failed session instead of rolling the move back. The next sync refreshes folder contents.
 - [ ] Real-provider TLS/STARTTLS and native keychain acceptance testing, Linux/Windows builds, remaining performance budgets.
 
+## Pre-launch security review
+
+Four reviewers (agent access, mail content, accounts and network, mobile), each finding checked by a second model. No high finding in app code.
+
+- [x] iOS privacy manifest declares the disk space API (`statvfs` before VACUUM) (#278).
+- [x] Android: notification extras only through a non-exported alias; own FileProvider refused also with a user prefix (#279).
+- [x] Desktop sender address wraps; control characters never reach a notification backend; mobile plain-text bodies show 100,000 characters with "Show full message" (#280).
+- [x] macOS and Windows release jobs split: cargo builds without secrets, signing in `environment: release`, upload with the only write token (#281).
+- [x] Agent drafts capped per agent (50 drafts, 384 MiB stored JSON); `draft.list` reads summaries only; Undo, refused and unknown agent sends get audit rows (#282).
+- [x] Contact index without a prefix map; a reused Message-ID hides only true copies (also for the agent `thread` command); unsubscribe confirm shows the real subject; a body equal to the "not downloaded" sentence is not treated as one; quote styles allowlisted (#283).
+- [ ] Alex: move the App Store Connect and Android release secrets to the `release` environment (`gh secret set <NAME> --env release`, then delete the repository copies). Today any branch workflow can read them.
+- [ ] Alex: decide branch protection for `main` (none today).
+- [ ] Windows builds read `LAGOM_GOOGLE_CLIENT_ID`, `LAGOM_GOOGLE_CLIENT_SECRET` and `LAGOM_MICROSOFT_CLIENT_ID` secrets that do not exist, so Windows sign-in is off. Not verified on a Windows build.
+- [ ] No v* tag has run the new signing jobs; Developer ID, notarization and Windows signing are unproven in CI until the secrets exist.
+- [ ] Conversation copies are compared by stored fields, not bytes: copies synced by different app versions or with bodies over 4 MiB may show twice. Durable fix: a raw-part hash.
+- [ ] Hardening, not findings: Android `FLAG_SECURE` and an iOS app-switcher cover; Android Keystore `setUnlockedDeviceRequired(true)`; lock-screen notification content; strip bidi and control characters from sender name and subject at parse; one-click unsubscribe strips URL userinfo and shows the host; private addresses reachable as remote images on macOS, iOS and Android; three logs print `{error:?}` instead of `error.log()` (`google/change.rs:202`, `lagom-ffi/src/planner.rs:107`, `apps/desktop/src/sync.rs:452`); Android sign-in through App Links instead of a custom scheme.
+
 ## Security review 2026-11-09
 
 - [x] HTML to text (#107): previews and search always use a DOM; the vendored tree builder stops at a work limit and the mail then gets no text. Closed `dialog`/`details`, `popover`, unrendered elements, declarative shadow roots, `iframe` content and invalid inline `display` values follow the reader, inside the reader's document start. Open: `<style>` sheet rules and the `text/plain` alternative in search; see the doc. Open: the Linux native reader (`html_to_blocks`) still uses the streaming converter; see [the cases](docs/html-to-text-known-leaks.md).
