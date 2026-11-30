@@ -238,7 +238,7 @@ Then test the build in TestFlight on an iPhone and an iPad, and submit it for re
 
 - `apps/mobile/apple/PrivacyInfo.xcprivacy`: no tracking and no collected data. Required-reason APIs:
   UserDefaults (`CA92.1`, `@AppStorage`) and file timestamps (`C617.1`, `stat`/`fstat`/`lstat` from Rust
-  and SQLite on files in the app container). The file says how it was measured. Measure again when a
+  and SQLite on files in the app container) and disk space (`E174.1`, `statvfs` before VACUUM). The file says how it was measured. Measure again when a
   dependency changes: `nm -u` on the archived binary.
 - `Info.plist` (from `project.yml`): `ITSAppUsesNonExemptEncryption` is `false` (see below).
   `NSPhotoLibraryAddUsageDescription` covers "Save to Photos" in the attachment share sheet and on mail
