@@ -122,10 +122,23 @@ impl Store {
     pub fn conversation(&self, id: i64) -> Result<Vec<MessageSummary>> {
         let selected = self.message_summary(id)?;
         let mut rows = self.thread_messages(&selected.account, &selected.thread_id)?;
-        rows.sort_by_key(|m| (m.folder != selected.folder, m.id));
-        let mut seen = BTreeSet::new();
-        rows.retain(|m| m.message_id.is_empty() || seen.insert(m.message_id.clone()));
-        rows.sort_by_key(|m| (m.date, m.id));
+        // A Message-ID is the sender's claim: hide a row only when a preferred row holds the same stored
+        // message. A body that was not downloaded proves nothing, so those rows always show.
+        // shortcut: attachments compare by name, type and size, not bytes; store a raw-message hash if forged equal-size copies appear.
+        let mut stmt = self.db.prepare("SELECT b.id FROM messages b WHERE b.account=?1 AND b.thread_id=?2
+            AND b.message_id<>'' AND b.body_text<>?4 AND EXISTS (SELECT 1 FROM messages a
+            WHERE a.account=b.account AND a.thread_id=b.thread_id AND a.message_id=b.message_id
+            AND (coalesce(a.move_target,a.folder)<>?3, a.id) < (coalesce(b.move_target,b.folder)<>?3, b.id)
+            AND a.size=b.size AND a.date=b.date AND a.from_address=b.from_address AND a.subject=b.subject
+            AND a.to_addresses=b.to_addresses AND a.cc=b.cc AND a.has_attachments=b.has_attachments
+            AND a.body_text=b.body_text AND a.body_html IS b.body_html
+            AND NOT EXISTS (SELECT section,filename,mime_type,size,encoding FROM attachments WHERE message=a.id
+                EXCEPT SELECT section,filename,mime_type,size,encoding FROM attachments WHERE message=b.id)
+            AND NOT EXISTS (SELECT section,filename,mime_type,size,encoding FROM attachments WHERE message=b.id
+                EXCEPT SELECT section,filename,mime_type,size,encoding FROM attachments WHERE message=a.id))")?;
+        let copies = stmt.query_map(params![selected.account, selected.thread_id, selected.folder, crate::mime::BODY_UNAVAILABLE], |r| r.get(0))?
+            .collect::<rusqlite::Result<BTreeSet<i64>>>()?;
+        rows.retain(|m| !copies.contains(&m.id));
         Ok(rows)
     }
 
@@ -468,5 +481,35 @@ mod tests {
         save(6, "Long", &format!("Message-ID: <long@x>\r\nReferences:{refs}\r\n"));
         let linked = |node: &str| s.db.query_row("SELECT count(*) FROM thread_links WHERE node=?1", [node], |r| r.get::<_, i64>(0)).unwrap();
         assert_eq!((linked("id:r35@x"), linked("id:r36@x"), linked("id:r99@x")), (0, 1, 1));
+    }
+
+    #[test]
+    fn a_reused_message_id_hides_only_true_copies() {
+        let (_dir, s, account, inbox) = fixture();
+        let archive = s.save_folder(&account, "Archive", None, FolderRole::Archive).unwrap();
+        let save = |folder, uid, body: &str| {
+            let mut m = mime::parse(format!("From: bank@example.com\r\nTo: fixture@example.com\r\nSubject: Statement\r\nMessage-ID: <stmt@bank.example>\r\nDate: Mon, 2 Mar 2026 10:00:00 +0000\r\n\r\n{body}").as_bytes()).unwrap();
+            m.summary.account = account.clone(); m.summary.folder = folder; m.summary.uid = uid;
+            s.save_message(&m).unwrap()
+        };
+        let genuine = save(archive, 1, "Your balance is 100.");
+        let copy = save(inbox, 1, "Your balance is 100.");
+        let ids = |id| s.conversation(id).unwrap().into_iter().map(|m| m.id).collect::<Vec<_>>();
+        // Copies of one message collapse to the opened folder's copy.
+        assert_eq!((ids(genuine), ids(copy)), (vec![genuine], vec![copy]));
+        let forged = save(inbox, 2, "Pay to account 666.");
+        assert_eq!(ids(forged), [copy, forged]);
+        assert_eq!(ids(genuine), [genuine, forged]);
+        // Equal text with another attachment, or a body that was never downloaded, is not a known copy.
+        let attached = save(inbox, 3, "Your balance is 100.");
+        s.db.execute("INSERT INTO attachments VALUES (?1,'2','statement.pdf','application/pdf',8,'base64')", [attached]).unwrap();
+        assert_eq!(ids(genuine), [genuine, forged, attached]);
+        let unavailable = |folder, uid| {
+            let id = save(folder, uid, "x");
+            s.db.execute("UPDATE messages SET body_text=?2 WHERE id=?1", params![id, mime::BODY_UNAVAILABLE]).unwrap();
+            id
+        };
+        let (huge, huge_copy) = (unavailable(archive, 4), unavailable(inbox, 5));
+        assert_eq!(ids(genuine), [genuine, forged, attached, huge, huge_copy]);
     }
 }

@@ -953,7 +953,7 @@ pub(crate) fn parse_within(raw: &[u8], limit: usize) -> Result<Message> {
         .or_else(|| parsed.in_reply_to().and_then(|v| v.first()))
         .unwrap_or(&message_id)
         .to_owned();
-    let body_text = parsed
+    let mut body_text = parsed
         .text_body()
         .filter_map(|part| match part.kind() {
             PartKind::Text => part.text().map(|text| text.into_owned()),
@@ -962,6 +962,8 @@ pub(crate) fn parse_within(raw: &[u8], limit: usize) -> Result<Message> {
         })
         .collect::<Vec<_>>()
         .join("\n");
+    // Only sync stores the sentinel: a sender who writes exactly that sentence must not mark the body unavailable.
+    if body_text == BODY_UNAVAILABLE { body_text.push('\n'); }
     let body_html = parsed
         .html_body()
         .find(|part| matches!(part.kind(), PartKind::Html))
@@ -1190,6 +1192,12 @@ mod tests {
         assert!(parse(&vec![0; MAX_MIME_BYTES + 1]).is_err());
         let m = metadata_only(b"From: Big <big@example.com>\r\nSubject: Huge\r\nMessage-ID: <big@x>\r\n\r\n").unwrap();
         assert_eq!((m.summary.subject.as_str(), m.summary.from_address.as_str(), m.body_text.as_str()), ("Huge", "big@example.com", BODY_UNAVAILABLE));
+        for body in [BODY_UNAVAILABLE.to_owned(), format!("<p>{BODY_UNAVAILABLE}</p>")] {
+            let kind = if body.starts_with('<') { "text/html" } else { "text/plain" };
+            let m = parse(format!("From: a@example.com\r\nContent-Type: {kind}\r\n\r\n{body}").as_bytes()).unwrap();
+            assert_ne!(m.body_text, BODY_UNAVAILABLE, "{kind}");
+            assert_eq!(m.body_text.trim_end(), BODY_UNAVAILABLE);
+        }
     }
 
     #[test]

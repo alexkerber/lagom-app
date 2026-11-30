@@ -28,9 +28,10 @@ impl Unsubscribe {
     pub fn explain(&self) -> String {
         match self {
             Self::OneClick(_) => "lagom asks the list to remove you.".into(),
-            // The address comes from the sender's header, so the person sees where their mail goes.
+            // Address and subject come from the sender's header, so the person sees what goes where.
+            // Debug quoting escapes direction marks and other invisible characters in the subject.
             Self::Mail(url) => match outgoing(url) {
-                Some(mail) => format!("lagom sends \"Unsubscribe\" from your account to {}.", mail.to[0]),
+                Some(mail) => format!("lagom sends {:?} from your account to {}.", mail.subject, mail.to[0]),
                 None => "lagom sends an unsubscribe email from your account.".into(),
             },
             Self::Link(_) => "Opens the list's unsubscribe page in your browser.".into(),
@@ -247,7 +248,9 @@ mod tests {
         let long = format!("mailto:leave@list.example?subject={}", "x".repeat(201));
         assert_eq!(outgoing(&url(&long)).unwrap().subject, "Unsubscribe");
         let explain = Unsubscribe::Mail(url("mailto:leave@list.example?body=hi")).explain();
-        assert!(explain.contains("leave@list.example"), "{explain}");
+        assert_eq!(explain, "lagom sends \"Unsubscribe\" from your account to leave@list.example.");
+        let explain = Unsubscribe::Mail(url("mailto:leave@list.example?subject=Stop%20%E2%80%AEnow")).explain();
+        assert_eq!(explain, "lagom sends \"Stop \\u{202e}now\" from your account to leave@list.example.");
         let plain = outgoing(&url("mailto:leave@list.example")).unwrap();
         assert_eq!((plain.to[0].as_str(), plain.subject.as_str()), ("leave@list.example", "Unsubscribe"));
         assert!(outgoing(&url("mailto:a@x.example,b@x.example")).is_none());
