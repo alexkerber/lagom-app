@@ -387,7 +387,8 @@ fn style(value: &str) -> Option<String> {
             let name = v[..at].rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '-').next().unwrap_or_default();
             ["url", "rgb", "rgba", "hsl", "hsla"].contains(&name)
         });
-        // A sign after anything but an identifier starts a new number: `10%-20px` is two values.
+        // A sign after anything but an identifier starts a new number: `10%-20px` is two values. URLs are addresses, not numbers.
+        let v: String = v.split("url(").enumerate().map(|(i, s)| if i == 0 { s } else { s.split_once(')').map_or("", |(_, rest)| rest) }).collect();
         let negative = v.char_indices().any(|(at, c)| c == '-' && v[at + 1..].starts_with(|n: char| n.is_ascii_digit() || n == '.')
             && v[..at].chars().next_back().is_none_or(|b| !b.is_ascii_alphabetic() && b != '-' && b != '_'));
         allowed && functions && !negative && css_images_web(d)
@@ -496,7 +497,7 @@ mod tests {
             text-shadow:0 900px red;box-shadow:0 0 0 900px red;outline-offset:900px;color:xrgb(1,2,3);color:var(--x)";
         let kept = "color:#333;background-color:rgb(1, 2, 3);font-family:sans-serif;font-size:14px;text-align:center;\
             line-height:1.4;margin:0 0 8px;padding-left:12px;border-left:2px solid #ccc;max-width:600px;display:none;\
-            vertical-align:top;background:url(https://img.example/a-1.png)";
+            vertical-align:top;background:url(https://img.example/2026-11/a-1.png) 0 0";
         let out = sanitize(&format!("<div style=\"{moving};{kept}\">q</div>"));
         assert_eq!(out, format!("<div style=\"{kept}\">q</div>"));
     }

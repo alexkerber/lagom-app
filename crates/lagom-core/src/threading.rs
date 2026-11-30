@@ -120,6 +120,8 @@ impl Store {
 
     /// Reading includes the account's entire thread, preferring the selected folder's copy.
     pub fn conversation(&self, id: i64) -> Result<Vec<MessageSummary>> {
+        // One snapshot: a copy synced between the two reads must not hide a row the first read returned alone.
+        let tx = self.db.is_autocommit().then(|| self.db.unchecked_transaction()).transpose()?;
         let selected = self.message_summary(id)?;
         let mut rows = self.thread_messages(&selected.account, &selected.thread_id)?;
         // A Message-ID is the sender's claim: hide a row only when a preferred row holds the same stored
@@ -129,9 +131,10 @@ impl Store {
             AND b.message_id<>'' AND b.body_text<>?4 AND EXISTS (SELECT 1 FROM messages a
             WHERE a.account=b.account AND a.thread_id=b.thread_id AND a.message_id=b.message_id
             AND (coalesce(a.move_target,a.folder)<>?3, a.id) < (coalesce(b.move_target,b.folder)<>?3, b.id)
-            AND a.size=b.size AND a.date=b.date AND a.from_address=b.from_address AND a.subject=b.subject
-            AND a.to_addresses=b.to_addresses AND a.cc=b.cc AND a.has_attachments=b.has_attachments
-            AND a.body_text=b.body_text AND a.body_html IS b.body_html
+            AND a.size=b.size AND a.date=b.date AND a.from_name=b.from_name AND a.from_address=b.from_address
+            AND a.subject=b.subject AND a.to_addresses=b.to_addresses AND a.cc=b.cc AND a.thread_refs=b.thread_refs
+            AND a.unsubscribe=b.unsubscribe AND a.body_text=b.body_text AND a.body_html IS b.body_html
+            AND a.has_attachments=b.has_attachments AND (NOT a.has_attachments OR a.attachments_loaded AND b.attachments_loaded)
             AND NOT EXISTS (SELECT section,filename,mime_type,size,encoding FROM attachments WHERE message=a.id
                 EXCEPT SELECT section,filename,mime_type,size,encoding FROM attachments WHERE message=b.id)
             AND NOT EXISTS (SELECT section,filename,mime_type,size,encoding FROM attachments WHERE message=b.id
@@ -139,6 +142,8 @@ impl Store {
         let copies = stmt.query_map(params![selected.account, selected.thread_id, selected.folder, crate::mime::BODY_UNAVAILABLE], |r| r.get(0))?
             .collect::<rusqlite::Result<BTreeSet<i64>>>()?;
         rows.retain(|m| !copies.contains(&m.id));
+        drop(stmt);
+        if let Some(tx) = tx { tx.commit()?; }
         Ok(rows)
     }
 
@@ -511,5 +516,8 @@ mod tests {
         };
         let (huge, huge_copy) = (unavailable(archive, 4), unavailable(inbox, 5));
         assert_eq!(ids(genuine), [genuine, forged, attached, huge, huge_copy]);
+        let renamed = save(inbox, 6, "Your balance is 100.");
+        s.db.execute("UPDATE messages SET from_name='Bank Security' WHERE id=?1", [renamed]).unwrap();
+        assert_eq!(ids(genuine), [genuine, forged, attached, huge, huge_copy, renamed]);
     }
 }

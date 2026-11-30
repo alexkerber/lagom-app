@@ -1231,7 +1231,10 @@ async fn conversations_count_visible_members_and_read_whole_thread_without_dupli
     };
     let db = rusqlite::Connection::open(dir.path().join("lagom.sqlite3")).unwrap();
     db.execute("UPDATE messages SET seen=1 WHERE id=?1", [newest]).unwrap();
-    for id in [old, copy] { db.execute("INSERT INTO attachments VALUES (?1,'2','fixture.txt','text/plain',8,'base64')", [id]).unwrap(); }
+    for id in [old, copy] {
+        db.execute("INSERT INTO attachments VALUES (?1,'2','fixture.txt','text/plain',8,'base64')", [id]).unwrap();
+        db.execute("UPDATE messages SET attachments_loaded=1 WHERE id=?1", [id]).unwrap();
+    }
     let rows = core.inbox(1, 0).await.unwrap();
     assert_eq!(rows[0].id, other); // Same date, newest ID wins across accounts.
     let rows = core.inbox(1, 1).await.unwrap();
