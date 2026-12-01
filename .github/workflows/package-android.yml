@@ -82,7 +82,8 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           # Public client IDs (repository variables, not secrets); empty hides that sign-in button.
-          LAGOM_GOOGLE_ANDROID_CLIENT_ID: ${{ vars.LAGOM_GOOGLE_ANDROID_CLIENT_ID }}
+          # Google sign-in stays off in store builds until Google verifies the Gmail scopes: the consent
+          # screen admits only listed testers, so App Review would hit a blocked sign-in.
           LAGOM_MICROSOFT_ANDROID_CLIENT_ID: ${{ vars.LAGOM_MICROSOFT_CLIENT_ID }}
         run: |
           ./gradlew :app:bundleRelease :app:assembleRelease
