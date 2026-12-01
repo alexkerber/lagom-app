@@ -1,24 +1,41 @@
 import BackgroundTasks
+import Observation
 import UIKit
 import UserNotifications
 
-@MainActor
+@MainActor @Observable
 final class MailAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    let model = MailModel()
+    /// Replaced when the review demo starts or ends: a model and its planner stay with the store they opened.
+    private(set) var model = MailModel()
+    private(set) var planner = PlannerModel()
     private var requestingPermission = false
     static let refreshIdentifier = "app.lagommail.refresh"
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        adopt(model)
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshIdentifier, using: .main) { task in
+            self.refresh(task)
+        }
+        return true
+    }
+
+    private func adopt(_ model: MailModel) {
         model.keepAlive = {
             var task = UIBackgroundTaskIdentifier.invalid
             task = UIApplication.shared.beginBackgroundTask(withName: "Send mail") { UIApplication.shared.endBackgroundTask(task) }
             return { UIApplication.shared.endBackgroundTask(task) }
         }
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshIdentifier, using: .main) { task in
-            self.refresh(task)
-        }
-        return true
+        model.setReview = { [weak self] on in self?.setReview(on) }
+    }
+
+    /// Enters or leaves the review demo with a new model on the other store. The old model finishes what it still
+    /// runs on its own store, in its own mode. Neither store is changed.
+    private func setReview(_ on: Bool) {
+        Storage.review = on
+        model = MailModel()
+        planner = PlannerModel()
+        adopt(model)
     }
 
     static func schedule() {
@@ -37,6 +54,8 @@ final class MailAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             task.setTaskCompleted(success: success)
         }
         let sync = Task {
+            // The demo has no server to ask.
+            if Storage.demo { finish(true); return }
             do {
                 // A separate handle scopes cancellation; the underlying stores are shared with the UI.
                 let core = try await MailModel.openCore()
@@ -85,7 +104,8 @@ final class MailAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         guard let account = info["account"] as? String, let value = info["message"] as? String,
               let message = Int64(value) else { completionHandler(); return }
         Task { @MainActor in
-            model.openNotification(MailTarget(account: account, message: message))
+            // A real account's notification means nothing in the demo store.
+            if !model.demo { model.openNotification(MailTarget(account: account, message: message)) }
             completionHandler()
         }
     }

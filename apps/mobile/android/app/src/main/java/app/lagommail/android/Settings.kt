@@ -104,7 +104,8 @@ import app.lagommail.core.MailAccount
         val note by produceState<String?>(null, account.id) { value = model.removalNote(account) }
         note?.let { words -> AlertDialog(onDismissRequest = { removing = null }, title = { Text("Remove ${account.email} from lagom?") },
             text = { Text(words) },
-            confirmButton = { TextButton(onClick = { removing = null; model.perform { model.remove(account) } }) { Text("Remove", color = lagom.danger) } },
+            // The way out of the review demo: its fixture store stays as it is and the real store opens again.
+            confirmButton = { TextButton(onClick = { removing = null; if (model.review) context.setReviewDemo(false) else model.perform { model.remove(account) } }) { Text("Remove", color = lagom.danger) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Keep") } }) }
     }
 }

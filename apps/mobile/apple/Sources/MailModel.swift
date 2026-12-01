@@ -198,6 +198,11 @@ final class MailModel {
     @ObservationIgnored private let sendDelay: @Sendable () async throws -> Void
     /// The app sets this to hold a background task; it returns the release. Tests run without UIKit.
     @ObservationIgnored var keepAlive: @MainActor () -> @MainActor () -> Void = { {} }
+    /// The app sets this to enter or leave the review demo: it replaces this model with one on the other store.
+    @ObservationIgnored var setReview: @MainActor (Bool) -> Void = { _ in }
+    /// Whether this model's store is the demo. Fixed for its life, so what it still runs after the app has moved
+    /// to the other store stays in its own mode.
+    let demo = Storage.demo
 
     init(sendDelay: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(5)) }, attachmentDirectory: URL = URL.cachesDirectory.appendingPathComponent("attachments", isDirectory: true)) {
         self.attachmentDirectory = attachmentDirectory
@@ -334,7 +339,11 @@ final class MailModel {
             self.core = core
             await reload()
             await sync()
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            // A demo store that will not open must not hold the next launch too: that one opens the real store.
+            if demo { Storage.review = false }
+            self.error = error.localizedDescription
+        }
     }
 
     func reload(more: Bool = false) async {
@@ -475,7 +484,7 @@ final class MailModel {
         rows = []
         await reload()
         // Store screenshots: `-LagomDemoOpen` opens the newest message of the demo store (DEBUG only, as the demo).
-        if Storage.demo, ProcessInfo.processInfo.arguments.contains("-LagomDemoOpen"), !Task.isCancelled { selectedID = rows.first?.id }
+        if demo, ProcessInfo.processInfo.arguments.contains("-LagomDemoOpen"), !Task.isCancelled { selectedID = rows.first?.id }
         guard !Task.isCancelled, core != nil, let target = notificationTarget,
               target.account == accountID, mailbox == .inbox, folder == nil, searchText.isEmpty else { return }
         notificationTarget = nil
@@ -514,7 +523,7 @@ final class MailModel {
     /// before HTML parts were kept). The core fetches either at most once per message.
     private func loadInline(id: Int64, request: Int) async {
         // Demo rows have no server: a body fetch would only raise a keychain error.
-        guard let core, let item = messages.first(where: { $0.row.id == id }), item.htmlBody != nil || !Storage.demo else { return }
+        guard let core, let item = messages.first(where: { $0.row.id == id }), item.htmlBody != nil || !demo else { return }
         do {
             try await core.loadInline(id: id)
             guard request == selectionRevision else { return }
@@ -553,7 +562,7 @@ final class MailModel {
 
     func setRead(id: Int64, read: Bool) async {
         // Demo accounts have no server or password; opening an unread message must not raise a keychain error.
-        guard let core, !Storage.demo, actingID != id, !readingIDs.contains(id) else { return }
+        guard let core, !demo, actingID != id, !readingIDs.contains(id) else { return }
         readingIDs.insert(id)
         defer { readingIDs.remove(id) }
         do {
@@ -571,7 +580,7 @@ final class MailModel {
     }
 
     func sync() async {
-        guard let core, !Storage.demo else { return }
+        guard let core, !demo else { return }
         if syncing { syncAgain = true; return }
         syncing = true
         // A sync before the first account says nothing about that account's list.
@@ -607,7 +616,7 @@ final class MailModel {
         defer { actingID = nil }
         do {
             let changes: [MailChange]
-            if Storage.demo {
+            if demo {
                 // The row leaves in memory, and Undo brings it back, as the desktop demo does.
                 demoHidden.formUnion(ids)
                 changes = ids.map { MailChange(id: $0, account: "", headerId: "", fromFolder: 0, toFolder: 0, snoozedUntil: nil) }
@@ -704,7 +713,7 @@ final class MailModel {
         notice = nil
         actingID = changes[0].id
         defer { actingID = nil }
-        if Storage.demo { demoHidden.subtract(changes.map(\.id)); await reload(); return }
+        if demo { demoHidden.subtract(changes.map(\.id)); await reload(); return }
         do { try await core.undo(changes: changes) } catch { self.error = error.localizedDescription }
         await reload()
     }
@@ -912,6 +921,8 @@ final class MailModel {
     }
 
     func remove(_ account: MailAccount) async {
+        // The way out of the review demo: its fixture store stays as it is and the real store opens again.
+        if Storage.review { setReview(false); return }
         guard let core else { return }
         do {
             try await core.removeAccount(id: account.id)

@@ -450,7 +450,7 @@ Once:
 Per release:
 
 - Upload screenshots when the UI changes (6.9" iPhone and 13" iPad, see the shot list).
-- Give App Review a test IMAP account and password in the review notes.
+- Give App Review the demo account in the review notes: `review@lagommail.app` with any password opens sample data. A test IMAP account and password is the alternative.
 - Test the TestFlight build on an iPhone and an iPad, then submit for review.
 
 ## Android
