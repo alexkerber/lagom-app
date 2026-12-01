@@ -130,7 +130,7 @@ struct AddAccountView: View {
         if isReviewAddress(email: email) {
             password = ""
             dismiss()
-            await model.setReview(true)
+            model.setReview(true)
             return
         }
         if Storage.review { error = Storage.reviewOnly; return }

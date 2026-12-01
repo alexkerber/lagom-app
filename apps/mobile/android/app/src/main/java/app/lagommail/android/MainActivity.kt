@@ -119,9 +119,10 @@ internal fun debugLaunch(debug: Boolean, demo: String?, theme: String?, review: 
 /** Add account signed in with the review address (core's `isReviewAddress`). Kept across launches until the demo
  *  account is removed; the real store and its saved passwords stay as they were. */
 internal val Context.reviewDemo get() = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("reviewDemo", false)
-/** Enters or leaves the review demo: the app starts again on the other store. Neither store is changed. */
+/** Enters or leaves the review demo: the app starts again on the other store. Neither store is changed.
+ *  A flag that did not reach the disk changes nothing, so the next launch never disagrees with this one. */
 internal fun Context.setReviewDemo(on: Boolean) {
-    getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean("reviewDemo", on).commit()
+    if (!getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean("reviewDemo", on).commit()) return
     startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
 }
 /** A real account in the fixture store would save its password and then never sync. */
@@ -227,7 +228,8 @@ class MainActivity : ComponentActivity() {
         val app = application as LagomApplication
         // A recreated activity already opened this share.
         if (savedInstanceState == null && intent.action in shareActions) shareIntent = intent
-        val launch = debugLaunch(BuildConfig.DEBUG, intent.getStringExtra("lagomDemo"), intent.getStringExtra("lagomTheme"), reviewDemo)
+        val review = reviewDemo
+        val launch = debugLaunch(BuildConfig.DEBUG, intent.getStringExtra("lagomDemo"), intent.getStringExtra("lagomTheme"), review)
         // A forced debug theme sets the bar icons to match it; otherwise they follow the system.
         launch.dark?.let { dark ->
             val none = android.graphics.Color.TRANSPARENT
@@ -244,6 +246,8 @@ class MainActivity : ComponentActivity() {
             })
             val planner: PlannerModel = viewModel()
             LifecycleEventEffect(Lifecycle.Event.ON_START) {
+                // The review demo started or ended in another task: this activity's model holds the other store.
+                if (reviewDemo != review) { finish(); startActivity(Intent(this, MainActivity::class.java)); return@LifecycleEventEffect }
                 val redirectPending = app.pendingSignIn != null
                 model.perform { model.setForeground(true, redirectPending) }
                 planner.perform { planner.reload() }
@@ -261,7 +265,8 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(notificationTarget, model.core) {
                 val target = notificationTarget
                 if (target != null && model.core != null) {
-                    try { model.openNotification(target) }
+                    // A real account's notification means nothing in the demo store.
+                    try { if (!model.demo) model.openNotification(target) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (error: Exception) { model.error = error.mailMessage() }
                     if (notificationTarget == target) notificationTarget = null
