@@ -5,7 +5,7 @@ import UserNotifications
 struct LagomApp: App {
     @UIApplicationDelegateAdaptor(MailAppDelegate.self) private var delegate
     private var model: MailModel { delegate.model }
-    @State private var planner = PlannerModel()
+    private var planner: PlannerModel { delegate.planner }
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// "Not now" was chosen once; the intro never asks again. "Allow" ends with the system's answer.
@@ -66,6 +66,10 @@ struct LagomApp: App {
             .task(id: model.core == nil) {
                 guard let core = model.core else { return }
                 planner.core = core
+                // Without Google sign-in, Calendar reads the device's calendars. The demo's fixture calendar stands alone.
+                if !signInAvailable(provider: .google), !Storage.demo || UserDefaults.standard.string(forKey: "LagomDemoCalendar") != nil {
+                    planner.device = SystemCalendar()
+                }
                 await planner.reload()
             }
             .onChange(of: phase) { _, phase in
@@ -75,6 +79,8 @@ struct LagomApp: App {
                     if phase == .active { await planner.reload() }
                 }
             }
+            // The review demo starts or ends with a new model: every page and task above starts afresh with it.
+            .id(ObjectIdentifier(model))
         }
     }
 

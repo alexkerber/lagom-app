@@ -264,10 +264,13 @@ internal class AccountForm(val choosing: Boolean = false, val fromList: Boolean 
                 if (!choosing && !outlook) HouseButton(if (passwordStep) "Sign in" else "Continue", primary = true,
                     enabled = !connecting && email.isNotBlank() && (!passwordStep || password.isNotEmpty()), onClick = {
                     if (!passwordStep) { passwordStep = true; imapUser = email; smtpUser = email }
+                    // The documented review account: sample data, no server and no saved password.
+                    else if (isReviewAddress(email)) { password = ""; context.setReviewDemo(true) }
                     else {
                         connecting = true
                         model.perform {
                             try {
+                                require(!model.review) { REVIEW_ONLY }
                                 val core = requireNotNull(model.core)
                                 if (advanced) core.addAccountManual(email.trim(), password,
                                     server(imapHost, imapPort, imapUser, imapTls), server(smtpHost, smtpPort, smtpUser, smtpTls))

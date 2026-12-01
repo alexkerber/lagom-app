@@ -1,16 +1,23 @@
 import Foundation
 
-/// Where the store lives. DEBUG builds launched with `-LagomDemo` open a seeded fixture store
-/// instead (the desktop's `LAGOM_DEMO=1`), never the real one, and skip network sync.
+/// Where the store lives. The review account, and DEBUG builds launched with `-LagomDemo`, open a seeded
+/// fixture store instead (the desktop's `LAGOM_DEMO=1`), never the real one, and skip network sync.
 enum Storage {
     /// The mock store is emptied once per launch, not on every `directory()` call (a background wake calls it too).
     nonisolated(unsafe) private static var mockSeeded = false
+    /// Add account signed in with the review address (`isReviewAddress`). Kept across launches until the demo
+    /// account is removed; the real store and the Keychain stay as they were.
+    static var review: Bool {
+        get { UserDefaults.standard.bool(forKey: "lagom.reviewDemo") }
+        set { UserDefaults.standard.set(newValue, forKey: "lagom.reviewDemo") }
+    }
+    /// A real account in the fixture store would save its password and then never sync.
+    static let reviewOnly = "This is the demo account. Remove it in Settings to add your own."
     static var demo: Bool {
         #if DEBUG
-        ProcessInfo.processInfo.arguments.contains("-LagomDemo")
-        #else
-        false
+        if ProcessInfo.processInfo.arguments.contains("-LagomDemo") { return true }
         #endif
+        return review
     }
 
     /// DEBUG builds launched with `-LagomIntroChoose` open the intro on Choose account, for screenshots without taps.

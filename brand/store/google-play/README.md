@@ -26,6 +26,9 @@ What the app sends off the device:
   the address or the password (`crates/lagom-core/src/discovery.rs`). The MX lookup uses the system DNS.
 - Remote images in a message load only after the user taps "Load remote images"
   (`MailHtml.kt` blocks network loads until then).
+- `READ_CALENDAR`: Calendar and Today show the device's calendar events after the user allows it
+  (`DeviceCalendar.kt`). The events are read on the device and sent nowhere, so Calendar is not a
+  collected data type. The privacy policy must still say that the app reads them.
 - No analytics, no crash reporting, no ads and no advertising ID. The app has no SDK that sends data.
 
 | Question                                                   | Answer | Why                                                                                                                                                                                                                                                  |
@@ -49,6 +52,10 @@ functionality, encrypted in transit, deletable.
 - Expected rating: Everyone / PEGI 3 with the "Users Interact" descriptor.
 
 Target audience: 18 and over. The app is not designed for children.
+
+## Review notes (App access)
+
+- Demo account: "Sign in with `review@lagommail.app` and any password. It opens sample data on the device and connects to no server. Remove the account in Settings to leave the demo."
 
 ## Screenshot shot list
 

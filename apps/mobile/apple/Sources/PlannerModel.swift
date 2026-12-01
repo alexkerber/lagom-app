@@ -23,6 +23,16 @@ final class PlannerModel {
     var tasksAccess: [MailAccount] = []
     /// Writable Google calendars; New event shows only when there is one. The demo has the Mac's "Demo calendar".
     var eventCalendars: [EventCalendar] = []
+    /// The device's calendars, in builds without Google sign-in. With it, Google's sign-in buttons stay hidden.
+    var device: (any DeviceCalendar)? {
+        didSet {
+            deviceAccess = device?.access
+            // Already allowed: Calendar opens on the week, not on an empty state, while the first load runs.
+            if deviceAccess == .granted { calendarConnected = true }
+        }
+    }
+    /// What the device's calendars allow; nil in builds that show Google's calendar.
+    private(set) var deviceAccess: DeviceCalendarAccess?
     var counts: [MailCounts] = []
     var error: String?
     /// How far ahead Calendar lists cached events.
@@ -66,9 +76,10 @@ final class PlannerModel {
         mailLoad += 1
         let load = mailLoad
         do {
-            let today = try await core.today(unreadLimit: 3)
+            var today = try await core.today(unreadLimit: 3)
             let counts = try await core.mailCounts()
             guard load == mailLoad else { return }
+            today.events = withDevice(today.events, from: DateWords().day(today.day) ?? Date(), days: 1)
             self.today = today
             self.counts = counts
         } catch { if load == mailLoad { self.error = error.localizedDescription } }
@@ -85,7 +96,7 @@ final class PlannerModel {
             let lists = try await core.todoLists()
             var todos: [Int64: [Todo]] = [:]
             for list in lists { todos[list.id] = try await core.todos(list: list.id, includeDone: true) }
-            let tasksAccess = try await core.tasksAccessNeeded()
+            let tasksAccess = device == nil ? try await core.tasksAccessNeeded() : []
             guard load == todosLoad else { return }
             self.lists = lists
             self.todos = todos
@@ -99,12 +110,16 @@ final class PlannerModel {
         guard let core else { return }
         do {
             let agenda = try await core.agenda(startDay: DateWords().coreDay(Date()), days: Self.agendaDays)
-            calendarConnected = try await core.calendarConnected()
-            calendarAccess = try await core.calendarAccessNeeded()
+            let connected = try await core.calendarConnected()
+            deviceAccess = device?.access
+            // Allowed device calendars count as connected: an empty day is then a free one.
+            calendarConnected = connected || deviceAccess == .granted
+            calendarAccess = device == nil ? try await core.calendarAccessNeeded() : []
             calendarGranted = try await core.calendarGranted()
             // The demo's calendar only in the store that has one, not in `-LagomDemoCalendar`'s empty states.
-            eventCalendars = Storage.demo ? (calendarConnected ? [EventCalendar(account: "", calendar: "demo", label: "Demo calendar")] : [])
-                : try await core.eventCalendars()
+            // Without Google sign-in a cached Google calendar cannot take a new event either.
+            eventCalendars = Storage.demo ? (connected ? [EventCalendar(account: "", calendar: "demo", label: "Demo calendar")] : [])
+                : device == nil ? try await core.eventCalendars() : []
             self.agenda = agenda
         } catch { self.error = error.localizedDescription }
         await reloadWeek()
@@ -118,8 +133,22 @@ final class PlannerModel {
         let load = weekLoad
         do {
             let week = try await core.agenda(startDay: DateWords().coreDay(weekStart), days: 7)
-            if load == weekLoad { self.week = week } // only the latest request lands
+            if load == weekLoad { self.week = withDevice(week, from: weekStart, days: 7) } // only the latest request lands
         } catch { if load == weekLoad { self.error = error.localizedDescription } }
+    }
+
+    /// Core's events with the device's for the same days, once the device's calendars are allowed.
+    private func withDevice(_ items: [AgendaItem], from start: Date, days: Int) -> [AgendaItem] {
+        let from = Calendar.current.startOfDay(for: start)
+        guard let device, device.access == .granted,
+              let to = Calendar.current.date(byAdding: .day, value: days, to: from).map(Calendar.current.startOfDay(for:)) else { return items }
+        return mergedAgenda(items, agendaItems(device.events(from: from, to: to), from: from, days: days))
+    }
+
+    /// "Show your calendar": the system asks once, then Calendar and Today fill.
+    func allowDeviceCalendar() async {
+        await device?.request()
+        await reload()
     }
 
     /// Moves the week by `weeks`; 0 goes back to this week.

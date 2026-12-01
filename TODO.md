@@ -108,6 +108,7 @@
 - [ ] Android acceptance on owned hardware: JNA loading, Keystore persistence/invalidation, WebView privacy, gestures/accessibility, tablet/foldable layout and provider TLS. Build/JVM checks do not verify runtime behavior; no emulator or device used. OAuth, background sync/push, attachment transfer and durable draft restoration remain outside the first slice.
 - [x] `lagom-ffi` on `lagom-core`, pinned UniFFI 0.32.2 proc macros and generated Swift bindings. Stable records/errors, serialized network work with independent local WAL access, native Apple keyring and existing HTTP stack cross-compile unchanged. Rust loopback IMAP/SMTP and temporary-store fixtures cover the boundary; Android/Kotlin/JNA bindings and the platform credential callback are supplied by the Android slice.
 
+- [ ] Store review demo: Add account with `review@lagommail.app` and any password opens the seeded demo store in release builds (iOS, Android), PR #292. No real review mailbox exists. Verified on the iOS simulator; Android not run on a device.
 ## Mail (v1)
 
 - [x] HTML reply fixes from Codex review 2026-11-20 (PR #210, `fix/review-drafts`): HTML-only server drafts, referenced non-image parts, Reply during inline loading, inline cap, FFI `save_draft` quote default, Mac keyboard quote controls, iOS compose scrolling. Rust, gpui, iOS build-for-testing, Swift smoke and Android JVM tests pass. Not verified: iOS layout and focus restore on a device, VoiceOver names on Mac (gpui has no accessibility tree), a deferred-body Reply on mobile, and a reader fetch running alongside Reply's.
@@ -364,6 +365,10 @@ Spec: `docs/calendar-tasks.md` (2026-11-08). Open decisions are in its last sect
 - [ ] Calendar event panel: edit the event in the panel; show attendees and description once sync stores them.
 - [x] Mobile calendar: New event on iPhone, iPad and Android with the Mac's form; one plain "13:00" hour label on Mac, iOS and Android; Calendar page edges on the system layout margin on the Duo cover and iPad. Branch `ui/calendar-mobile`. Measured in demo: Duo cover 20/20 pt, iPad 20/20 pt from the sidebar and the right edge, Android 16 dp; no margin change was needed past #207. Not verified: a real Google save and its next sync, the Meet link that follows, Android tablet and TalkBack/VoiceOver, the Duo unfolded. Mobile does not enforce the Mac's 15-minute steps.
 - [ ] Create Microsoft meetings with Teams attached. Zoom is outside v1.
+- [ ] Mobile device calendar, branch `mobile/device-calendar`: builds without Google sign-in read the device's calendars (EventKit, `CalendarContract`) into Calendar and Today after "Show your calendar", and hide every Google calendar and Tasks button. Read only. iOS simulator: ask, refuse, allow and an all-day event checked on iPhone and iPad. Android: built and JVM-tested, not run on a device.
+- [ ] Device calendar: create and edit events in a writable device calendar. New event still needs a writable Google calendar.
+- [ ] Device calendar: the calendar's own colour on its events, a meeting link, and a reload on the system's calendar-changed notice (now: foreground, pull to refresh and opening the page).
+- [x] Privacy policy (`site/privacy.html`): say that the mobile apps read the device's calendars on the device and send them nowhere. Google Play asks for this with `READ_CALENDAR`.
 
 ## Tasks
 

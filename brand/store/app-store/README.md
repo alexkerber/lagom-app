@@ -46,6 +46,8 @@ Apple counts data as collected when it leaves the device to the developer or a p
 
 - Mail, contacts from mail, drafts and the account password go only between the device and the mail
   server the user types in. The password stays in the iOS Keychain.
+- Calendar events come from the device's calendars (EventKit) after the user allows it. lagom shows
+  them and sends them nowhere, so they are not collected.
 - No analytics, no crash reporter, no ads, no third-party SDK. lagom runs no server.
 - Email-first setup sends the **domain** of the address (not the address) to
   `autoconfig.thunderbird.net` (Mozilla) to look up the server settings. lagom keeps nothing from it.
@@ -97,3 +99,4 @@ xcrun simctl status_bar "$UDID" clear
 
 - A test IMAP account with its password, and the server names if discovery does not find them.
 - "lagom has no account of its own. Tap Add account on the first screen and enter the test account."
+- Demo account: "Sign in with `review@lagommail.app` and any password. It opens sample data on the device and connects to no server. Remove the account in Settings to leave the demo."
