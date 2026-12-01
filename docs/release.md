@@ -17,16 +17,22 @@ and the steps that need a human (certificates, store accounts, secrets).
   published release. The site links there. Betas are full releases, not GitHub pre-releases, because
   "latest" skips pre-releases; a tag makes a draft, and publishing the draft ships it.
 
-| Platform | Where the version goes                                                                       | Build number                                                            |
-| -------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| macOS    | `CFBundleShortVersionString` = `1.2.3`, dmg `lagom-1.2.3.dmg`                                | `CFBundleVersion` = commit time, UTC `YYYYMMDDHHMM`                     |
-| Windows  | `lagom.rc` `FILEVERSION`/`PRODUCTVERSION` = `1,2,3,0`, installer `lagom-1.2.3-windows-x64.*` | none                                                                    |
-| Linux    | package version `1.2.3`, files `lagom-1.2.3-linux-x86_64.*`                                  | none                                                                    |
-| iOS      | `MARKETING_VERSION` = `1.2.3` (pass it to `xcodebuild`, do not edit `project.yml`)           | `CURRENT_PROJECT_VERSION` = UTC minute (`release.sh` already does this) |
-| Android  | `versionName` = `LAGOM_VERSION`                                                              | `versionCode` = major×1 000 000 + minor×10 000 + patch×100 + n          |
+| Platform | Where the version goes                                                                       | Build number                                                                           |
+| -------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| macOS    | `CFBundleShortVersionString` = `1.2.3`, dmg `lagom-1.2.3.dmg`                                | `CFBundleVersion`: dmg = the Android rule; App Store = commit time, UTC `YYYYMMDDHHMM` |
+| Windows  | `lagom.rc` `FILEVERSION`/`PRODUCTVERSION` = `1,2,3,0`, installer `lagom-1.2.3-windows-x64.*` | none                                                                                   |
+| Linux    | package version `1.2.3`, files `lagom-1.2.3-linux-x86_64.*`                                  | none                                                                                   |
+| iOS      | `MARKETING_VERSION` = `1.2.3` (pass it to `xcodebuild`, do not edit `project.yml`)           | `CURRENT_PROJECT_VERSION` = UTC minute (`release.sh` already does this)                |
+| Android  | `versionName` = `LAGOM_VERSION`                                                              | `versionCode` = major×1 000 000 + minor×10 000 + patch×100 + n                         |
 
 Android `n` is the pre-release number (`beta.4` gives 4) and 99 for the final release. So
 `v1.2.3-beta.4` gives 1020304 and `v1.2.3` gives 1020399, and the final release always sorts last.
+
+The dmg uses the same number as `CFBundleVersion`, because Sparkle offers an update only when that
+number is higher. A beta and the final release on one commit still differ. Development builds
+(`0.0.0-dev.<sha>`) get 0. The dmg accepts only `beta.N` as a pre-release label, because the number
+alone orders builds: `rc.1` would sort below `beta.4`. The App Store build keeps the commit time: App Store Connect already has
+builds with that number, and a store build number must not go down.
 
 The Windows, Linux and Android rows are the agreed rule. Their scripts implement it in their own
 branches. Not verified on `main` when this page was written.
@@ -39,7 +45,7 @@ branches. Not verified on `main` when this page was written.
 4. Each desktop packaging workflow builds on the tag and uploads its files to one **draft** GitHub
    release. The first workflow to finish creates the draft.
 5. Download every file from the draft. Install and open each one on a clean machine or account.
-6. Check that the tag has one draft with every platform's files. Only `release-draft.yml` creates it, at tag push; the platform uploads wait for it (`scripts/upload-release.sh`). Write the release notes and publish the draft. Publishing makes it the "latest" release.
+6. Check that the tag has one draft with every platform's files. Only `release-draft.yml` creates it, at tag push; the platform uploads wait for it (`scripts/upload-release.sh`). Check that `lagom-<version>.appcast.xml` is there next to the dmg. Write the release notes and publish the draft. Publishing makes it the "latest" release and puts the dmg in the update feed (see [Automatic updates on macOS](#automatic-updates-on-macos)).
 7. Upload the iOS and Android builds to the stores (see below). Store review takes one to several days.
 
 ### Before you tag
@@ -84,12 +90,16 @@ Signing and upload secrets live in the GitHub environment `release`, not in the 
 Workflow: `.github/workflows/package-macos.yml`. Script: `scripts/package-macos.sh`.
 
 - The dmg holds one universal app (Apple Silicon and Intel), built with `lipo`. Minimum macOS 13.
-- Tags `v*`: build, sign with the Developer ID, notarize, staple and upload to the draft release.
+- Tags `v*`: build, sign with the Developer ID, notarize, staple, sign the update for Sparkle and
+  upload the dmg and its appcast item to the draft release.
 - Pull requests that change packaging: a dmg with an ad-hoc signed app, as a workflow artifact.
   The dmg itself is unsigned.
 - `workflow_dispatch` on a branch: as a pull request, with the version `0.0.0-dev.<sha>`. It never
   uses the Developer ID: the keys are in the `release` environment, which admits only `v*` tags. On
   a `v*` tag it runs as a tag push.
+- When the environment lacks `SPARKLE_ED_PRIVATE_KEY`, or the commit lacks
+  `apps/desktop/macos/sparkle-ed-public-key`, a tag run fails and attaches nothing. A missing key file
+  stops `build` before cargo; a missing secret stops `sparkle`.
 - When the environment lacks `MACOS_CERTIFICATE_P12` or `APPLE_NOTARY_KEY`, a tag run fails in `sign`
   and attaches nothing. An ad-hoc release would not open on other Macs, and its new signature would
   make the keychain ask about every saved password after an update.
@@ -108,7 +118,15 @@ or a write token:
 | `build`   | cargo, `package-macos.sh --build-only`: the unsigned universal `lagom.app`. Uploads it as a tar, with its SHA-256 as a job output.                                                                                                                                  | `LAGOM_OAUTH_ENV` (a build input)     |
 | `check`   | Not `v*` tags. A fresh runner, a sparse checkout of this commit. `unpack-macos-app.sh`, then `package-macos.sh --sign-only` ad hoc. The dmg is a workflow artifact.                                                                                                 | None                                  |
 | `sign`    | `environment: release`, `v*` tags only. As `check`: `unpack-macos-app.sh` checks the hash and the entries before any step gets a key. Then `--sign-only` signs with the Developer ID, packs, notarizes and staples. No cargo, no rustup, nothing from the tar runs. | `MACOS_*`, `APPLE_NOTARY_*`           |
-| `release` | `v*` tags after `sign`. No environment. Checks the dmg hash from `sign` and attaches it to the draft.                                                                                                                                                               | `GITHUB_TOKEN` with `contents: write` |
+| `sparkle` | `environment: release`, `v*` tags only. A fresh runner, a sparse checkout of this commit. Checks the dmg hash from `sign`, then `sparkle-item.sh` EdDSA-signs the dmg and writes its appcast item. No cargo, nothing from the dmg runs.                            | `SPARKLE_ED_PRIVATE_KEY`              |
+| `release` | `v*` tags after `sign` and `sparkle`. No environment. Checks the dmg and item hashes from those jobs and attaches both to the draft.                                                                                                                                | `GITHUB_TOKEN` with `contents: write` |
+
+`--sign-only` also checks the app before it signs: the bundle ID, the version, the build number, and
+`SUPublicEDKey` and `SUFeedURL` against this commit's `apps/desktop/macos/sparkle-ed-public-key`
+and the fixed feed URL. An app with Sparkle keys but no key file in the commit stops it. Then it
+writes Info.plist again from this commit, so no setting from the build job gets signed. So the build
+job cannot swap the update key, the feed or `Sparkle.framework`. It can still change the code: the
+split keeps the keys away from the build, it does not prove the build benign.
 
 `unpack-macos-app.sh` allows only the files that `--build-only` writes, as plain files and folders.
 Tested locally 2026-11-30 with test tars: a wrong or malformed hash, a symbolic link, a hard link,
@@ -141,6 +159,7 @@ notarization. Notarization uses the keychain profile `lagom-notary` unless `LAGO
 | `APPLE_NOTARY_KEY_ID`        | The API key ID (10 characters)                                                                                                          |
 | `APPLE_NOTARY_ISSUER_ID`     | The issuer ID (a UUID) from the same App Store Connect page                                                                             |
 | `LAGOM_OAUTH_ENV`            | The full text of `.env.oauth` (Google and Microsoft client IDs). Optional; without it OAuth sign-in is off. Linux uses the same secret. |
+| `SPARKLE_ED_PRIVATE_KEY`     | The Sparkle EdDSA private key. Only `scripts/sparkle-keys.sh` sets it. A tag run without it fails in `sparkle`.                         |
 
 ### Human steps for macOS (once)
 
@@ -161,8 +180,73 @@ notarization. Notarization uses the keychain profile `lagom-notary` unless `LAGO
    ```
 
 5. Delete the local .p12 and .p8 copies, or keep them only in a password manager.
-6. Push a `v*` tag and check that the `sign` log shows `Authority=Developer ID Application` and an
-   accepted notarization. A dispatch on a branch signs ad hoc only.
+6. Make the Sparkle keys and commit the public key (see [Automatic updates on macOS](#automatic-updates-on-macos)).
+7. Push a `v*` tag and check that the `sign` log shows `Authority=Developer ID Application` and an
+   accepted notarization, and that the `sparkle` log shows the appcast item. A dispatch on a branch
+   signs ad hoc only.
+
+### Automatic updates on macOS
+
+The dmg updates itself with [Sparkle 2](https://sparkle-project.org) (2.10.1, pinned with its
+checksum in `scripts/sparkle.sh`). The App Store build has no Sparkle: the store updates it.
+
+- The app menu has "Check for Updates…" under About when Sparkle loaded. Settings, General has
+  "Check for updates automatically". It is off until the person turns it on, so lagom sends nothing unasked (see
+  [In-app update check](#in-app-update-check-decision)). Sparkle saves that switch in its own user
+  defaults.
+- When the switch is on, Sparkle checks once a day, downloads in the background and installs when
+  lagom quits. "Check for Updates…" shows Sparkle's own window with Install and Relaunch.
+- Feed: `https://lagommail.app/appcast.xml`, on GitHub Pages. `pages.yml` builds it on every deploy
+  with `scripts/appcast.sh`, from the `lagom-<version>.appcast.xml` files of the 20 newest
+  **published** releases. Publishing, unpublishing or deleting a published release redeploys the site
+from `main`, so a withdrawn release leaves the feed. GitHub reads the trigger from the tagged commit,
+so for a tag older than this rule run `gh workflow run pages.yml --ref main` after a withdrawal. Drafts never appear,
+  because their download links do not work. The `build` job reads the releases with a read-only
+  token; only `deploy` holds `pages: write`. A failed release listing stops the run, so the last feed
+  stays up.
+- Every release is a beta today, so the feed has betas. A separate beta channel
+  (`sparkle:channel`) comes when stable releases start.
+- Security: every dmg is signed with an EdDSA key (`sign_update`), and the app has the public key
+  as `SUPublicEDKey`. `SUVerifyUpdateBeforeExtraction` checks the signature before Sparkle opens the
+  dmg. The feed is HTTPS only. Sparkle accepts an update when the EdDSA signature matches. Its only
+  other path is for a key change: the new dmg and app carry the same Developer ID team. So the
+  Developer ID also authorizes updates, and CI keeps it in `sign`, away from cargo. Sparkle always
+  rejects an app with a broken code signature.
+- The build phase of `scripts/package-macos.sh` compiles the updater (`LAGOM_SPARKLE=1`, see
+  `apps/desktop/build.rs`) and writes the Sparkle keys into Info.plist. The sign phase checks them,
+  embeds `Sparkle.framework` from the pinned release in `Contents/Frameworks` without its XPC
+  services (they serve sandboxed apps only), and signs Autoupdate, Updater.app, the framework and
+  then the app with the hardened runtime. The framework never comes from the build job.
+- `scripts/sparkle-item.sh <version>` signs a notarized dmg and writes its `<item>`. It checks that
+  the dmg's `SUPublicEDKey` is this commit's key, and checks the new signature against that key
+  with CryptoKit, so a wrong private key fails the tag run. A local release runs it with the
+  Keychain key. CI
+  runs it only for tags, in the `sparkle` job, so build scripts of dependencies never see the
+  private key.
+- Without `apps/desktop/macos/sparkle-ed-public-key` the app builds and runs without an updater:
+  no menu item and no Settings row. Pull request CI passes. A `v*` tag fails in `build`.
+- An ad-hoc signed app (pull requests, `LAGOM_SIGN_IDENTITY=-`) contains Sparkle, but the hardened
+  runtime refuses to load it, so that build has no updater and no menu item. Measured 2026-11-20 on
+  #215; Developer ID signing loads it.
+- Test on your Mac: a debug build reads `LAGOM_SPARKLE_FEED` as the feed URL (release builds do
+  not), so it can point at an appcast on `127.0.0.1` signed with a throwaway key.
+
+Key setup (once, on the Mac that signs releases, before the first release with updates):
+
+```sh
+scripts/sparkle-keys.sh   # needs gh signed in; Keychain asks to allow generate_keys
+git add apps/desktop/macos/sparkle-ed-public-key && git commit -m "macOS: Sparkle public key"
+```
+
+The script makes the key pair in the login Keychain (account `lagom`), or keeps the one there. It
+stores the private key as `SPARKLE_ED_PRIVATE_KEY` in the `release` environment
+(`gh secret set --env release`) through a temp file that only you can read and that it deletes. It
+prints and writes only the public key. Back up the private key once in a password manager:
+`target/sparkle/bin/generate_keys --account lagom -x <file>`, then delete the file. Without the
+private key, no update reaches the installed apps.
+
+Local release: `scripts/package-macos.sh 1.2.3` also writes `target/macos/lagom-1.2.3.appcast.xml`.
+Upload it with the dmg: `scripts/upload-release.sh v1.2.3 target/macos/lagom-1.2.3.dmg target/macos/lagom-1.2.3.appcast.xml`.
 
 ### Mac App Store
 
@@ -461,12 +545,13 @@ Human steps (once):
 
 ## In-app update check: decision
 
-Decision: a small "new version available" check against GitHub releases fits. Sparkle does not fit now.
-Not implemented on this branch. Tracked as an open item below.
+Decision (2026-11-20): the macOS dmg installs updates itself with Sparkle. See
+[Automatic updates on macOS](#automatic-updates-on-macos). Its automatic checks follow the rule
+below: off until the person turns them on.
 
-- Sparkle installs updates itself, but it is macOS only. It needs an embedded framework, an EdDSA key,
-  a hosted appcast and Objective-C glue from Rust. Revisit when automatic installs matter.
-- The check that fits:
+Windows and Linux keep the notify-only plan below. Not implemented yet. Tracked as an open item below.
+
+- The check that fits Windows and Linux:
   - At most once a day, send `GET https://api.github.com/repos/alexkerber/lagom-app/releases/latest` with
     the reqwest client in `lagom-core`. Send no cookies and no identifiers. GitHub sees the IP address
     and a fixed user agent only.
@@ -476,10 +561,11 @@ Not implemented on this branch. Tracked as an open item below.
   - Settings get a "Check for updates" switch, off by default, saved with the other settings. lagom sends
     nothing until the person turns it on.
   - Add the check to `site/privacy.html` ("What lagom sends") in the same pull request.
-  - The same code serves macOS, Windows and Linux. The stores update iOS and Android.
+  - The same code serves Windows and Linux. Sparkle updates the macOS dmg. The stores update the
+    App Store build, iOS and Android.
 - Why it is not on this branch: it needs a settings switch and a row in the main window. Other
   branches change those files now. Do it after they merge.
 
 ## Open items
 
-- [ ] Desktop: the update check described above.
+- [ ] Windows and Linux: the update check described above.

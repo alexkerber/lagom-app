@@ -11,6 +11,9 @@ actions!(
     [Quit, Hide, HideOthers, ShowAll, Minimize, Zoom, ToggleFullScreen, OpenRepository, About]
 );
 
+#[cfg(lagom_sparkle)]
+actions!(lagom, [CheckForUpdates]);
+
 use crate::settings::REPOSITORY;
 
 pub fn init(cx: &mut App) {
@@ -29,6 +32,8 @@ pub fn init(cx: &mut App) {
         cx.quit();
     });
     cx.on_action(|_: &About, _| crate::icon::about());
+    #[cfg(lagom_sparkle)]
+    cx.on_action(|_: &CheckForUpdates, _| crate::updates::check());
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -45,23 +50,28 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
     ]);
 
+    let app_menu = vec![
+        MenuItem::action("About lagom", About),
+        MenuItem::separator(),
+        MenuItem::action("Settings…", crate::main_window::OpenSettings),
+        MenuItem::separator(),
+        MenuItem::os_submenu("Services", SystemMenuType::Services),
+        MenuItem::separator(),
+        MenuItem::action("Hide lagom", Hide),
+        MenuItem::action("Hide Others", HideOthers),
+        MenuItem::action("Show All", ShowAll),
+        MenuItem::separator(),
+        MenuItem::action("Quit lagom", Quit),
+    ];
+    // Only when Sparkle loaded (updates::start ran first); an ad-hoc signed app cannot load it.
+    #[cfg(lagom_sparkle)]
+    let app_menu = {
+        let mut items = app_menu;
+        if crate::updates::automatic().is_some() { items.insert(1, MenuItem::action("Check for Updates…", CheckForUpdates)); }
+        items
+    };
     cx.set_menus(vec![
-        Menu {
-            name: "lagom".into(),
-            items: vec![
-                MenuItem::action("About lagom", About),
-                MenuItem::separator(),
-                MenuItem::action("Settings…", crate::main_window::OpenSettings),
-                MenuItem::separator(),
-                MenuItem::os_submenu("Services", SystemMenuType::Services),
-                MenuItem::separator(),
-                MenuItem::action("Hide lagom", Hide),
-                MenuItem::action("Hide Others", HideOthers),
-                MenuItem::action("Show All", ShowAll),
-                MenuItem::separator(),
-                MenuItem::action("Quit lagom", Quit),
-            ],
-        },
+        Menu { name: "lagom".into(), items: app_menu },
         Menu { name: "File".into(), items: vec![MenuItem::action("Close Window", CloseWindow)] },
         // Done and Later stay off the menu: a key equivalent without cmd could catch typed letters.
         Menu {
