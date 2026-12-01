@@ -112,6 +112,11 @@ skip network sync. Real accounts and the Keychain are never touched. Add
 xcrun simctl launch <your-simulator-udid> com.alexkerber.lagom -LagomDemo -lagom.section today
 ```
 
+Every build, release too, opens the same fixture store when Add account gets the
+address `review@lagommail.app` with any password. This is the documented account
+for store review: no server, no saved password, and the real store stays as it
+was. The demo stays across launches until its account is removed in Settings.
+
 HTML uses a nonpersistent WKWebView, JavaScript disabled, and the same CSP and
 resource-hint blocking policy as desktop. A message-scoped `WKURLSchemeHandler`
 serves only that message's cached CID parts through `lagom-cid`; Rust rewrites and

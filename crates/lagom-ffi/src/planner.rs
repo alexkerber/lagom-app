@@ -277,11 +277,13 @@ impl LagomCore {
     }
 }
 
-/// Fills an empty store with fixed sample mail, tasks and events for screenshots. Accounts get no
-/// password, so sync fails; the app skips sync in demo mode.
-/// shortcut: shipped in release builds but only called from the DEBUG `-LagomDemo` launch argument; gate behind a cargo feature if the binary size matters.
+/// Fills an empty store with fixed sample mail, tasks and events, for screenshots and for the review account.
+/// Accounts get no password, so sync fails; the app skips sync in demo mode.
 #[uniffi::export]
 pub fn seed_demo(data_dir: String) -> Result<()> { seed(data_dir, None) }
+/// The documented review account: Add account opens the demo store for this address, with any password and no server.
+#[uniffi::export]
+pub fn is_review_address(email: String) -> bool { email.trim().eq_ignore_ascii_case("review@lagommail.app") }
 /// The same fixtures without a fetched calendar, for screenshots of Calendar's empty states. `state`: "google"
 /// makes the first account a Google account with mail access only, "granted" one that allowed calendar access
 /// but has no fetch yet; anything else keeps password accounts.
@@ -414,6 +416,14 @@ mod tests {
         let added = core.add_todo_list("Errands".into()).await.unwrap();
         assert!(!added.is_default);
         assert_eq!(core.todo_lists().await.unwrap().last(), Some(&added));
+    }
+
+    #[test]
+    fn review_address_matches_whole_address_only() {
+        for email in ["review@lagommail.app", " Review@LagomMail.app\n"] { assert!(is_review_address(email.into()), "{email:?}"); }
+        for email in ["", "review@lagommail.app.example", "a.review@lagommail.app", "review+1@lagommail.app", "review@lagommail.se"] {
+            assert!(!is_review_address(email.into()), "{email:?}");
+        }
     }
 
     #[tokio::test]

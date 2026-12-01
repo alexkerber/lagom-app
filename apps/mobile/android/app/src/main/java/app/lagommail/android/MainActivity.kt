@@ -91,7 +91,7 @@ class LagomApplication : Application() {
         check(credentials)
         return LagomCore.open(File(noBackupFilesDir, "mail").absolutePath)
     }
-    /** A store of fixture mail in the cache, never the real one, for a debug [DebugLaunch.demo]. "welcome" starts empty each time. */
+    /** A store of fixture mail in the cache, never the real one, for a [DebugLaunch.demo]. "welcome" starts empty each time. */
     fun demoCore(demo: String): LagomCore {
         check(credentials)
         val directory = File(cacheDir, if (demo == "mail" || demo == "notifications") "demo" else "demo-$demo")
@@ -110,15 +110,27 @@ class LagomApplication : Application() {
 /**
  * Debug-only launch extras for screenshots without real accounts, as desktop's `LAGOM_DEMO` and `LAGOM_THEME`:
  * `--es lagomDemo mail|welcome|notifications|calendar-google|calendar-granted|calendar-none|compose-quote` and `--es lagomTheme light|dark`. A release build ignores both.
+ * `review` ([reviewDemo]) opens the "mail" demo in every build; a debug demo wins.
  */
 internal data class DebugLaunch(val demo: String? = null, val dark: Boolean? = null)
-internal fun debugLaunch(debug: Boolean, demo: String?, theme: String?): DebugLaunch =
-    if (!debug) DebugLaunch() else DebugLaunch(demo?.takeIf { it in setOf("mail", "welcome", "notifications", "calendar-google", "calendar-granted", "calendar-none", "compose-quote") },
+internal fun debugLaunch(debug: Boolean, demo: String?, theme: String?, review: Boolean = false): DebugLaunch =
+    if (!debug) DebugLaunch("mail".takeIf { review })
+    else DebugLaunch(demo?.takeIf { it in setOf("mail", "welcome", "notifications", "calendar-google", "calendar-granted", "calendar-none", "compose-quote") } ?: "mail".takeIf { review },
         when (theme) { "light" -> false; "dark" -> true; else -> null })
 
 /** Calendar reads the device's calendars when Google sign-in is off. A demo store keeps to its fixtures, except the
  *  `calendar-*` demos of Calendar's empty states ([demo] is the debug launch's demo, null outside one). */
 internal fun deviceCalendarOffered(googleSignIn: Boolean, demo: String?) = !googleSignIn && (demo == null || demo.startsWith("calendar-"))
+/** Add account signed in with the review address (core's `isReviewAddress`). Kept across launches until the demo
+ *  account is removed; the real store and its saved passwords stay as they were. */
+internal val Context.reviewDemo get() = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("reviewDemo", false)
+/** Enters or leaves the review demo: the app starts again on the other store. Neither store is changed. */
+internal fun Context.setReviewDemo(on: Boolean) {
+    getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean("reviewDemo", on).commit()
+    startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+}
+/** A real account in the fixture store would save its password and then never sync. */
+internal const val REVIEW_ONLY = "This is the demo account. Remove it in Settings to add your own."
 
 /** The redirect of a browser sign-in, or null for any other link. The core then checks the exact URI and state. */
 internal fun signInRedirect(action: String?, data: String?, appId: String): String? = data?.takeIf {
@@ -220,7 +232,8 @@ class MainActivity : ComponentActivity() {
         val app = application as LagomApplication
         // A recreated activity already opened this share.
         if (savedInstanceState == null && intent.action in shareActions) shareIntent = intent
-        val launch = debugLaunch(BuildConfig.DEBUG, intent.getStringExtra("lagomDemo"), intent.getStringExtra("lagomTheme"))
+        val review = reviewDemo
+        val launch = debugLaunch(BuildConfig.DEBUG, intent.getStringExtra("lagomDemo"), intent.getStringExtra("lagomTheme"), review)
         // A forced debug theme sets the bar icons to match it; otherwise they follow the system.
         launch.dark?.let { dark ->
             val none = android.graphics.Color.TRANSPARENT
@@ -233,7 +246,7 @@ class MainActivity : ComponentActivity() {
                 override fun <T : ViewModel> create(modelClass: Class<T>): T = MailModel(open = {
                     withContext(Dispatchers.IO) { launch.demo?.let(app::demoCore) ?: app.core }
                 }, attachmentDirectory = File(cacheDir, "attachments"), sendLater = { if (launch.demo == null) SendWorker.schedule(applicationContext) },
-                    demo = launch.demo != null) as T
+                    demo = launch.demo != null, review = review) as T
             })
             val planner: PlannerModel = viewModel()
             // Without Google sign-in, Calendar reads the device's calendars. The open core has the sign-in configuration.
@@ -244,6 +257,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             LifecycleEventEffect(Lifecycle.Event.ON_START) {
+                // The review demo started or ended without this activity: its model holds the other store.
+                if (reviewDemo != model.review) { finish(); startActivity(Intent(this, MainActivity::class.java)); return@LifecycleEventEffect }
                 val redirectPending = app.pendingSignIn != null
                 model.perform { model.setForeground(true, redirectPending) }
                 planner.perform { planner.reload() }
@@ -261,7 +276,8 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(notificationTarget, model.core) {
                 val target = notificationTarget
                 if (target != null && model.core != null) {
-                    try { model.openNotification(target) }
+                    // A real account's notification means nothing in the demo store.
+                    try { if (!model.demo) model.openNotification(target) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (error: Exception) { model.error = error.mailMessage() }
                     if (notificationTarget == target) notificationTarget = null

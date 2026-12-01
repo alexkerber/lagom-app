@@ -108,6 +108,7 @@
 - [ ] Android acceptance on owned hardware: JNA loading, Keystore persistence/invalidation, WebView privacy, gestures/accessibility, tablet/foldable layout and provider TLS. Build/JVM checks do not verify runtime behavior; no emulator or device used. OAuth, background sync/push, attachment transfer and durable draft restoration remain outside the first slice.
 - [x] `lagom-ffi` on `lagom-core`, pinned UniFFI 0.32.2 proc macros and generated Swift bindings. Stable records/errors, serialized network work with independent local WAL access, native Apple keyring and existing HTTP stack cross-compile unchanged. Rust loopback IMAP/SMTP and temporary-store fixtures cover the boundary; Android/Kotlin/JNA bindings and the platform credential callback are supplied by the Android slice.
 
+- [ ] Store review demo: Add account with `review@lagommail.app` and any password opens the seeded demo store in release builds (iOS, Android), PR #292. No real review mailbox exists. Verified on the iOS simulator; Android not run on a device.
 ## Mail (v1)
 
 - [x] HTML reply fixes from Codex review 2026-11-20 (PR #210, `fix/review-drafts`): HTML-only server drafts, referenced non-image parts, Reply during inline loading, inline cap, FFI `save_draft` quote default, Mac keyboard quote controls, iOS compose scrolling. Rust, gpui, iOS build-for-testing, Swift smoke and Android JVM tests pass. Not verified: iOS layout and focus restore on a device, VoiceOver names on Mac (gpui has no accessibility tree), a deferred-body Reply on mobile, and a reader fetch running alongside Reply's.

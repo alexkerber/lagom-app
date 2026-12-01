@@ -53,6 +53,10 @@ functionality, encrypted in transit, deletable.
 
 Target audience: 18 and over. The app is not designed for children.
 
+## Review notes (App access)
+
+- Demo account: "Sign in with `review@lagommail.app` and any password. It opens sample data on the device and connects to no server. Remove the account in Settings to leave the demo."
+
 ## Screenshot shot list
 
 Use a demo IMAP account with made-up senders. Never show real mail. Light theme first, then one dark
