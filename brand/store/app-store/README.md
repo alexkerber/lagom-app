@@ -97,3 +97,4 @@ xcrun simctl status_bar "$UDID" clear
 
 - A test IMAP account with its password, and the server names if discovery does not find them.
 - "lagom has no account of its own. Tap Add account on the first screen and enter the test account."
+- Demo account: "Sign in with `review@lagommail.app` and any password. It opens sample data on the device and connects to no server. Remove the account in Settings to leave the demo."

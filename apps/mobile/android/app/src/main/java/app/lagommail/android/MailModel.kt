@@ -119,7 +119,7 @@ internal class MailModel(
     private val now: () -> Long = { System.currentTimeMillis() },
     /** Sends the outbox from WorkManager, which outlives a frozen or killed process. */
     private val sendLater: () -> Unit = {},
-    /** A debug demo store: its accounts have no server or password, so nothing syncs, flags or downloads. */
+    /** A demo store (a debug launch or the review account): its accounts have no server or password, so nothing syncs, flags or downloads. */
     val demo: Boolean = false,
 ) : ViewModel() {
     var downloadingAttachments by mutableStateOf<Set<Pair<Long, String>>>(emptySet()); private set

@@ -63,7 +63,8 @@ struct LagomApp: App {
                 await cleanUpStore()
             }
             // Local tasks and events load as soon as the store opens, not after the first sync.
-            .task(id: model.core == nil) {
+            // Also when another store takes this one's place (the review demo).
+            .task(id: model.core.map(ObjectIdentifier.init)) {
                 guard let core = model.core else { return }
                 planner.core = core
                 await planner.reload()

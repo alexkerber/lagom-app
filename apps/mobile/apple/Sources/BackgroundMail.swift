@@ -37,6 +37,8 @@ final class MailAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             task.setTaskCompleted(success: success)
         }
         let sync = Task {
+            // The demo has no server to ask.
+            if Storage.demo { finish(true); return }
             do {
                 // A separate handle scopes cancellation; the underlying stores are shared with the UI.
                 let core = try await MailModel.openCore()

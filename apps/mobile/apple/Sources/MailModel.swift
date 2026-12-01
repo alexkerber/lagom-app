@@ -911,7 +911,29 @@ final class MailModel {
             ?? "Your mail stays with your provider. Removing the account also deletes its drafts and unsent messages in lagom."
     }
 
+    /// Enters or leaves the review demo: the other store opens in place of this one. Neither store is changed.
+    func setReview(_ on: Bool) async {
+        Storage.review = on
+        do {
+            let core = try await Self.openCore()
+            accounts = try await core.accounts()
+            self.core = core
+            // Nothing of the store left behind may act on this one: not its scope, its hidden rows or its Undo.
+            (accountID, searchText, demoHidden, undoChanges, notice) = (nil, "", [], [], nil)
+            mailbox = .inbox
+            synced = on
+            syncState = on ? .synced(at: Int64(Date().timeIntervalSince1970)) : .syncing
+            await changeScope()
+            await sync()
+        } catch {
+            Storage.review = !on
+            self.error = error.localizedDescription
+        }
+    }
+
     func remove(_ account: MailAccount) async {
+        // The way out of the review demo: its fixture store stays as it is and the real store opens again.
+        if Storage.review { await setReview(false); return }
         guard let core else { return }
         do {
             try await core.removeAccount(id: account.id)

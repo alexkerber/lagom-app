@@ -126,6 +126,14 @@ struct AddAccountView: View {
         guard let core = model.core else { return }
         connecting = true
         defer { connecting = false }
+        // The documented review account: sample data, no server and no saved password.
+        if isReviewAddress(email: email) {
+            password = ""
+            dismiss()
+            await model.setReview(true)
+            return
+        }
+        if Storage.review { error = Storage.reviewOnly; return }
         do {
             if advanced {
                 guard let imap = UInt16(imapPort), let smtp = UInt16(smtpPort) else {
@@ -153,6 +161,7 @@ extension MailModel {
     /// `exchanging` runs once the page has returned, while the core trades its code for tokens.
     func signIn(_ provider: SignInProvider, browser: WebAuthenticationSession, exchanging: () -> Void) async throws -> Bool {
         guard let core else { return false }
+        if Storage.review { throw MailError.Failed(reason: Storage.reviewOnly) }
         if let mock = Storage.mockSignIn, provider == .google { return try await mockSignIn(mock, exchanging: exchanging) }
         return try await authenticate(core.beginSignIn(provider: provider), browser: browser, exchanging: exchanging)
     }
