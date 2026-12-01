@@ -8,6 +8,9 @@ Every message gets one: Done, Reply or Later. Done clears it. Later brings it ba
 TODAY
 Your day in one sentence: how much is unread, what is due and what is next. Tap a number to go there.
 
+CALENDAR
+Your week next to your mail. lagom shows the calendars already on your device, such as iCloud, Google and Outlook.
+
 ONE INBOX
 All your accounts in one list, or one at a time. Later, Done, Sent, Drafts, Trash and your own folders are always close. Search finds mail in every account. Move a message to a folder, and undo if you change your mind.
 
@@ -21,7 +24,7 @@ PRIVATE BY DEFAULT
 Your mail goes from your device to your own mail server and nowhere else. lagom has no account, no tracking, no ads and no AI inside. Remote images stay off until you load them, so senders cannot see when you read. Passwords stay in the Keychain.
 
 WORKS WITH YOUR MAIL
-Any IMAP account. Type your address and lagom finds the settings. Gmail and iCloud work with an app-specific password.
+Any IMAP account. Type your address and lagom finds the settings. Outlook and Microsoft 365 sign in with Microsoft. Gmail and iCloud work with an app-specific password.
 
 MADE FOR EACH SCREEN
 A sidebar on iPad and Mac, tabs on iPhone, light and dark. On Mac: keyboard first, with a command palette for everything.
