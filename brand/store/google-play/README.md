@@ -53,7 +53,7 @@ Target audience: 18 and over. The app is not designed for children.
 ## Screenshot shot list
 
 Use a demo IMAP account with made-up senders. Never show real mail. Light theme first, then one dark
-shot per device. Status bar clean: full battery, no notifications, time 09:41.
+shot per device. Status bar clean: full battery, no notifications, the device's own time (see Screenshots).
 
 | #   | Screen                                       | Phone (1080×1920 or taller, 9:16) | 7" tablet (portrait) | 10" tablet (landscape, two panes) |
 | --- | -------------------------------------------- | --------------------------------- | -------------------- | --------------------------------- |
@@ -70,11 +70,32 @@ Play needs 2 to 8 phone screenshots, and tablet screenshots for the tablet listi
 
 ## Screenshots
 
-Same five slides and captions as the App Store set (see `../app-store/README.md`), in the glow style.
-Android has no 3D model, so `compose.py` draws a plain frame (`"frame"`) around the emulator shot.
+Same five slides, captions and flat style as the App Store set (see `../app-store/README.md`).
+An emulator capture has square corners, so the slide gives `compose.py` a `"radius"` in capture pixels.
 
-| Set              | Size (px)   | Source                                   |
-| ---------------- | ----------- | ---------------------------------------- |
-| Phone            | 1080 × 1920 | `lagom_phone` AVD (Pixel 7, 1080 × 2400) |
-| 7" and 10" tablet | 2560 × 1600 | `lagom_tablet` AVD (Pixel Tablet)        |
-| Feature graphic  | 1024 × 500  | `../play-feature-1024x500.png`           |
+| Set               | Size (px)   | Source                                                  |
+| ----------------- | ----------- | ------------------------------------------------------- |
+| Phone             | 1080 × 1920 | `Medium_Phone_API_36.0` AVD (1080 × 2400), radius 60    |
+| 7" and 10" tablet | 2560 × 1600 | `lagom_Tablet_API36` AVD (Pixel Tablet), a message open |
+| Feature graphic   | 1024 × 500  | `../play-feature-1024x500.png`                          |
+
+Capture a debug build under its own applicationId (in `apps/mobile/android`:
+`./gradlew assembleDebug -Plagom.applicationIdSuffix=.shots`), 24-hour time, with SystemUI demo mode for the status bar:
+
+```sh
+adb shell settings put global sysui_demo_allowed 1
+adb shell am broadcast -a com.android.systemui.demo -e command enter
+adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm "$(adb shell date +%H%M)"
+adb shell am broadcast -a com.android.systemui.demo -e command notifications -e visible false
+adb shell am broadcast -a com.android.systemui.demo -e command network -e wifi show -e level 4 -e fully true
+adb shell am broadcast -a com.android.systemui.demo -e command network -e mobile show -e level 4 -e datatype none -e slot 0
+adb shell am broadcast -a com.android.systemui.demo -e command battery -e level 100 -e plugged false
+adb shell am force-stop com.alexkerber.lagom.shots
+adb shell am start -n com.alexkerber.lagom.shots/app.lagommail.android.MainActivity --es lagomDemo mail --es lagomTheme light
+```
+
+- The page comes from the `section` string (`TODAY`, `MAIL`, `CALENDAR`, `TODO`) in `shared_prefs/settings.xml`;
+  write it with `run-as` after the force-stop and before the launch. `lagomTheme` takes `light` or `dark`.
+- Set the demo clock to the device's own time, so it agrees with "synced" and the now line.
+- Leave demo mode afterwards (`-e command exit`, `sysui_demo_allowed 0`) and uninstall the build.
+- A Pixel on Android 17 DP1 ignores the demo battery and keeps its silent-mode icon, so its status bar is not clean.

@@ -55,17 +55,37 @@ Apple counts data as collected when it leaves the device to the developer or a p
 
 ## Screenshots: shot list
 
-Glow style: the app icon's gradient, a white Hauora caption and a 3D device from burk
-(`~/Developer/burken/film/mockup.py`). `compose/compose.py` renders each slide at the store size.
+Flat style, as `DESIGN_PROMPT.md` asks: warm paper, a left-aligned Hauora caption and the real screen
+with a hairline edge. No gradient, no device mockup, no shadow. The dark slide has a flat near-black
+background. `compose/compose.py` renders each slide at the store size; the screen runs off the bottom.
 
-| Set         | Size (px)   | Device in the slide           |
-| ----------- | ----------- | ----------------------------- |
-| iPhone 6.9" | 1320 × 2868 | iPhone Pro model              |
-| iPad 13"    | 2064 × 2752 | iPad Pro model                |
-| Mac         | 2880 × 1800 | MacBook model, window on glow |
+| Set         | Size (px)   | Capture                                            |
+| ----------- | ----------- | -------------------------------------------------- |
+| iPhone 6.9" | 1320 × 2868 | iPhone Pro simulator (1206 × 2622)                 |
+| iPad 13"    | 2064 × 2752 | iPad Pro 13" simulator, portrait, a message open   |
+| Mac         | 2880 × 1800 | The window (`LAGOM_DEMO_WIDTH=1280`), no desktop   |
 
-Capture from the demo store (`-LagomDemo`, debug builds; `-LagomDemoOpen` opens the first message) at a
-daytime hour, with the status bar at the real time so the now line and the clock agree.
+Capture from the demo store, in a debug build under its own bundle ID
+(`PRODUCT_BUNDLE_IDENTIFIER=com.alexkerber.lagom.shots`), at a daytime hour:
+
+```sh
+xcrun simctl status_bar "$UDID" override --dataNetwork wifi --wifiMode active --wifiBars 3 \
+    --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100
+xcrun simctl terminate "$UDID" com.alexkerber.lagom.shots
+xcrun simctl launch "$UDID" com.alexkerber.lagom.shots -LagomDemo -LagomTheme light \
+    -lagom.section mail -lagom.notificationsAsked YES
+xcrun simctl io "$UDID" screenshot --mask alpha mail-light.png
+xcrun simctl status_bar "$UDID" clear
+```
+
+- `-LagomTheme` takes `light` or `dark`; `-lagom.section` takes `mail`, `today`, `calendar` or `todo`.
+  Terminate the app before each launch, or the new arguments do not apply.
+- `--mask alpha` keeps the device's own screen corners, so the status bar sits inside them and the
+  hairline follows them. `-LagomDemoOpen` opens the first message (iPad).
+- Do not override the time. The status bar, "synced" and the now line all read the real clock. Launch and
+  capture inside one minute.
+- Mac: `LAGOM_DEMO=1`, `LAGOM_SCREEN` (`inbox`, `home`, `calendar` or `todo`) and `LAGOM_THEME` (`light` or
+  `dark`), captured as `scripts/smoke.sh` does: `screencapture -x -o -l` with the window's ID.
 
 1. **Mail.** "Done, Reply or Later." / "Every message gets one answer."
 2. **Today.** "Your day in one sentence." / "Unread mail, events and tasks at a glance."
