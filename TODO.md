@@ -71,7 +71,7 @@
 - [x] Website: privacy and support pages filled in: made by Alex Kerber; privacy contact by post, Boulevarden 35, 183 74 Täby; support@lagommail.app (MX at Loopia).
 - [x] Website: `lagommail.app` on GitHub Pages with HTTPS enforced; www redirects; `/privacy` and `/support` answer 200 (checked 2026-11-17).
 - [x] Website refresh: download buttons with a Beta tag for macOS (.dmg), Windows (.exe) and Linux (.AppImage and .deb), linked to the version-free names under `releases/latest/download`. New demo screenshots of the current app: the main window as Mail, Today, Calendar, To-do and dark behind tabs, seven detail crops, and the iPhone and iPad from the simulators. The frame shadow is gone. Rendered at 390 and 1440 px.
-- [ ] Website: the macOS button needs a published release with a notarized `lagom.dmg`. The app in the dmg of v0.1.30-beta.10 is signed ad hoc and has no stapled ticket (`codesign -dv`, `stapler validate`), and Gatekeeper rejects it (`spctl`). The v0.1.30-beta.12 draft holds no dmg, so the link answers 404 once that draft is the latest release. The site says "The Mac build is not notarized yet"; remove that sentence with the first notarized release.
+- [x] Website: the macOS button needs a published release with a notarized `lagom.dmg`. v0.1.30-beta.12 is the first: Developer ID signed, notarized and stapled (`spctl`: Notarized Developer ID), with a signed Sparkle item.
 
 ## Build
 
