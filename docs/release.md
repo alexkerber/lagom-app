@@ -121,8 +121,9 @@ or a write token:
 
 `--sign-only` also checks the app before it signs: the bundle ID, the version, the build number, and
 `SUPublicEDKey` and `SUFeedURL` against this commit's `apps/desktop/macos/sparkle-ed-public-key`
-and the fixed feed URL. An app with Sparkle keys but no key file in the commit stops it. So the
-build job cannot swap the update key or the feed in Info.plist. It can still change the code: the
+and the fixed feed URL. An app with Sparkle keys but no key file in the commit stops it. Then it
+writes Info.plist again from this commit, so no setting from the build job gets signed. So the build
+job cannot swap the update key, the feed or `Sparkle.framework`. It can still change the code: the
 split keeps the keys away from the build, it does not prove the build benign.
 
 `unpack-macos-app.sh` allows only the files that `--build-only` writes, as plain files and folders.
@@ -187,8 +188,8 @@ notarization. Notarization uses the keychain profile `lagom-notary` unless `LAGO
 The dmg updates itself with [Sparkle 2](https://sparkle-project.org) (2.10.1, pinned with its
 checksum in `scripts/sparkle.sh`). The App Store build has no Sparkle: the store updates it.
 
-- The app menu has "Check for Updates…" under About. Settings, General has "Check for updates
-  automatically". It is off until the person turns it on, so lagom sends nothing unasked (see
+- The app menu has "Check for Updates…" under About when Sparkle loaded. Settings, General has
+  "Check for updates automatically". It is off until the person turns it on, so lagom sends nothing unasked (see
   [In-app update check](#in-app-update-check-decision)). Sparkle saves that switch in its own user
   defaults.
 - When the switch is on, Sparkle checks once a day, downloads in the background and installs when
@@ -196,7 +197,9 @@ checksum in `scripts/sparkle.sh`). The App Store build has no Sparkle: the store
 - Feed: `https://lagommail.app/appcast.xml`, on GitHub Pages. `pages.yml` builds it on every deploy
   with `scripts/appcast.sh`, from the `lagom-<version>.appcast.xml` files of the 20 newest
   **published** releases. Publishing a release redeploys the site from `main`. Drafts never appear,
-  because their download links do not work.
+  because their download links do not work. The `build` job reads the releases with a read-only
+  token; only `deploy` holds `pages: write`. A failed release listing stops the run, so the last feed
+  stays up.
 - Every release is a beta today, so the feed has betas. A separate beta channel
   (`sparkle:channel`) comes when stable releases start.
 - Security: every dmg is signed with an EdDSA key (`sign_update`), and the app has the public key
@@ -211,14 +214,16 @@ checksum in `scripts/sparkle.sh`). The App Store build has no Sparkle: the store
   services (they serve sandboxed apps only), and signs Autoupdate, Updater.app, the framework and
   then the app with the hardened runtime. The framework never comes from the build job.
 - `scripts/sparkle-item.sh <version>` signs a notarized dmg and writes its `<item>`. It checks that
-  the dmg's `SUPublicEDKey` is this commit's key. A local release runs it with the Keychain key. CI
+  the dmg's `SUPublicEDKey` is this commit's key, and checks the new signature against that key
+  with CryptoKit, so a wrong private key fails the tag run. A local release runs it with the
+  Keychain key. CI
   runs it only for tags, in the `sparkle` job, so build scripts of dependencies never see the
   private key.
 - Without `apps/desktop/macos/sparkle-ed-public-key` the app builds and runs without an updater:
   no menu item and no Settings row. Pull request CI passes. A `v*` tag fails in `sparkle`.
 - An ad-hoc signed app (pull requests, `LAGOM_SIGN_IDENTITY=-`) contains Sparkle, but the hardened
-  runtime refuses to load it, so that build has no updater. Measured 2026-11-20 on #215; Developer
-  ID signing loads it.
+  runtime refuses to load it, so that build has no updater and no menu item. Measured 2026-11-20 on
+  #215; Developer ID signing loads it.
 - Test on your Mac: a debug build reads `LAGOM_SPARKLE_FEED` as the feed URL (release builds do
   not), so it can point at an appcast on `127.0.0.1` signed with a throwaway key.
 

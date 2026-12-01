@@ -4,6 +4,8 @@
 # scripts/sparkle-item.sh) of the 20 newest published releases. Drafts stay out: their download
 # links do not work. Betas are in. shortcut: one channel for all, add sparkle:channel "beta" when stable releases start.
 set -euo pipefail
+# An assignment, so a failed listing stops the run and Pages keeps the last feed.
+tags=$(gh release list --exclude-drafts --limit 20 --json tagName --jq '.[].tagName')
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 cat <<'XML'
@@ -13,7 +15,7 @@ cat <<'XML'
         <title>lagom</title>
         <link>https://lagommail.app/appcast.xml</link>
 XML
-for tag in $(gh release list --exclude-drafts --limit 20 --json tagName --jq '.[].tagName'); do
+for tag in $tags; do
     [[ $tag =~ ^v[0-9A-Za-z.-]+$ ]] || continue
     # The versioned name only: upload-release.sh also uploads lagom.appcast.xml, the same item.
     item=lagom-${tag#v}.appcast.xml

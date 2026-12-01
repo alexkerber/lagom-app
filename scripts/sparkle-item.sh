@@ -49,6 +49,19 @@ if [[ ! $signature =~ ^sparkle:edSignature=\"[A-Za-z0-9+/=]+\"\ length=\"[0-9]+\
     echo "sign_update gave no EdDSA signature." >&2
     exit 1
 fi
+# sign_update takes the public key from the private one. Check the signature against the key that
+# the apps ship, so a wrong private key fails here and not on every Mac.
+edsig=${signature#sparkle:edSignature=\"}
+edsig=${edsig%%\"*}
+swift - "$(< "$public")" "$edsig" "$dmg" <<'SWIFT' || { echo "The EdDSA signature does not match $public." >&2; exit 1; }
+import CryptoKit
+import Foundation
+let a = CommandLine.arguments
+guard let key = Data(base64Encoded: a[1]), let sig = Data(base64Encoded: a[2]),
+      let pub = try? Curve25519.Signing.PublicKey(rawRepresentation: key),
+      let file = try? Data(contentsOf: URL(fileURLWithPath: a[3]), options: .alwaysMapped),
+      pub.isValidSignature(sig, for: file) else { exit(1) }
+SWIFT
 release=https://github.com/alexkerber/lagom-app/releases
 cat > "$item" <<XML
         <item>

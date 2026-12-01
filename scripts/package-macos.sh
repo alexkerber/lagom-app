@@ -2,7 +2,7 @@
 # Build a universal (Apple Silicon + Intel) lagom.app, sign it, notarize and staple it, and pack it
 # in a .dmg. Usage: scripts/package-macos.sh [version [--build-only|--sign-only]]
 # (version without the "v", e.g. 1.2.3). --build-only stops at the unsigned target/macos/lagom.app;
-# --sign-only signs that app, packs, notarizes and staples the dmg, and runs no cargo or git.
+# --sign-only signs that app, packs, notarizes and staples the dmg, and runs no cargo.
 # Signing: LAGOM_SIGN_IDENTITY (default "Developer ID Application"); "-" signs ad hoc, which also
 # skips notarization. Notarization: an App Store Connect API key (LAGOM_NOTARY_KEY path,
 # LAGOM_NOTARY_KEY_ID, LAGOM_NOTARY_ISSUER) or else the notarytool keychain profile
@@ -35,6 +35,8 @@ mas=${LAGOM_MAS:-0}
 bundle_id=app.lagommail.desktop
 [[ $mas == 0 ]] || bundle_id=com.alexkerber.lagom
 [[ -z $mode || $mas == 0 ]] || { echo "LAGOM_MAS=1 builds and signs in one go; drop $mode." >&2; exit 2; }
+# Intel builds otherwise target macOS 10.12; it is also LSMinimumSystemVersion.
+export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-13.0}
 sparkle_file=apps/desktop/macos/sparkle-ed-public-key
 feed=https://lagommail.app/appcast.xml
 sparkle_key=
@@ -71,44 +73,9 @@ if [[ $mas == 0 ]] && ! build_number=$(build_number_of "$version"); then
     echo "Version '$version' does not fit the build number rule in docs/release.md." >&2
     exit 2
 fi
-# Releases are universal. LAGOM_MAC_TARGETS=aarch64-apple-darwin gives a local build on a Mac without the Intel Rust target.
-read -ra targets <<< "${LAGOM_MAC_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}"
-
-if [[ $mode != --sign-only ]]; then
-    # The single version source for code that needs it (option_env!), see docs/release.md.
-    export LAGOM_VERSION=$version
-    # Intel builds otherwise target macOS 10.12; match LSMinimumSystemVersion below.
-    export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-13.0}
-    # build.rs compiles the updater only with LAGOM_SPARKLE=1.
-    export LAGOM_SPARKLE=0
-    [[ -z $sparkle_key ]] || LAGOM_SPARKLE=1
-    [[ -f .env.oauth ]] || echo 'warning: no .env.oauth, so Google and Microsoft sign-in are off in this build' >&2
-    for target in "${targets[@]}"; do
-        if [[ -f .env.oauth ]]; then
-            CARGO_BUILD_TARGET=$target scripts/build-release.sh
-        else
-            cargo build --release --locked -p lagom --target "$target"
-        fi
-    done
-
-    rm -rf "$out"
-    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-    binaries=()
-    for target in "${targets[@]}"; do binaries+=("target/$target/release/lagom"); done
-    lipo -create -output "$app/Contents/MacOS/lagom" "${binaries[@]}"
-    # One arch per check: Xcode 27 lipo reads a second arch as an input file.
-    [[ -n ${LAGOM_MAC_TARGETS:-} ]] || for arch in arm64 x86_64; do lipo "$app/Contents/MacOS/lagom" -verify_arch "$arch"; done
-    cp brand/app-icon/export/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
-    # Assets.car carries the dark and tinted icons for macOS 26 (CFBundleIconName); older macOS uses the .icns.
-    icons=$(mktemp -d)
-    xcrun actool brand/app-icon/AppIcon.icon --compile "$icons" --platform macosx \
-        --minimum-deployment-target "$MACOSX_DEPLOYMENT_TARGET" --app-icon AppIcon --include-all-app-icons \
-        --output-partial-info-plist "$icons/partial.plist" >/dev/null
-    cp "$icons/Assets.car" "$app/Contents/Resources/Assets.car"
-    rm -rf "$icons"
-    # The store build keeps the commit time as its bundle version: App Store Connect has builds with
-    # that number, and it must not go down. Rebuilding one commit gives the same Info.plist.
-    [[ $mas == 0 ]] || build_number=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M)
+# Info.plist from this checkout. The sign phase writes it again, so the dmg never carries an
+# Info.plist from the build job (CI's build job ran cargo and build scripts).
+write_info_plist() {
     year=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y)
     sparkle_plist=
     if [[ -n $sparkle_key ]]; then
@@ -159,6 +126,44 @@ if [[ $mode != --sign-only ]]; then
 </plist>
 PLIST
     plutil -lint "$app/Contents/Info.plist" >/dev/null
+}
+# Releases are universal. LAGOM_MAC_TARGETS=aarch64-apple-darwin gives a local build on a Mac without the Intel Rust target.
+read -ra targets <<< "${LAGOM_MAC_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}"
+
+if [[ $mode != --sign-only ]]; then
+    # The single version source for code that needs it (option_env!), see docs/release.md.
+    export LAGOM_VERSION=$version
+    # build.rs compiles the updater only with LAGOM_SPARKLE=1.
+    export LAGOM_SPARKLE=0
+    [[ -z $sparkle_key ]] || LAGOM_SPARKLE=1
+    [[ -f .env.oauth ]] || echo 'warning: no .env.oauth, so Google and Microsoft sign-in are off in this build' >&2
+    for target in "${targets[@]}"; do
+        if [[ -f .env.oauth ]]; then
+            CARGO_BUILD_TARGET=$target scripts/build-release.sh
+        else
+            cargo build --release --locked -p lagom --target "$target"
+        fi
+    done
+
+    rm -rf "$out"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+    binaries=()
+    for target in "${targets[@]}"; do binaries+=("target/$target/release/lagom"); done
+    lipo -create -output "$app/Contents/MacOS/lagom" "${binaries[@]}"
+    # One arch per check: Xcode 27 lipo reads a second arch as an input file.
+    [[ -n ${LAGOM_MAC_TARGETS:-} ]] || for arch in arm64 x86_64; do lipo "$app/Contents/MacOS/lagom" -verify_arch "$arch"; done
+    cp brand/app-icon/export/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+    # Assets.car carries the dark and tinted icons for macOS 26 (CFBundleIconName); older macOS uses the .icns.
+    icons=$(mktemp -d)
+    xcrun actool brand/app-icon/AppIcon.icon --compile "$icons" --platform macosx \
+        --minimum-deployment-target "$MACOSX_DEPLOYMENT_TARGET" --app-icon AppIcon --include-all-app-icons \
+        --output-partial-info-plist "$icons/partial.plist" >/dev/null
+    cp "$icons/Assets.car" "$app/Contents/Resources/Assets.car"
+    rm -rf "$icons"
+    # The store build keeps the commit time as its bundle version: App Store Connect has builds with
+    # that number, and it must not go down. Rebuilding one commit gives the same Info.plist.
+    [[ $mas == 0 ]] || build_number=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M)
+    write_info_plist
 fi
 [[ $mode != --build-only ]] || { echo "$app"; exit 0; }
 [[ -f $app/Contents/MacOS/lagom ]] || { echo "No $app: build it first (--build-only)." >&2; exit 1; }
@@ -236,7 +241,10 @@ elif key SUPublicEDKey >/dev/null || key SUFeedURL >/dev/null; then
     echo "$app has Sparkle keys, but this commit has no $sparkle_file." >&2
     exit 1
 fi
-# --sign-only can run again on the same app, so the framework is replaced, never merged.
+# Then sign only what this checkout says: a fresh Info.plist (a platform-qualified key or another
+# Sparkle setting from the build would otherwise pass). --sign-only can run again on the same app,
+# so the framework is replaced, never merged.
+write_info_plist
 rm -rf "$app/Contents/Frameworks"
 
 # No entitlements file: the app is not sandboxed, and the hardened runtime allows everything it

@@ -255,6 +255,9 @@ fn main() {
         cx.text_system().add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect()).expect("bundled fonts load");
         main_window::bind_keys(cx);
         text_input::bind_keys(cx);
+        // Before the menu: it shows Check for Updates only when Sparkle loaded.
+        #[cfg(lagom_sparkle)]
+        updates::start();
         // After bind_keys: the macOS menu reads its shortcuts from the keymap when it is built.
         #[cfg(target_os = "macos")]
         menus::init(cx);
@@ -267,8 +270,6 @@ fn main() {
         }).detach();
         #[cfg(target_os = "macos")]
         { icon::install(); icon::force_appearance(); }
-        #[cfg(lagom_sparkle)]
-        updates::start();
     });
 }
 
