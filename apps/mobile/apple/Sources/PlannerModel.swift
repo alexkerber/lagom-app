@@ -117,8 +117,9 @@ final class PlannerModel {
             calendarAccess = device == nil ? try await core.calendarAccessNeeded() : []
             calendarGranted = try await core.calendarGranted()
             // The demo's calendar only in the store that has one, not in `-LagomDemoCalendar`'s empty states.
+            // Without Google sign-in a cached Google calendar cannot take a new event either.
             eventCalendars = Storage.demo ? (connected ? [EventCalendar(account: "", calendar: "demo", label: "Demo calendar")] : [])
-                : try await core.eventCalendars()
+                : device == nil ? try await core.eventCalendars() : []
             self.agenda = agenda
         } catch { self.error = error.localizedDescription }
         await reloadWeek()
@@ -139,7 +140,8 @@ final class PlannerModel {
     /// Core's events with the device's for the same days, once the device's calendars are allowed.
     private func withDevice(_ items: [AgendaItem], from start: Date, days: Int) -> [AgendaItem] {
         let from = Calendar.current.startOfDay(for: start)
-        guard let device, device.access == .granted, let to = Calendar.current.date(byAdding: .day, value: days, to: from) else { return items }
+        guard let device, device.access == .granted,
+              let to = Calendar.current.date(byAdding: .day, value: days, to: from).map(Calendar.current.startOfDay(for:)) else { return items }
         return mergedAgenda(items, agendaItems(device.events(from: from, to: to), from: from, days: days))
     }
 

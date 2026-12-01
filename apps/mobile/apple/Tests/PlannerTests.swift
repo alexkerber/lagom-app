@@ -350,8 +350,9 @@ extension PresentationTests {
     var access = DeviceCalendarAccess.notAsked
     var answer = DeviceCalendarAccess.granted
     var stored: [DeviceEvent] = []
+    private(set) var reads = 0
     func request() async { access = answer }
-    func events(from: Date, to: Date) -> [DeviceEvent] { stored.filter { $0.start < to && $0.end >= from } }
+    func events(from: Date, to: Date) -> [DeviceEvent] { reads += 1; return stored.filter { $0.start < to && $0.end >= from } }
 }
 
 extension PresentationTests {
@@ -382,11 +383,20 @@ extension PresentationTests {
             AgendaItem(day: "2026-11-10", account: "g", calendar: "Personal", title: title, startUnix: Int64(start.timeIntervalSince1970),
                        endUnix: Int64(start.timeIntervalSince1970) + 3600, allDay: allDay, location: nil, joinUrl: nil)
         }
-        let core = [cached("Trip", at(10, 1, 0), allDay: true), cached("Standup", at(10, 9, 0)), cached("Lunch", at(10, 12, 0))]
+        let core = [cached("Trip", at(10, 1, 0), allDay: true), cached("Standup", at(10, 9, 0)), cached("Lunch", at(10, 12, 0)),
+                    cached("Night train", at(10, 22, 0))]
         XCTAssertEqual(mergedAgenda(core, items).map { "\($0.day) \($0.title) \($0.account)" },
-                       ["2026-11-10 Trip g", "2026-11-10 Standup g", "2026-11-10 Lunch g", "2026-11-10 Night train ",
-                        "2026-11-11 Trip ", "2026-11-11 Night train ", "2026-11-11 Reminder "])
-        XCTAssertEqual(mergedAgenda(core, []).map(\.title), ["Trip", "Standup", "Lunch"])
+                       ["2026-11-10 Trip g", "2026-11-10 Standup g", "2026-11-10 Lunch g", "2026-11-10 Night train g", "2026-11-10 Night train ",
+                        "2026-11-11 Trip ", "2026-11-11 Night train ", "2026-11-11 Reminder "], "the same title and start with another end is another event")
+        XCTAssertEqual(mergedAgenda(core, []).map(\.title), ["Trip", "Standup", "Lunch", "Night train"])
+
+        // Santiago skips midnight on this Sunday: the day starts at 01:00 and still ends at Monday's midnight.
+        calendar.timeZone = TimeZone(identifier: "America/Santiago")!
+        let sunday = calendar.date(from: DateComponents(year: 2026, month: 9, day: 6, hour: 12))!
+        let monday = calendar.date(from: DateComponents(year: 2026, month: 9, day: 7, hour: 0, minute: 30))!
+        let early = [DeviceEvent(title: "Early", calendar: "Home", start: monday, end: monday.addingTimeInterval(1800))]
+        XCTAssertTrue(agendaItems(early, from: sunday, days: 1, calendar: calendar).isEmpty)
+        XCTAssertEqual(agendaItems(early, from: sunday, days: 2, calendar: calendar).map(\.day), ["2026-09-07"])
     }
 
     @MainActor func testWithoutGoogleSignInTheDeviceCalendarReplacesGooglesButtons() async {
@@ -399,11 +409,11 @@ extension PresentationTests {
         XCTAssertEqual([google.calendarAccess.count, google.tasksAccess.count], [1, 1], "with Google sign-in its buttons stay")
 
         let device = FixtureCalendar()
-        let now = Date()
-        // One event on the fixture core's day, one in this week.
+        // One event on the fixture core's day, one at noon today: in this week and on one day at any hour of the run.
         let fixtureDay = DateWords().day("2026-11-10")!
+        let noon = Calendar.current.startOfDay(for: Date()).addingTimeInterval(12 * 3600)
         device.stored = [DeviceEvent(title: "Dentist", calendar: "Home", start: fixtureDay.addingTimeInterval(10 * 3600), end: fixtureDay.addingTimeInterval(11 * 3600)),
-                         DeviceEvent(title: "Now", calendar: "Home", start: now, end: now.addingTimeInterval(60))]
+                         DeviceEvent(title: "Now", calendar: "Home", start: noon, end: noon.addingTimeInterval(60))]
         let planner = PlannerModel()
         planner.core = core
         planner.device = device
@@ -411,12 +421,15 @@ extension PresentationTests {
         XCTAssertEqual(planner.deviceAccess, .notAsked)
         XCTAssertTrue(planner.calendarAccess.isEmpty && planner.tasksAccess.isEmpty, "no Google button can work without Google sign-in")
         XCTAssertFalse(planner.calendarConnected)
-        XCTAssertTrue(planner.week.isEmpty && planner.today?.events.isEmpty == true, "nothing is read before the user allows it")
+        XCTAssertTrue(planner.week.isEmpty && planner.today?.events.isEmpty == true)
 
         device.answer = .denied
         await planner.allowDeviceCalendar()
         XCTAssertEqual(planner.deviceAccess, .denied)
         XCTAssertTrue(planner.week.isEmpty && !planner.calendarConnected)
+        XCTAssertEqual(device.reads, 0, "nothing is read before the user allows it")
+        XCTAssertTrue(planner.eventCalendars.isEmpty, "a cached Google calendar takes no new event without Google sign-in")
+        XCTAssertEqual(google.eventCalendars.count, 1)
 
         device.access = .granted // allowed in Settings
         await planner.reload()

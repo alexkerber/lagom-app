@@ -50,8 +50,8 @@ internal class SystemCalendar(private val context: Context) : DeviceCalendar {
 internal fun deviceItems(events: List<DeviceEvent>, start: LocalDate, days: Int, zone: ZoneId = ZoneId.systemDefault()): List<AgendaItem> =
     (0 until days).flatMap { offset ->
         val day = start.plusDays(offset.toLong())
-        val from = day.atStartOfDay(zone).toEpochSecond()
-        val to = day.plusDays(1).atStartOfDay(zone).toEpochSecond()
+        val from = day.atStartOfDay(zone).toInstant().toEpochMilli()
+        val to = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         events.mapNotNull { event ->
             if (event.allDay) {
                 // The provider keeps an all-day event as UTC midnights in every zone: its dates, not its instants, are the days.
@@ -61,10 +61,9 @@ internal fun deviceItems(events: List<DeviceEvent>, start: LocalDate, days: Int,
                 else AgendaItem(day.toString(), "", event.calendar, event.title, first.atStartOfDay(zone).toEpochSecond(),
                     after.atStartOfDay(zone).toEpochSecond(), true, event.location, null)
             } else {
-                val begin = Math.floorDiv(event.begin, 1000L)
-                val end = Math.floorDiv(event.end, 1000L)
                 // Core's overlap rule; an event without length counts on the day it starts.
-                if (begin < to && (end > from || begin >= from)) AgendaItem(day.toString(), "", event.calendar, event.title, begin, end, false, event.location, null)
+                if (event.begin < to && (event.end > from || event.begin >= from)) AgendaItem(day.toString(), "", event.calendar, event.title,
+                    Math.floorDiv(event.begin, 1000L), Math.floorDiv(event.end, 1000L), false, event.location, null)
                 else null
             }
         }
@@ -72,8 +71,10 @@ internal fun deviceItems(events: List<DeviceEvent>, start: LocalDate, days: Int,
 
 /** Core's cached events and the device's as one list in core's order: by day, all-day first, then by start.
  *  An account signed in here and added to the device has each event twice; the device's copy is left out. */
+// shortcut: a copy is the same title at the same time (the same day for an all-day event), so a device event that
+// only looks like a cached one is hidden too; compare provider event ids if that is reported.
 internal fun mergedAgenda(core: List<AgendaItem>, device: List<AgendaItem>): List<AgendaItem> {
-    fun key(item: AgendaItem) = Triple(item.day, item.title, if (item.allDay) null else item.startUnix)
+    fun key(item: AgendaItem) = Triple(item.day, item.title, if (item.allDay) null else item.startUnix to item.endUnix)
     val cached = core.mapTo(HashSet(), ::key)
     return (core + device.filter { key(it) !in cached }).sortedWith(compareBy({ it.day }, { !it.allDay }, { it.startUnix }))
 }

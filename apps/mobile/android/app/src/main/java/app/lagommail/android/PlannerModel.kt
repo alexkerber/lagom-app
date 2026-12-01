@@ -178,7 +178,9 @@ internal class PlannerModel : ViewModel() {
             val access = if (device == null) core.calendarAccessNeeded() else emptyList()
             val granted = core.calendarGranted()
             // The demo calendar only in the store that has one, not in the demo's empty states.
-            val calendars = if (demo) (if (connected) listOf(EventCalendar("", "demo", "Demo calendar")) else emptyList()) else core.eventCalendars()
+            // Without Google sign-in a cached Google calendar cannot take a new event either.
+            val calendars = if (demo) (if (connected) listOf(EventCalendar("", "demo", "Demo calendar")) else emptyList())
+                else if (device == null) core.eventCalendars() else emptyList()
             if (request != agendaRevision) return@guard
             eventCalendars = calendars
             deviceAccess = access()

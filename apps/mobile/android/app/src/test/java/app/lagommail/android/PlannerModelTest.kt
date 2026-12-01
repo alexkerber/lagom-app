@@ -281,8 +281,9 @@ class OpenInboxTest {
     }
 
     private class FixtureCalendar(var allowed: Boolean = false, var stored: List<DeviceEvent> = emptyList()) : DeviceCalendar {
+        var reads = 0
         override fun granted() = allowed
-        override suspend fun events(from: Long, to: Long) = stored.filter { it.begin < to && it.end >= from }
+        override suspend fun events(from: Long, to: Long): List<DeviceEvent> { reads++; return stored.filter { it.begin < to && it.end >= from } }
     }
 
     @Test fun deviceEventsAreListedUnderEachLocalDayTheyTouch() {
@@ -298,24 +299,28 @@ class OpenInboxTest {
             // Its instants start inside the last local day, its date is the day after.
             DeviceEvent("Day after", "Home", utc(12), utc(13), allDay = true),
             DeviceEvent("Ends at midnight", "Home", at(9, 22), at(10, 0)),
+            DeviceEvent("Past midnight", "Home", at(11, 23), at(12, 0) + 500),
         )
         val items = deviceItems(events, LocalDate.of(2026, 11, 10), 2, zone)
-        assertEquals(listOf("2026-11-10 Lunch", "2026-11-10 Trip", "2026-11-10 Night train", "2026-11-11 Trip", "2026-11-11 Night train", "2026-11-11 Reminder"),
-            items.map { "${it.day} ${it.title}" })
+        assertEquals(listOf("2026-11-10 Lunch", "2026-11-10 Trip", "2026-11-10 Night train", "2026-11-11 Trip", "2026-11-11 Night train", "2026-11-11 Reminder",
+            "2026-11-11 Past midnight"), items.map { "${it.day} ${it.title}" })
+        assertEquals("half a second into a day is on that day", listOf("Day after", "Past midnight"), deviceItems(events, LocalDate.of(2026, 11, 12), 1, zone).map { it.title })
         assertEquals("no mail account; the calendar's own name", AgendaItem("2026-11-10", "", "Work", "Lunch", at(10, 12) / 1000, at(10, 13) / 1000, false, "Kitchen", null), items[0])
         assertEquals("an all-day event spans its local days", Triple(true, at(10, 0) / 1000, at(12, 0) / 1000), items[1].let { Triple(it.allDay, it.startUnix, it.endUnix) })
 
         // Core's order: by day, all-day first, then by start. The device's copy of a cached event is left out.
         fun cached(title: String, start: Long, allDay: Boolean = false) = AgendaItem("2026-11-10", "g", "Personal", title, start / 1000, start / 1000 + 3600, allDay, null, null)
-        val core = listOf(cached("Trip", at(10, 1), allDay = true), cached("Standup", at(10, 9)), cached("Lunch", at(10, 12)))
-        assertEquals(listOf("2026-11-10 Trip g", "2026-11-10 Standup g", "2026-11-10 Lunch g", "2026-11-10 Night train ", "2026-11-11 Trip ", "2026-11-11 Night train ", "2026-11-11 Reminder "),
+        val core = listOf(cached("Trip", at(10, 1), allDay = true), cached("Standup", at(10, 9)), cached("Lunch", at(10, 12)), cached("Night train", at(10, 22)))
+        assertEquals("the same title and start with another end is another event",
+            listOf("2026-11-10 Trip g", "2026-11-10 Standup g", "2026-11-10 Lunch g", "2026-11-10 Night train g", "2026-11-10 Night train ", "2026-11-11 Trip ",
+                "2026-11-11 Night train ", "2026-11-11 Reminder ", "2026-11-11 Past midnight "),
             mergedAgenda(core, items).map { "${it.day} ${it.title} ${it.account}" })
         assertEquals(core, mergedAgenda(core, emptyList()))
     }
 
     @Test fun withoutGoogleSignInTheDeviceCalendarReplacesGooglesButtons() = runTest(dispatcher) {
         val google = MailAccount("g", "you@gmail.com", "Fixture")
-        val core = FakeCore().apply { calendarAccess = listOf(google); tasksAccess = listOf(google) }
+        val core = FakeCore().apply { calendarAccess = listOf(google); tasksAccess = listOf(google); calendars = listOf(EventCalendar("g", "primary", "Personal")) }
         val withGoogle = PlannerModel().apply { this.core = core }; withGoogle.reload()
         assertNull(withGoogle.deviceAccess)
         assertEquals("with Google sign-in its buttons stay", listOf(google) to listOf(google), withGoogle.calendarAccess to withGoogle.tasksAccess)
@@ -329,11 +334,14 @@ class OpenInboxTest {
         assertEquals(DeviceCalendarAccess.NOT_ASKED, planner.deviceAccess)
         assertTrue("no Google button can work without Google sign-in", planner.calendarAccess.isEmpty() && planner.tasksAccess.isEmpty())
         assertFalse(planner.calendarConnected)
-        assertTrue("nothing is read before the user allows it", planner.week.isEmpty() && planner.today?.events?.isEmpty() == true)
+        assertTrue(planner.week.isEmpty() && planner.today?.events?.isEmpty() == true)
 
         planner.deviceAnswered(false)
         assertEquals(DeviceCalendarAccess.DENIED, planner.deviceAccess)
         assertTrue(planner.week.isEmpty() && !planner.calendarConnected)
+        assertEquals("nothing is read before the user allows it", 0, device.reads)
+        assertTrue("a cached Google calendar takes no new event without Google sign-in", planner.eventCalendars.isEmpty())
+        assertEquals(1, withGoogle.eventCalendars.size)
 
         device.allowed = true; planner.reload() // allowed in Settings
         assertEquals(DeviceCalendarAccess.GRANTED, planner.deviceAccess)

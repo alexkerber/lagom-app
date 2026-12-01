@@ -52,7 +52,8 @@ func agendaItems(_ events: [DeviceEvent], from start: Date, days: Int, calendar:
     var items: [AgendaItem] = []
     var day = calendar.startOfDay(for: start)
     for _ in 0..<days {
-        guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+        // The next day's own start: where a clock change skips midnight, a day later is not the start of a day.
+        guard let next = calendar.date(byAdding: .day, value: 1, to: day).map(calendar.startOfDay(for:)) else { break }
         // Core's overlap rule; an event without length counts on the day it starts.
         for event in events where event.start < next && (event.end > day || event.start >= day) {
             items.append(AgendaItem(day: words.coreDay(day), account: "", calendar: event.calendar, title: event.title,
@@ -67,8 +68,10 @@ func agendaItems(_ events: [DeviceEvent], from start: Date, days: Int, calendar:
 
 /// Core's cached events and the device's as one list in core's order: by day, all-day first, then by start.
 /// An account signed in here and added to the device has each event twice; the device's copy is left out.
+/// shortcut: a copy is the same title at the same time (the same day for an all-day event), so a device event that
+/// only looks like a cached one is hidden too; compare provider event ids if that is reported.
 func mergedAgenda(_ core: [AgendaItem], _ device: [AgendaItem]) -> [AgendaItem] {
-    func key(_ item: AgendaItem) -> [String] { [item.day, item.title, item.allDay ? "all day" : "\(item.startUnix)"] }
+    func key(_ item: AgendaItem) -> [String] { [item.day, item.title, item.allDay ? "all day" : "\(item.startUnix)-\(item.endUnix)"] }
     let cached = Set(core.map(key))
     return (core + device.filter { !cached.contains(key($0)) }).enumerated().sorted { a, b in
         (a.element.day, a.element.allDay ? 0 : 1, a.element.startUnix, a.offset) < (b.element.day, b.element.allDay ? 0 : 1, b.element.startUnix, b.offset)
