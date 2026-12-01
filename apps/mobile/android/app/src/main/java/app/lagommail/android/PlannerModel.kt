@@ -90,6 +90,34 @@ internal class PlannerModel : ViewModel() {
     var eventCalendars by mutableStateOf<List<EventCalendar>>(emptyList()); private set
     /** A demo store: New event goes into its fixture calendar, never to Google. */
     var demo = false
+    /** The device's calendars, in builds without Google sign-in. With it, Google's sign-in buttons stay hidden. */
+    var device: DeviceCalendar? = null
+        set(value) {
+            field = value
+            deviceAccess = access()
+            // Already allowed: Calendar opens on the week, not on an empty state, while the first load runs.
+            if (deviceAccess == DeviceCalendarAccess.GRANTED) calendarConnected = true
+        }
+    /** What the device's calendars allow; null in builds that show Google's calendar. */
+    var deviceAccess by mutableStateOf<DeviceCalendarAccess?>(null); private set
+    // shortcut: a refusal is forgotten when the process ends; the next "Show your calendar" then gets the system's
+    // silent no and shows Settings. Persist it if that extra tap is reported.
+    private var deviceRefused = false
+
+    private fun access(): DeviceCalendarAccess? = device?.let {
+        if (it.granted()) DeviceCalendarAccess.GRANTED else if (deviceRefused) DeviceCalendarAccess.DENIED else DeviceCalendarAccess.NOT_ASKED
+    }
+
+    /** The system's answer to "Show your calendar": Calendar and Today fill, or Settings is offered. */
+    suspend fun deviceAnswered(granted: Boolean) { deviceRefused = !granted; reload() }
+
+    /** Core's events with the device's for the same days, once the device's calendars are allowed. */
+    private suspend fun withDevice(items: List<AgendaItem>, start: LocalDate, days: Int): List<AgendaItem> {
+        val device = device?.takeIf { it.granted() } ?: return items
+        val zone = ZoneId.systemDefault()
+        val events = device.events(start.atStartOfDay(zone).toInstant().toEpochMilli(), start.plusDays(days.toLong()).atStartOfDay(zone).toInstant().toEpochMilli())
+        return mergedAgenda(items, deviceItems(events, start, days, zone))
+    }
 
     val unreadCount: Int get() = today?.unreadCount?.toInt() ?: 0
     val defaultList: Long? get() = (lists.firstOrNull { it.isDefault } ?: lists.firstOrNull())?.id
@@ -119,7 +147,11 @@ internal class PlannerModel : ViewModel() {
     suspend fun reloadMail() {
         val core = core ?: return
         val request = ++todayRevision
-        guard { core.today(3u).let { if (request == todayRevision) today = it } }
+        guard {
+            val summary = core.today(3u)
+            val events = withDevice(summary.events, DateWords().day(summary.day) ?: LocalDate.now(), 1)
+            if (request == todayRevision) today = summary.copy(events = events)
+        }
     }
 
     suspend fun reloadTodos() {
@@ -128,7 +160,7 @@ internal class PlannerModel : ViewModel() {
         guard {
             val lists = core.todoLists()
             val todos = lists.associate { it.id to core.todos(it.id, true) }
-            val access = core.tasksAccessNeeded()
+            val access = if (device == null) core.tasksAccessNeeded() else emptyList()
             if (request != todosRevision) return@guard
             this.lists = lists
             this.todos = todos
@@ -143,13 +175,15 @@ internal class PlannerModel : ViewModel() {
         guard {
             val agenda = core.agenda(LocalDate.now().toString(), AGENDA_DAYS)
             val connected = core.calendarConnected()
-            val access = core.calendarAccessNeeded()
+            val access = if (device == null) core.calendarAccessNeeded() else emptyList()
             val granted = core.calendarGranted()
             // The demo calendar only in the store that has one, not in the demo's empty states.
             val calendars = if (demo) (if (connected) listOf(EventCalendar("", "demo", "Demo calendar")) else emptyList()) else core.eventCalendars()
             if (request != agendaRevision) return@guard
             eventCalendars = calendars
-            calendarConnected = connected
+            deviceAccess = access()
+            // Allowed device calendars count as connected: an empty day is then a free one.
+            calendarConnected = connected || deviceAccess == DeviceCalendarAccess.GRANTED
             calendarAccess = access
             calendarGranted = granted
             this.agenda = agenda
@@ -161,7 +195,8 @@ internal class PlannerModel : ViewModel() {
     suspend fun reloadWeek() {
         val core = core ?: return
         val request = ++weekRevision
-        guard { core.agenda(weekStart.toString(), 7u).let { if (request == weekRevision) week = it } }
+        val start = weekStart
+        guard { withDevice(core.agenda(start.toString(), 7u), start, 7).let { if (request == weekRevision) week = it } }
     }
 
     /** Moves the week by `weeks`; 0 goes back to this week. */

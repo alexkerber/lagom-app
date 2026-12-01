@@ -53,6 +53,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.lagommail.core.LagomCore
 import app.lagommail.core.configureSignIn
 import app.lagommail.core.SendAttachment
+import app.lagommail.core.SignInProvider
+import app.lagommail.core.signInAvailable
 import app.lagommail.core.installSecretStore
 import app.lagommail.core.parseMailto
 import app.lagommail.core.seedDemo
@@ -113,6 +115,10 @@ internal data class DebugLaunch(val demo: String? = null, val dark: Boolean? = n
 internal fun debugLaunch(debug: Boolean, demo: String?, theme: String?): DebugLaunch =
     if (!debug) DebugLaunch() else DebugLaunch(demo?.takeIf { it in setOf("mail", "welcome", "notifications", "calendar-google", "calendar-granted", "calendar-none", "compose-quote") },
         when (theme) { "light" -> false; "dark" -> true; else -> null })
+
+/** Calendar reads the device's calendars when Google sign-in is off. A demo store keeps to its fixtures, except the
+ *  `calendar-*` demos of Calendar's empty states ([demo] is the debug launch's demo, null outside one). */
+internal fun deviceCalendarOffered(googleSignIn: Boolean, demo: String?) = !googleSignIn && (demo == null || demo.startsWith("calendar-"))
 
 /** The redirect of a browser sign-in, or null for any other link. The core then checks the exact URI and state. */
 internal fun signInRedirect(action: String?, data: String?, appId: String): String? = data?.takeIf {
@@ -230,6 +236,13 @@ class MainActivity : ComponentActivity() {
                     demo = launch.demo != null) as T
             })
             val planner: PlannerModel = viewModel()
+            // Without Google sign-in, Calendar reads the device's calendars. The open core has the sign-in configuration.
+            LaunchedEffect(model.core) {
+                if (model.core != null && planner.device == null && deviceCalendarOffered(signInAvailable(SignInProvider.GOOGLE), launch.demo)) {
+                    planner.device = SystemCalendar(applicationContext)
+                    planner.reload()
+                }
+            }
             LifecycleEventEffect(Lifecycle.Event.ON_START) {
                 val redirectPending = app.pendingSignIn != null
                 model.perform { model.setForeground(true, redirectPending) }

@@ -191,9 +191,11 @@ final class PresentationTests: XCTestCase {
     override func todoMail(id: Int64) async throws -> Int64? { mail[id] }
     override func agenda(startDay: String, days: UInt32) async throws -> [AgendaItem] { [] }
     override func calendarConnected() async throws -> Bool { false }
-    override func calendarAccessNeeded() async throws -> [MailAccount] { [] }
+    /// Google accounts that would be offered calendar and Tasks access.
+    var googleAccess: [MailAccount] = []
+    override func calendarAccessNeeded() async throws -> [MailAccount] { googleAccess }
     override func calendarGranted() async throws -> Bool { false }
-    override func tasksAccessNeeded() async throws -> [MailAccount] { [] }
+    override func tasksAccessNeeded() async throws -> [MailAccount] { googleAccess }
     var calendars = [EventCalendar(account: "g", calendar: "primary", label: "Personal · you@gmail.com")]
     var created: [(String, String, EventForm)] = []
     var agendaLoads = 0
@@ -341,5 +343,90 @@ extension PresentationTests {
         let gone = await planner.mail(for: task)
         XCTAssertNil(gone)
         XCTAssertEqual(planner.error, "The linked mail is no longer available.")
+    }
+}
+
+@MainActor final class FixtureCalendar: DeviceCalendar {
+    var access = DeviceCalendarAccess.notAsked
+    var answer = DeviceCalendarAccess.granted
+    var stored: [DeviceEvent] = []
+    func request() async { access = answer }
+    func events(from: Date, to: Date) -> [DeviceEvent] { stored.filter { $0.start < to && $0.end >= from } }
+}
+
+extension PresentationTests {
+    func testDeviceEventsAreListedUnderEachLocalDayTheyTouch() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Stockholm")!
+        let at = { (day: Int, hour: Int, minute: Int) in calendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour, minute: minute))! }
+        let events = [
+            DeviceEvent(title: "Lunch", calendar: "Work", start: at(10, 12, 0), end: at(10, 13, 0), location: "Kitchen"),
+            // EventKit's all-day shape: local midnight to the last second of the last day.
+            DeviceEvent(title: "Trip", calendar: "Home", start: at(10, 0, 0), end: at(11, 23, 59).addingTimeInterval(59), allDay: true),
+            DeviceEvent(title: "Night train", calendar: "Home", start: at(10, 22, 0), end: at(11, 6, 0)),
+            DeviceEvent(title: "Reminder", calendar: "Home", start: at(11, 0, 0), end: at(11, 0, 0)),
+            DeviceEvent(title: "Last week", calendar: "Home", start: at(3, 9, 0), end: at(3, 10, 0)),
+            DeviceEvent(title: "Ends at midnight", calendar: "Home", start: at(9, 22, 0), end: at(10, 0, 0)),
+        ]
+        let items = agendaItems(events, from: at(10, 15, 0), days: 2, calendar: calendar)
+        XCTAssertEqual(items.map { "\($0.day) \($0.title)" }, ["2026-11-10 Lunch", "2026-11-10 Trip", "2026-11-10 Night train",
+                                                              "2026-11-11 Trip", "2026-11-11 Night train", "2026-11-11 Reminder"])
+        let lunch = items[0]
+        XCTAssertEqual([lunch.startUnix, lunch.endUnix], [at(10, 12, 0), at(10, 13, 0)].map { Int64($0.timeIntervalSince1970) })
+        XCTAssertEqual([lunch.account, lunch.calendar, lunch.location ?? ""], ["", "Work", "Kitchen"], "no mail account; the calendar's own name")
+        XCTAssertTrue(items[1].allDay)
+        XCTAssertNil(lunch.joinUrl)
+
+        // Core's order: by day, all-day first, then by start. The device's copy of a cached event is left out.
+        func cached(_ title: String, _ start: Date, allDay: Bool = false) -> AgendaItem {
+            AgendaItem(day: "2026-11-10", account: "g", calendar: "Personal", title: title, startUnix: Int64(start.timeIntervalSince1970),
+                       endUnix: Int64(start.timeIntervalSince1970) + 3600, allDay: allDay, location: nil, joinUrl: nil)
+        }
+        let core = [cached("Trip", at(10, 1, 0), allDay: true), cached("Standup", at(10, 9, 0)), cached("Lunch", at(10, 12, 0))]
+        XCTAssertEqual(mergedAgenda(core, items).map { "\($0.day) \($0.title) \($0.account)" },
+                       ["2026-11-10 Trip g", "2026-11-10 Standup g", "2026-11-10 Lunch g", "2026-11-10 Night train ",
+                        "2026-11-11 Trip ", "2026-11-11 Night train ", "2026-11-11 Reminder "])
+        XCTAssertEqual(mergedAgenda(core, []).map(\.title), ["Trip", "Standup", "Lunch"])
+    }
+
+    @MainActor func testWithoutGoogleSignInTheDeviceCalendarReplacesGooglesButtons() async {
+        let core = PlannerFixtureCore(noHandle: .init())
+        core.googleAccess = [MailAccount(id: "g", email: "you@gmail.com", displayName: "Personal", kind: "Google account")]
+        let google = PlannerModel()
+        google.core = core
+        await google.reload()
+        XCTAssertNil(google.deviceAccess)
+        XCTAssertEqual([google.calendarAccess.count, google.tasksAccess.count], [1, 1], "with Google sign-in its buttons stay")
+
+        let device = FixtureCalendar()
+        let now = Date()
+        // One event on the fixture core's day, one in this week.
+        let fixtureDay = DateWords().day("2026-11-10")!
+        device.stored = [DeviceEvent(title: "Dentist", calendar: "Home", start: fixtureDay.addingTimeInterval(10 * 3600), end: fixtureDay.addingTimeInterval(11 * 3600)),
+                         DeviceEvent(title: "Now", calendar: "Home", start: now, end: now.addingTimeInterval(60))]
+        let planner = PlannerModel()
+        planner.core = core
+        planner.device = device
+        await planner.reload()
+        XCTAssertEqual(planner.deviceAccess, .notAsked)
+        XCTAssertTrue(planner.calendarAccess.isEmpty && planner.tasksAccess.isEmpty, "no Google button can work without Google sign-in")
+        XCTAssertFalse(planner.calendarConnected)
+        XCTAssertTrue(planner.week.isEmpty && planner.today?.events.isEmpty == true, "nothing is read before the user allows it")
+
+        device.answer = .denied
+        await planner.allowDeviceCalendar()
+        XCTAssertEqual(planner.deviceAccess, .denied)
+        XCTAssertTrue(planner.week.isEmpty && !planner.calendarConnected)
+
+        device.access = .granted // allowed in Settings
+        await planner.reload()
+        XCTAssertEqual(planner.deviceAccess, .granted)
+        XCTAssertTrue(planner.calendarConnected, "an empty day now means a free one")
+        XCTAssertEqual(planner.week.map(\.title), ["Now"])
+        XCTAssertEqual(planner.today?.events.map(\.title), ["Dentist"])
+
+        let allowed = PlannerModel()
+        allowed.device = device
+        XCTAssertTrue(allowed.calendarConnected, "already allowed: the week shows while the first load runs")
     }
 }

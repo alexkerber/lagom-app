@@ -65,6 +65,9 @@ targets:
             CFBundleURLSchemes: [mailto]
         # The share sheet of an attachment preview and a long press on a mail image offer "Save to Photos".
         NSPhotoLibraryAddUsageDescription: lagom saves an image or video to Photos only when you choose to save it.
+        # Calendar and Today read the device's calendars after "Show your calendar". Reading events needs full access;
+        # the app never writes them. The key for iOS 16 and earlier is not needed at this deployment target.
+        NSCalendarsFullAccessUsageDescription: lagom shows the events of this device's calendars in Calendar and Today. They stay on the device.
         # Theme.background in light and dark, so the first frame does not flash, and the app icon at 96 pt.
         UILaunchScreen:
           UIColorName: LaunchBackground
@@ -94,6 +97,7 @@ targets:
       - Sources/Theme.swift
       - Sources/Presentation.swift
       - Sources/PlannerModel.swift
+      - Sources/DeviceCalendar.swift
       - Sources/Demo.swift
       - Generated/LagomCore.swift
     dependencies:

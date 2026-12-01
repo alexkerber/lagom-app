@@ -66,6 +66,10 @@ struct LagomApp: App {
             .task(id: model.core == nil) {
                 guard let core = model.core else { return }
                 planner.core = core
+                // Without Google sign-in, Calendar reads the device's calendars. The demo's fixture calendar stands alone.
+                if !signInAvailable(provider: .google), !Storage.demo || UserDefaults.standard.string(forKey: "LagomDemoCalendar") != nil {
+                    planner.device = SystemCalendar()
+                }
                 await planner.reload()
             }
             .onChange(of: phase) { _, phase in

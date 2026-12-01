@@ -1,9 +1,13 @@
 package app.lagommail.android
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
@@ -220,6 +224,8 @@ private fun AgendaItem.webLink(): String? = joinUrl?.takeIf { it.startsWith("htt
                     val access = planner.calendarAccess.firstOrNull()
                     if (events.isEmpty()) Quiet(when {
                         planner.calendarConnected -> "Nothing scheduled today."
+                        planner.deviceAccess == DeviceCalendarAccess.NOT_ASKED -> "Your calendar is not shown yet."
+                        planner.deviceAccess == DeviceCalendarAccess.DENIED -> "Calendar access is off."
                         access != null -> "Google Calendar is not connected."
                         planner.calendarGranted -> "Your calendar shows here after the next sync."
                         else -> "Add a Google account to see your calendar here."
@@ -234,6 +240,7 @@ private fun AgendaItem.webLink(): String? = joinUrl?.takeIf { it.startsWith("htt
                     if (events.isNotEmpty() && nowIndex == events.size) NowLine(now, column)
                     // Also beside another account's calendar: each Google account allows its own.
                     CalendarAccessButtons(planner, model, planner.calendarAccess, Modifier.padding(top = 8.dp))
+                    DeviceCalendarButton(planner, Modifier.padding(top = 8.dp))
                 }
                 Column {
                     MonoLabel("To-do", Modifier.padding(bottom = 8.dp))
@@ -681,6 +688,21 @@ private const val NEW_LIST = Long.MIN_VALUE
     WeekGrid(planner, model, oneDay = !grid)
 }
 
+/** Builds without Google sign-in: "Show your calendar" lets the system ask once. After a refusal only Settings allows it. */
+@Composable private fun DeviceCalendarButton(planner: PlannerModel, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> planner.perform { planner.deviceAnswered(granted) } }
+    when (planner.deviceAccess) {
+        DeviceCalendarAccess.NOT_ASKED -> HouseButton("Show your calendar", R.drawable.ic_calendar, modifier, primary = true) {
+            ask.launch(Manifest.permission.READ_CALENDAR)
+        }
+        DeviceCalendarAccess.DENIED -> HouseButton("Open Settings", modifier = modifier) {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+        }
+        else -> {}
+    }
+}
+
 /** Desktop's "Show your Google Calendar": Google asks once in the browser, then the redirect's sync fills Calendar, Today
  *  and To-do. One per account that needs it; with more than one each names its address, since Google must be answered
  *  with that account. [tasks] is To-do's grant for Google Tasks; Calendar's asks for both. */
@@ -732,9 +754,17 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
             planner.perform { planner.showWeek(0) }
         }
         if (oneDay) WeekStrip(week, selected) { selected = it }
-        val accounts = planner.calendarAccess + model.accounts.filter { it.googleHostedPassword }
+        // Without Google sign-in no Google button can work: the device's calendars are offered instead.
+        val device = planner.deviceAccess
+        val accounts = if (device == null) planner.calendarAccess + model.accounts.filter { it.googleHostedPassword } else emptyList()
         val access = accounts.firstOrNull()
-        if (!planner.calendarConnected && planner.week.isEmpty() && access != null) {
+        if (!planner.calendarConnected && planner.week.isEmpty() && device != null) {
+            val denied = device == DeviceCalendarAccess.DENIED
+            EmptyState(R.drawable.ic_calendar, if (denied) "Calendar access is off" else "Calendar is not connected", Modifier.fillMaxSize(),
+                if (denied) "Allow calendar access in Settings to see your events here." else "lagom reads the calendars on this device. Nothing leaves it.") {
+                DeviceCalendarButton(planner)
+            }
+        } else if (!planner.calendarConnected && planner.week.isEmpty() && access != null) {
             EmptyState(R.drawable.ic_calendar, "Calendar is not connected", Modifier.fillMaxSize(),
                 if (accounts.size == 1) "Google asks once for access to ${access.email}." else "Google asks once for each account.") {
                 CalendarAccessButtons(planner, model, accounts)
@@ -746,6 +776,8 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
                 "Add a Google account to see your calendar here.")
         } else {
             CalendarAccessButtons(planner, model, accounts, Modifier.padding(top = 8.dp))
+            // Beside events an earlier Google sign-in cached.
+            DeviceCalendarButton(planner, Modifier.padding(top = 8.dp))
             if (!oneDay) Row(Modifier.padding(top = 8.dp)) {
                 Spacer(Modifier.width(Gutter))
                 days.forEach { WeekDayHead(it, Modifier.weight(1f)) }

@@ -382,7 +382,9 @@ Then test the build in TestFlight on an iPhone and an iPad, and submit it for re
   dependency changes: `nm -u` on the archived binary.
 - `Info.plist` (from `project.yml`): `ITSAppUsesNonExemptEncryption` is `false` (see below).
   `NSPhotoLibraryAddUsageDescription` covers "Save to Photos" in the attachment share sheet and on mail
-  images. Notifications need no usage string. The app asks for no photos, files, contacts, camera,
+  images. `NSCalendarsFullAccessUsageDescription` covers the device's calendars in Calendar and Today:
+  reading events needs full access, and the app never writes them. Notifications need no usage string.
+  The app asks for no photos, files, contacts, camera,
   microphone or location access.
 - The launch screen is the `LaunchBackground` colour, the same as `Theme.background` (`#FFFFFF` light,
   `#1E1E1E` dark), so the first frame does not flash.

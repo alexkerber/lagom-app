@@ -84,6 +84,8 @@ struct TodayView: View {
             MonoLabel(text: "Schedule").padding(.bottom, 8)
             if events.isEmpty {
                 quiet(planner.calendarConnected ? "Nothing scheduled today."
+                      : planner.deviceAccess == .notAsked ? "Your calendar is not shown yet."
+                      : planner.deviceAccess == .denied ? "Calendar access is off."
                       : !planner.calendarAccess.isEmpty ? "Google Calendar is not connected."
                       : planner.calendarGranted ? "Your calendar shows here after the next sync."
                       : "Add a Google account to see your calendar here.", icon: "calendar")
@@ -98,6 +100,7 @@ struct TodayView: View {
             if !planner.calendarAccess.isEmpty {
                 CalendarAccessButtons(planner: planner, model: model, accounts: planner.calendarAccess).padding(.top, 4)
             }
+            DeviceCalendarButton(planner: planner).padding(.top, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -175,6 +178,22 @@ struct CalendarAccessButtons: View {
                                             : "\(tasks ? "Allow Google Tasks" : "Show calendar") · \(account.email)")
                 }
             }
+        }
+    }
+}
+
+/// Builds without Google sign-in: "Show your calendar" lets the system ask once. After a refusal only Settings allows it.
+struct DeviceCalendarButton: View {
+    let planner: PlannerModel
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        switch planner.deviceAccess {
+        case .notAsked:
+            Button("Show your calendar") { Task { await planner.allowDeviceCalendar() } }.buttonStyle(HouseButtonStyle(primary: true))
+        case .denied:
+            Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }.buttonStyle(HouseButtonStyle())
+        default: EmptyView()
         }
     }
 }
@@ -892,8 +911,16 @@ private struct WeekGrid: View {
         VStack(alignment: .leading, spacing: 8) {
             header
             if oneDay { strip(week) }
-            let access = planner.calendarAccess + model.accounts.filter(\.googleHostedPassword)
-            if !planner.calendarConnected && planner.week.isEmpty, let account = access.first {
+            // Without Google sign-in no Google button can work: the device's calendars are offered instead.
+            let access = planner.deviceAccess == nil ? planner.calendarAccess + model.accounts.filter(\.googleHostedPassword) : []
+            if !planner.calendarConnected && planner.week.isEmpty, let device = planner.deviceAccess {
+                EmptyState(icon: "calendar", title: device == .denied ? "Calendar access is off" : "Calendar is not connected",
+                           detail: device == .denied ? "Allow calendar access in Settings to see your events here."
+                               : "lagom reads the calendars on this device. Nothing leaves it.") {
+                    DeviceCalendarButton(planner: planner)
+                }
+                .frame(maxHeight: .infinity)
+            } else if !planner.calendarConnected && planner.week.isEmpty, let account = access.first {
                 EmptyState(icon: "calendar", title: "Calendar is not connected",
                            detail: access.count == 1 ? "Google asks once for access to \(account.email)." : "Google asks once for each account.") {
                     CalendarAccessButtons(planner: planner, model: model, accounts: access)
@@ -910,6 +937,8 @@ private struct WeekGrid: View {
                 if !access.isEmpty {
                     CalendarAccessButtons(planner: planner, model: model, accounts: access)
                 }
+                // Beside events an earlier Google sign-in cached.
+                DeviceCalendarButton(planner: planner)
                 if !oneDay {
                     HStack(spacing: 0) {
                         Color.clear.frame(width: Self.gutter, height: 1)
