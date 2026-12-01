@@ -367,7 +367,7 @@ Spec: `docs/calendar-tasks.md` (2026-11-08). Open decisions are in its last sect
 - [ ] Mobile device calendar, branch `mobile/device-calendar`: builds without Google sign-in read the device's calendars (EventKit, `CalendarContract`) into Calendar and Today after "Show your calendar", and hide every Google calendar and Tasks button. Read only. iOS simulator: ask, refuse, allow and an all-day event checked on iPhone and iPad. Android: built and JVM-tested, not run on a device.
 - [ ] Device calendar: create and edit events in a writable device calendar. New event still needs a writable Google calendar.
 - [ ] Device calendar: the calendar's own colour on its events, a meeting link, and a reload on the system's calendar-changed notice (now: foreground, pull to refresh and opening the page).
-- [ ] Privacy policy (`site/privacy.html`): say that the mobile apps read the device's calendars on the device and send them nowhere. Google Play asks for this with `READ_CALENDAR`.
+- [x] Privacy policy (`site/privacy.html`): say that the mobile apps read the device's calendars on the device and send them nowhere. Google Play asks for this with `READ_CALENDAR`.
 
 ## Tasks
 
