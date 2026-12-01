@@ -59,7 +59,8 @@ build_number_of() {
         n=99
     elif [[ $pre == dev.* ]]; then
         n=0
-    elif [[ $pre =~ ^[0-9A-Za-z]+\.([0-9]+)$ ]]; then
+    elif [[ $pre =~ ^beta\.([0-9]+)$ ]]; then
+        # Only beta.N: the number alone orders builds, so rc.1 would sort below beta.4.
         n=$((10#${BASH_REMATCH[1]}))
     else
         return 1
@@ -67,8 +68,11 @@ build_number_of() {
     (( minor <= 99 && patch <= 99 && n <= 99 && (n < 99 || ${#pre} == 0) )) || return 1
     echo $((major * 1000000 + minor * 10000 + patch * 100 + n))
 }
-[[ $(build_number_of 1.2.3-beta.4) == 1020304 && $(build_number_of 1.2.3) == 1020399 && $(build_number_of 0.0.0-dev.1234567) == 0 ]] \
-    || { echo 'build_number_of breaks the rule in docs/release.md.' >&2; exit 1; }
+if [[ $(build_number_of 1.2.3-beta.4) != 1020304 || $(build_number_of 1.2.3) != 1020399 || $(build_number_of 0.0.0-dev.1234567) != 0 ]] \
+    || build_number_of 1.2.3-rc.1 >/dev/null; then
+    echo 'build_number_of breaks the rule in docs/release.md.' >&2
+    exit 1
+fi
 if [[ $mas == 0 ]] && ! build_number=$(build_number_of "$version"); then
     echo "Version '$version' does not fit the build number rule in docs/release.md." >&2
     exit 2

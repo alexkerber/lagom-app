@@ -1,14 +1,14 @@
 name: Website
 
 # The site and the Sparkle feed (appcast.xml) for the dmg. Every deploy rebuilds the feed, so a
-# site change never drops it. Publishing a release redeploys from main: the github-pages
+# site change never drops it. Publishing, unpublishing or deleting a release redeploys from main: the github-pages
 # environment only deploys main, and a release event runs on the tag.
 on:
   push:
     branches: [main]
     paths: ["site/**", "scripts/appcast.sh", ".github/workflows/pages.yml"]
   release:
-    types: [published]
+    types: [published, unpublished, deleted]
   workflow_dispatch:
 
 permissions:

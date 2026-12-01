@@ -42,11 +42,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
-        with:
-          toolchain: stable
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Version from the tag
         id: version
         env:
@@ -55,7 +50,17 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           if [[ $REF_TYPE == tag ]]; then version=${REF_NAME#v}; else version=0.0.0-dev.${SHA:0:7}; fi
+          # Fail before the build and notarization: a release without the key never reaches installed apps.
+          if [[ $REF_TYPE == tag && $REF_NAME == v* && ! -s apps/desktop/macos/sparkle-ed-public-key ]]; then
+            echo '::error::No apps/desktop/macos/sparkle-ed-public-key on this commit (scripts/sparkle-keys.sh).'
+            exit 1
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Client IDs that ship in the app: a build input, not a release credential.
       - name: OAuth client IDs
         env:
@@ -195,8 +200,10 @@ jobs:
       - name: Sign, pack, notarize and staple
         id: package
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          # From the tag, not from the job that ran cargo.
+          TAG: ${{ github.ref_name }}
         run: |
+          VERSION=${TAG#v}
           # tee: the notarytool verdict stays in the log.
           dmg=$(scripts/package-macos.sh "$VERSION" --sign-only | tee /dev/stderr | tail -1)
           {
@@ -257,8 +264,10 @@ jobs:
         id: item
         env:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
-          VERSION: ${{ needs.build.outputs.version }}
+          # From the tag, not from the job that ran cargo.
+          TAG: ${{ github.ref_name }}
         run: |
+          VERSION=${TAG#v}
           # A release without it would never reach the installed apps.
           if [[ -z $SPARKLE_ED_PRIVATE_KEY ]]; then
             echo '::error::The release environment lacks SPARKLE_ED_PRIVATE_KEY (scripts/sparkle-keys.sh).'

@@ -30,7 +30,8 @@ Android `n` is the pre-release number (`beta.4` gives 4) and 99 for the final re
 
 The dmg uses the same number as `CFBundleVersion`, because Sparkle offers an update only when that
 number is higher. A beta and the final release on one commit still differ. Development builds
-(`0.0.0-dev.<sha>`) get 0. The App Store build keeps the commit time: App Store Connect already has
+(`0.0.0-dev.<sha>`) get 0. The dmg accepts only `beta.N` as a pre-release label, because the number
+alone orders builds: `rc.1` would sort below `beta.4`. The App Store build keeps the commit time: App Store Connect already has
 builds with that number, and a store build number must not go down.
 
 The Windows, Linux and Android rows are the agreed rule. Their scripts implement it in their own
@@ -97,7 +98,8 @@ Workflow: `.github/workflows/package-macos.yml`. Script: `scripts/package-macos.
   uses the Developer ID: the keys are in the `release` environment, which admits only `v*` tags. On
   a `v*` tag it runs as a tag push.
 - When the environment lacks `SPARKLE_ED_PRIVATE_KEY`, or the commit lacks
-  `apps/desktop/macos/sparkle-ed-public-key`, a tag run fails in `sparkle` and attaches nothing.
+  `apps/desktop/macos/sparkle-ed-public-key`, a tag run fails and attaches nothing. A missing key file
+  stops `build` before cargo; a missing secret stops `sparkle`.
 - When the environment lacks `MACOS_CERTIFICATE_P12` or `APPLE_NOTARY_KEY`, a tag run fails in `sign`
   and attaches nothing. An ad-hoc release would not open on other Macs, and its new signature would
   make the keychain ask about every saved password after an update.
@@ -196,7 +198,9 @@ checksum in `scripts/sparkle.sh`). The App Store build has no Sparkle: the store
   lagom quits. "Check for Updates…" shows Sparkle's own window with Install and Relaunch.
 - Feed: `https://lagommail.app/appcast.xml`, on GitHub Pages. `pages.yml` builds it on every deploy
   with `scripts/appcast.sh`, from the `lagom-<version>.appcast.xml` files of the 20 newest
-  **published** releases. Publishing a release redeploys the site from `main`. Drafts never appear,
+  **published** releases. Publishing, unpublishing or deleting a published release redeploys the site
+from `main`, so a withdrawn release leaves the feed. GitHub reads the trigger from the tagged commit,
+so for a tag older than this rule run `gh workflow run pages.yml --ref main` after a withdrawal. Drafts never appear,
   because their download links do not work. The `build` job reads the releases with a read-only
   token; only `deploy` holds `pages: write`. A failed release listing stops the run, so the last feed
   stays up.
@@ -220,7 +224,7 @@ checksum in `scripts/sparkle.sh`). The App Store build has no Sparkle: the store
   runs it only for tags, in the `sparkle` job, so build scripts of dependencies never see the
   private key.
 - Without `apps/desktop/macos/sparkle-ed-public-key` the app builds and runs without an updater:
-  no menu item and no Settings row. Pull request CI passes. A `v*` tag fails in `sparkle`.
+  no menu item and no Settings row. Pull request CI passes. A `v*` tag fails in `build`.
 - An ad-hoc signed app (pull requests, `LAGOM_SIGN_IDENTITY=-`) contains Sparkle, but the hardened
   runtime refuses to load it, so that build has no updater and no menu item. Measured 2026-11-20 on
   #215; Developer ID signing loads it.
