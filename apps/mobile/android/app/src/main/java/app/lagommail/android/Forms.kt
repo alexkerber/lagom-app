@@ -270,7 +270,7 @@ internal class AccountForm(val choosing: Boolean = false, val fromList: Boolean 
                         connecting = true
                         model.perform {
                             try {
-                                require(!context.reviewDemo) { REVIEW_ONLY }
+                                require(!model.review) { REVIEW_ONLY }
                                 val core = requireNotNull(model.core)
                                 if (advanced) core.addAccountManual(email.trim(), password,
                                     server(imapHost, imapPort, imapUser, imapTls), server(smtpHost, smtpPort, smtpUser, smtpTls))

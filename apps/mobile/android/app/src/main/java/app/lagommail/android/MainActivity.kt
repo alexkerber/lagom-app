@@ -119,10 +119,9 @@ internal fun debugLaunch(debug: Boolean, demo: String?, theme: String?, review: 
 /** Add account signed in with the review address (core's `isReviewAddress`). Kept across launches until the demo
  *  account is removed; the real store and its saved passwords stay as they were. */
 internal val Context.reviewDemo get() = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("reviewDemo", false)
-/** Enters or leaves the review demo: the app starts again on the other store. Neither store is changed.
- *  A flag that did not reach the disk changes nothing, so the next launch never disagrees with this one. */
+/** Enters or leaves the review demo: the app starts again on the other store. Neither store is changed. */
 internal fun Context.setReviewDemo(on: Boolean) {
-    if (!getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean("reviewDemo", on).commit()) return
+    getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean("reviewDemo", on).commit()
     startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
 }
 /** A real account in the fixture store would save its password and then never sync. */
@@ -242,12 +241,12 @@ class MainActivity : ComponentActivity() {
                 override fun <T : ViewModel> create(modelClass: Class<T>): T = MailModel(open = {
                     withContext(Dispatchers.IO) { launch.demo?.let(app::demoCore) ?: app.core }
                 }, attachmentDirectory = File(cacheDir, "attachments"), sendLater = { if (launch.demo == null) SendWorker.schedule(applicationContext) },
-                    demo = launch.demo != null) as T
+                    demo = launch.demo != null, review = review) as T
             })
             val planner: PlannerModel = viewModel()
             LifecycleEventEffect(Lifecycle.Event.ON_START) {
-                // The review demo started or ended in another task: this activity's model holds the other store.
-                if (reviewDemo != review) { finish(); startActivity(Intent(this, MainActivity::class.java)); return@LifecycleEventEffect }
+                // The review demo started or ended without this activity: its model holds the other store.
+                if (reviewDemo != model.review) { finish(); startActivity(Intent(this, MainActivity::class.java)); return@LifecycleEventEffect }
                 val redirectPending = app.pendingSignIn != null
                 model.perform { model.setForeground(true, redirectPending) }
                 planner.perform { planner.reload() }

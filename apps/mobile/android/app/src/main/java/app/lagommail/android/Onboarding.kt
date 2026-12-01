@@ -202,7 +202,7 @@ internal val SplashIcon = 160.dp
 
 internal fun MailModel.startSignIn(context: Context, provider: SignInProvider) {
     perform {
-        require(!context.reviewDemo) { REVIEW_ONLY }
+        require(!review) { REVIEW_ONLY }
         val start = requireNotNull(core).beginSignIn(provider)
         signInForm = accountForm
         openSignIn(context, start.url)

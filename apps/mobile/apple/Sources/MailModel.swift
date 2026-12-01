@@ -339,7 +339,11 @@ final class MailModel {
             self.core = core
             await reload()
             await sync()
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            // A demo store that will not open must not hold the next launch too: that one opens the real store.
+            if demo { Storage.review = false }
+            self.error = error.localizedDescription
+        }
     }
 
     func reload(more: Bool = false) async {

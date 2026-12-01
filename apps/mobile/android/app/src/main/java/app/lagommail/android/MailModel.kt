@@ -121,6 +121,8 @@ internal class MailModel(
     private val sendLater: () -> Unit = {},
     /** A demo store (a debug launch or the review account): its accounts have no server or password, so nothing syncs, flags or downloads. */
     val demo: Boolean = false,
+    /** The review account opened this demo: adding a real account is refused and Remove account leaves it. */
+    val review: Boolean = false,
 ) : ViewModel() {
     var downloadingAttachments by mutableStateOf<Set<Pair<Long, String>>>(emptySet()); private set
     var core: LagomCoreInterface? = null; private set
