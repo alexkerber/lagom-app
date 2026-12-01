@@ -100,17 +100,6 @@
     #s-mail:checked ~ .shot .f-mail, #s-today:checked ~ .shot .f-today, #s-calendar:checked ~ .shot .f-calendar, #s-todo:checked ~ .shot .f-todo, #s-dark:checked ~ .shot .f-dark { display: block; }
     @media (max-width: 400px) { .tabs label { padding: 0 10px; } }
 
-    /* Detail tiles: one crop of the real app each, at its natural size on a grey card. */
-    .details { display: grid; grid-template-columns: 1fr; gap: 24px; }
-    /* Two columns from a folded-out iPhone Duo (669 pt) up: wide crops span both, the tall ones pair up. */
-    @media (min-width: 600px) and (max-width: 899px) { .details { grid-template-columns: 1fr 1fr; } .t1, .t4, .t5, .t6, .t7 { grid-column: span 2; } }
-    @media (min-width: 900px) { .details { grid-template-columns: repeat(6, 1fr); } .t1, .t3 { grid-column: span 4; } .t2 { grid-column: span 2; grid-row: span 2; } .t4, .t5, .t6, .t7 { grid-column: span 3; } }
-    .tile { display: flex; flex-direction: column; gap: 24px; padding: clamp(24px, 3vw, 40px); border-radius: 16px; background: var(--card); }
-    .tile figure { flex: 1; display: flex; align-items: center; justify-content: center; margin: 0; }
-    .tile figure img { border-radius: 10px; border: 1px solid var(--line); }
-    .tile h3 { margin: 0 0 2px; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
-    .tile p { margin: 0; font-size: 15px; color: var(--ink2); }
-
     /* iPhone and iPad: plain screenshots at one height, cut to each screen's corners. */
     .lead { margin: calc(-1 * clamp(16px, 2vw, 24px)) 0 clamp(32px, 4vw, 48px); max-width: 44rem; font-size: 19px; color: var(--ink2); }
     .devices { display: flex; flex-wrap: wrap; align-items: flex-start; gap: clamp(16px, 3vw, 40px); }
@@ -120,13 +109,10 @@
     .devices .pad img { border-radius: 1.74% / 1.31%; }
     @media (max-width: 699px) { .devices .pad { flex-basis: 100%; } }
 
-    .about { display: grid; grid-template-columns: 1fr; gap: clamp(40px, 6vw, 96px); }
-    @media (min-width: 900px) { .about { grid-template-columns: 5fr 7fr; } }
+    .about { display: grid; gap: 24px; max-width: 44rem; }
     .about .story { margin: 0; font-size: clamp(24px, 2.6vw, 32px); line-height: 1.25; letter-spacing: -0.02em; font-weight: 500; text-wrap: pretty; }
-    .about .word { display: flex; flex-direction: column; gap: 18px; color: var(--ink2); }
+    .about .word { color: var(--ink2); }
     .about .word p { margin: 0; }
-    .about .word strong { color: var(--ink); font-weight: 600; }
-    .about .source { font-size: 13px; }
     .principles { display: grid; grid-template-columns: 1fr; gap: 40px; padding-top: 8px; border-top: 1px solid var(--line); }
     @media (min-width: 600px) { .principles { grid-template-columns: repeat(3, 1fr); } }
     .principles div { padding-top: 32px; }
@@ -171,7 +157,7 @@
               <a class="btn" href="https://github.com/alexkerber/lagom-app/releases/latest/download/lagom-linux-x86_64.AppImage"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13.5h10"/></svg><span><span class="vh">Download for </span>Linux</span><span class="kind mono">.AppImage</span></a>
               <a class="btn" href="https://github.com/alexkerber/lagom-app/releases/latest/download/lagom-linux-x86_64.deb"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13.5h10"/></svg><span><span class="vh">Download for </span>Linux</span><span class="kind mono">.deb</span></a>
             </div>
-            <p class="status mono">macOS 13 or later, Apple silicon and Intel. Windows and Linux, 64-bit x86. iPhone and iPad are coming.</p>
+            <p class="status mono">macOS 13 or later, Apple silicon and Intel. Windows and Linux, 64-bit x86.</p>
           </div>
         </div>
         <div class="spill"><img src="icon-900.webp" width="900" height="900" alt=""></div>
@@ -202,40 +188,6 @@
         </div>
       </section>
 
-      <section aria-labelledby="details">
-        <h2 id="details">Details</h2>
-        <div class="details">
-          <article class="tile t1">
-            <figure><img src="detail-toolbar.webp" width="790" height="200" alt="The reading toolbar: Reply and Later at the left, Done in blue at the right, above an open email from Ingrid Holm."></figure>
-            <div><h3>Three buttons</h3><p>Done, Reply and Later. E, R and L do the same from the keyboard.</p></div>
-          </article>
-          <article class="tile t2">
-            <figure><img src="detail-sidebar.webp" width="218" height="390" alt="The sidebar: Today, Mail, Calendar and To-do, then Inbox with two accounts, Later, Sent, Done, Drafts and Trash."></figure>
-            <div><h3>Today, Mail, Calendar, To-do</h3><p>Your day, unread mail, a weekly calendar and task lists. Mailboxes and folders stay close.</p></div>
-          </article>
-          <article class="tile t3">
-            <figure><img src="detail-list.webp" width="416" height="265" alt="Rows of the message list, each with sender, subject, preview and time. The selected row is blue."></figure>
-            <div><h3>The list</h3><p>Sender, subject and one line. Unread mail has a dot.</p></div>
-          </article>
-          <article class="tile t4">
-            <figure><img src="detail-palette.webp" width="638" height="194" alt="The command palette: the word &quot;done&quot; typed, and one result, Done, with its key E."></figure>
-            <div><h3>Commands and search</h3><p>⌘K or Ctrl+K finds every action and shows its key.</p></div>
-          </article>
-          <article class="tile t5">
-            <figure><img src="detail-letter.webp" width="720" height="285" alt="An open email: a short letter from Ingrid with a PDF attachment."></figure>
-            <div><h3>Reading</h3><p>Plain type, wide margins and attachments at the end.</p></div>
-          </article>
-          <article class="tile t6">
-            <figure><img src="detail-status.webp" width="412" height="50" alt="The list header: Inbox, 7 left, and a switch between All and Unread."></figure>
-            <div><h3>What is left</h3><p>The list says how many are left, so you know when you are done.</p></div>
-          </article>
-          <article class="tile t7">
-            <figure><img src="detail-today.webp" width="810" height="180" alt="The Today headline: Good morning. 3 unread, 4 events and 2 tasks due."></figure>
-            <div><h3>Today</h3><p>Unread mail, events and tasks due, in one sentence.</p></div>
-          </article>
-        </div>
-      </section>
-
       <section aria-labelledby="mobile">
         <h2 id="mobile">iPhone and iPad are next.</h2>
         <p class="lead">The same four pages and the same three buttons. Not in the App Store yet.</p>
@@ -251,11 +203,7 @@
         <div class="about">
           <p class="story">We are a group of friends who got tired of looking for a mail app that does what we need, and not a hundred thousand other things. So we are building one.</p>
           <div class="word">
-            <p><strong>The word is old.</strong> It comes from Old Swedish <em>laghum</em>, "by the law": the way things should be. Over the centuries it softened into "fitting", then "just enough".</p>
-            <p><strong>The popular story is a myth.</strong> Farmhands sharing one cup "laget om", around the table, each drinking just enough, was made up long after the word existed.</p>
-            <p><strong>It is not untranslatable either.</strong> Norwegian has the same word, and Japanese <em>chōdo</em> comes close. But Swedes still hear it as a small piece of who they are. In 1992 Lund even set up a granite reference measure for one lagom.</p>
             <p>For an email client it means one thing: enough features to get to an empty inbox, and nothing that gets in the way.</p>
-            <p class="source mono">Source: <a href="https://sv.wikipedia.org/wiki/Lagom">Swedish Wikipedia: lagom</a></p>
           </div>
         </div>
       </section>
