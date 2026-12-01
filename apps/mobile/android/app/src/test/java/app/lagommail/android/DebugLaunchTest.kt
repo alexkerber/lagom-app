@@ -19,6 +19,12 @@ class DebugLaunchTest {
         assertNull("the quote always opens: no closed/open variants", debugLaunch(true, "compose-quote-open", null).demo)
         assertNull(debugLaunch(true, null, null).demo)
     }
+    @Test fun deviceCalendarIsOfferedOnlyWithoutGoogleSignInAndOutsideFixtureDemos() {
+        assertTrue(deviceCalendarOffered(googleSignIn = false, demo = null))
+        assertFalse("Google's calendar stays where its sign-in works", deviceCalendarOffered(googleSignIn = true, demo = null))
+        assertFalse("the demo's fixture calendar stands alone", deviceCalendarOffered(googleSignIn = false, demo = "mail"))
+        assertTrue("Calendar's empty-state demos show what a store build shows", deviceCalendarOffered(googleSignIn = false, demo = "calendar-none"))
+    }
     @Test fun debugThemeForcesLightOrDarkOtherwiseFollowsSystem() {
         assertEquals(true, debugLaunch(true, null, "dark").dark)
         assertEquals(false, debugLaunch(true, null, "light").dark)

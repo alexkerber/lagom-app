@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Calendar and Today show the device's calendars after "Show your calendar". Read only; nothing leaves the device. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW" />

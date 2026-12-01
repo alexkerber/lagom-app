@@ -72,10 +72,17 @@ shows how much Inbox mail is left.
 
 Today shows today's cached events, the tasks core selects for today, and the
 newest unread Inbox mail. Todo lists, adds (with an optional due date),
-completes and deletes local tasks through core's task store. Calendar is a
-read-only agenda of the next 14 days of cached events. Mobile has no Google
-sign-in yet, so password accounts show an empty state that says the calendar
-needs a Google account. Done archives on the server; Delete moves to
+completes and deletes local tasks through core's task store. Calendar shows
+the week's events. A build with a Google client ID shows Google Calendar after
+"Show your Google Calendar". A build without one (the store builds) hides every
+Google button and reads the device's own calendars instead: EventKit on iOS,
+`CalendarContract` with `READ_CALENDAR` on Android. These hold the iCloud,
+Google and Exchange accounts added to the device. "Show your calendar" in
+Calendar or Today asks the system once; a refusal leaves a quiet empty state
+with a button to Settings. Device events are read only, are never stored by
+lagom and never leave the device. `DeviceCalendar.swift` and
+`DeviceCalendar.kt` map them to core's `AgendaItem`, so the week, the day and
+Today draw them as they draw Google's. Done archives on the server; Delete moves to
 server Trash. Later is local and hides mail until tomorrow at 08:00 in the
 system time zone. A local foreground timer reloads at the next snooze deadline.
 Pull to refresh, launch and foreground entry sync all accounts.
