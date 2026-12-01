@@ -34,6 +34,8 @@ pub struct Data<'a> {
     pub group: bool,
     pub notifications: bool,
     pub default_mail: Option<bool>,
+    /// Sparkle's automatic checks; `None` in builds without Sparkle (App Store, Windows, Linux).
+    pub updates: Option<bool>,
     pub task_lists: &'a [lagom_core::tasks::TaskList],
     pub default_list: Option<i64>,
     pub names: &'a HashMap<String, Entity<TextInput>>,
@@ -146,6 +148,7 @@ fn main_page(t: &Theme, d: &Data, cx: &mut Context<MainWindow>) -> Div {
         .child(plate(t).px(px(14.)).py(px(6.))
             .child(stop(t, toggle_row(t, "Group by conversation", d.group)).on_click(cx.listener(|this, _, _, cx| this.toggle_conversations(cx))))
             .child(stop(t, toggle_row(t, "Notifications for new mail", d.notifications)).on_click(cx.listener(|this, _, _, cx| this.toggle_notifications(cx))))
+            .children(d.updates.map(|on| stop(t, toggle_row(t, "Check for updates automatically", on)).on_click(cx.listener(move |_, _, _, cx| { #[cfg(lagom_sparkle)] crate::updates::set_automatic(!on); cx.notify(); }))))
             .children(d.default_mail.map(|on| default_mail_row(t, on, cx)))
             .child(stop(t, pressable(div().id("open-agents"), t, false)).debug_selector(|| "open-agents".into())
                 .flex().items_center().gap(px(8.)).min_h(px(32.)).py(px(4.)).border_t_1().border_color(t.line).cursor_pointer()
