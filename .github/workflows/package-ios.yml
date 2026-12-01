@@ -110,7 +110,8 @@ jobs:
         env:
           VERSION: ${{ needs.rust.outputs.version }}
           LAGOM_PREBUILT: "1"
-          LAGOM_GOOGLE_IOS_CLIENT_ID: ${{ vars.LAGOM_GOOGLE_IOS_CLIENT_ID }}
+          # Google sign-in stays off in store builds until Google verifies the Gmail scopes: the consent
+          # screen admits only listed testers, so App Review would hit a blocked sign-in.
           LAGOM_MICROSOFT_IOS_CLIENT_ID: ${{ vars.LAGOM_MICROSOFT_CLIENT_ID }}
         run: |
           apps/mobile/apple/release.sh "$VERSION" --unsigned
@@ -201,7 +202,8 @@ jobs:
         env:
           VERSION: ${{ needs.rust.outputs.version }}
           LAGOM_PREBUILT: "1"
-          LAGOM_GOOGLE_IOS_CLIENT_ID: ${{ vars.LAGOM_GOOGLE_IOS_CLIENT_ID }}
+          # Google sign-in stays off in store builds until Google verifies the Gmail scopes: the consent
+          # screen admits only listed testers, so App Review would hit a blocked sign-in.
           LAGOM_MICROSOFT_IOS_CLIENT_ID: ${{ vars.LAGOM_MICROSOFT_CLIENT_ID }}
         run: |
           apps/mobile/apple/release.sh "$VERSION" --upload
