@@ -377,9 +377,15 @@ Then test the build in TestFlight on an iPhone and an iPad, and submit it for re
 ### App Store files
 
 - `apps/mobile/apple/PrivacyInfo.xcprivacy`: no tracking and no collected data. Required-reason APIs:
-  UserDefaults (`CA92.1`, `@AppStorage`) and file timestamps (`C617.1`, `stat`/`fstat`/`lstat` from Rust
-  and SQLite on files in the app container) and disk space (`E174.1`, `statvfs` before VACUUM). The file says how it was measured. Measure again when a
-  dependency changes: `nm -u` on the archived binary.
+  UserDefaults (`CA92.1`, `@AppStorage` remembers the last page), file timestamps (`C617.1`,
+  `stat`/`fstat`/`lstat` from Rust std and SQLite on files in the app container) and disk space
+  (`E174.1`, `statvfs` before VACUUM). The binary links no `statfs`, `mach_absolute_time`,
+  `systemUptime` or `getattrlist`, so boot time needs no entry. Measure again when a dependency or a
+  storage API changes: `nm -u` on the archived binary (`release.sh <version> --unsigned`).
+  `release.sh` checks the file with `xmllint --noout`. `plutil -lint` is not enough: it accepted a
+  comment containing `--`, which is invalid XML, and App Store review rejected the build with
+  ITMS-91056 (invalid privacy manifest). The file now has no comments and no empty
+  `NSPrivacyTrackingDomains`.
 - `Info.plist` (from `project.yml`): `ITSAppUsesNonExemptEncryption` is `false` (see below).
   `NSPhotoLibraryAddUsageDescription` covers "Save to Photos" in the attachment share sheet and on mail
   images. `NSCalendarsFullAccessUsageDescription` covers the device's calendars in Calendar and Today:
