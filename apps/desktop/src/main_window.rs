@@ -216,7 +216,7 @@ mod agents;
 pub(crate) use agents::AgentChange;
 mod popout;
 pub use live::Live;
-pub(crate) use live::notify_without_window;
+pub(crate) use live::{notify_without_window, review_marker};
 use live::Then;
 use popout::MessageWindow;
 
@@ -348,6 +348,8 @@ pub struct MainWindow {
     // The store and the mail worker. `None` in demo mode.
     live: Option<live::Live>,
     demo: bool,
+    /// The demo came from the store-review account, not `LAGOM_DEMO=1`: removing an account ends it.
+    review: bool,
     page: Page,
     today: tasks::Today,
     week: week::Week,
@@ -432,7 +434,7 @@ impl MainWindow {
     pub fn new(demo: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // `LAGOM_SCREEN` opens one screen at launch, for screenshots.
         let screen = std::env::var("LAGOM_SCREEN").unwrap_or_default();
-        Self::with_screen(demo, &screen, window, cx)
+        Self { review: demo && std::env::var_os("LAGOM_DEMO").is_none(), ..Self::with_screen(demo, &screen, window, cx) }
     }
 
     fn with_screen(demo: bool, screen: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -506,6 +508,7 @@ impl MainWindow {
             sending: Vec::new(),
             live,
             demo,
+            review: false,
             page: Page::restore(panes.start_page),
             today: tasks::Today::default(),
             week: week::Week::default(),

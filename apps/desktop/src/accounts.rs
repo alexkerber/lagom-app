@@ -185,6 +185,12 @@ pub enum SignIn { Start(oauth::Provider), Cancel }
 /// Look up the provider of this address; the worker answers with `Event::Discovered`.
 pub struct Discover(pub String);
 
+/// The store-review address was typed: the window opens the sample mail instead of a server.
+pub struct Review;
+
+/// The documented account for store review, as on iOS and Android: any password, no server.
+pub fn is_review_address(email: &str) -> bool { email.trim().eq_ignore_ascii_case("review@lagommail.app") }
+
 pub struct AddAccount {
     screen: Screen,
     state: State,
@@ -218,6 +224,7 @@ pub struct AddAccount {
 impl EventEmitter<Connect> for AddAccount {}
 impl EventEmitter<SignIn> for AddAccount {}
 impl EventEmitter<Discover> for AddAccount {}
+impl EventEmitter<Review> for AddAccount {}
 impl EventEmitter<DismissEvent> for AddAccount {}
 
 impl Focusable for AddAccount {
@@ -297,6 +304,9 @@ impl AddAccount {
         let email = self.typed_email(cx);
         self.state = if !email.split_once('@').is_some_and(|(local, domain)| !local.is_empty() && domain.contains('.')) {
             State::Failed("Enter your full email address.".into())
+        } else if is_review_address(&email) {
+            cx.emit(Review);
+            State::Idle
         } else if self.existing.contains(&email.to_lowercase()) {
             State::Failed(format!("{email} is already in lagom."))
         } else {
@@ -410,6 +420,7 @@ impl AddAccount {
 
     pub fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.screen != Screen::Form || self.busy() { return; }
+        if is_review_address(&self.typed_email(cx)) { return cx.emit(Review); }
         if lagom_core::discovery::is_outlook_address(&self.typed_email(cx)) {
             return self.browser(oauth::Provider::Microsoft, false, window, cx);
         }
@@ -1022,6 +1033,24 @@ mod tests {
         view.update_in(cx, |v, window, cx| v.connect(window, cx));
         assert_eq!(view.read_with(cx, |v, _| v.screen), Screen::Browser(oauth::Provider::Microsoft));
         assert_eq!(sent.borrow().len(), 1);
+    }
+
+    #[gpui::test]
+    fn review_address_opens_the_demo_from_the_address_and_the_form(cx: &mut gpui::TestAppContext) {
+        for email in ["review@lagommail.app", " Review@LagomMail.app\n"] { assert!(is_review_address(email), "{email:?}"); }
+        for email in ["", "review@lagommail.app.example", "a.review@lagommail.app", "review+1@lagommail.app", "review@lagommail.se"] {
+            assert!(!is_review_address(email), "{email:?}");
+        }
+        // Already added or not, the address never reaches discovery or the worker.
+        let (view, cx) = cx.add_window_view(|window, cx| AddAccount::new(true, vec!["review@lagommail.app".into()], window, cx));
+        let reviews = events(&view, cx, |_: &Review| "review".into());
+        let asked = events(&view, cx, |Discover(email): &Discover| email.clone());
+        let connects = events(&view, cx, |Connect(account, _)| account.email.clone());
+        view.update_in(cx, |v, window, cx| { v.choose(Choice::Lookup("Other (IMAP)"), window, cx); v.email.update(cx, |f, cx| f.set_text("Review@lagommail.app", cx)); });
+        view.update(cx, |v, cx| v.submit_email(cx));
+        view.update_in(cx, |v, window, cx| { v.fill(" review@lagommail.app", "", &local(), window, cx); v.connect(window, cx); });
+        assert_eq!(*reviews.borrow(), ["review", "review"]);
+        assert!(asked.borrow().is_empty() && connects.borrow().is_empty());
     }
 
     #[gpui::test]

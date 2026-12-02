@@ -194,6 +194,11 @@ impl Mail {
     }
 }
 
+/// The store-review demo's flag, next to the store: the demo opens again at each launch until it is removed.
+pub(crate) fn review_marker(cx: &App) -> Option<std::path::PathBuf> {
+    cx.try_global::<Mail>().map_or_else(Store::default_path, |m| Ok(m.store.path().to_path_buf())).ok().map(|p| p.with_file_name("review-demo"))
+}
+
 pub(crate) fn notify_without_window(messages: Vec<lagom_core::store::MessageSummary>, cx: &mut App) {
     if messages.is_empty() { return; }
     let Some(mail) = cx.try_global::<Mail>() else { return };
@@ -1496,6 +1501,7 @@ impl MainWindow {
             }
         })
         .detach();
+        cx.subscribe_in(&add, window, |this, _, _: &crate::accounts::Review, window, cx| this.review(true, window, cx)).detach();
         cx.subscribe_in(&add, window, |this, _, _: &gpui::DismissEvent, window, cx| {
             this.set_page(Page::Mail, cx);
             window.focus(&this.focus);
@@ -1684,7 +1690,7 @@ impl MainWindow {
     pub(crate) fn remove_account(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
         self.confirm_remove_account = false;
-        let Some(live) = &mut self.live else { return };
+        let Some(live) = &mut self.live else { return if self.review { self.review(false, window, cx) } };
         if !live.bridge.send(Cmd::RemoveAccount(id.clone())) {
             return self.worker_gone(cx);
         }
@@ -1697,6 +1703,19 @@ impl MainWindow {
         // Welcome follows once the worker confirms the last removal (`on_events`).
         self.set_page(Page::Settings(None), cx);
         cx.notify();
+    }
+
+    /// Starts or ends the store-review demo: the `LAGOM_DEMO=1` sample mail, with no server, password or
+    /// store rows. Real accounts and the keychain stay as they are; only the flag file changes.
+    fn review(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = review_marker(cx) else { return self.notify("Could not find lagom's data folder", cx) };
+        let done = if on { std::fs::write(&path, b"") } else {
+            std::fs::remove_file(&path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+        };
+        if let Err(e) = done { return self.notify(format!("Could not {} the demo: {e}", if on { "start" } else { "end" }), cx) }
+        // Popouts belong to this view; the new one starts without them.
+        self.close_popouts(None, cx);
+        window.replace_root(cx, |window, cx| MainWindow::new(on, window, cx));
     }
 
     pub(crate) fn settings_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2072,6 +2091,33 @@ mod tests {
         });
         assert!(view.read_with(cx, |v, _| matches!(v.page, Page::AddAccount(_))));
         assert!(welcome(cx));
+    }
+
+    #[gpui::test]
+    fn review_address_opens_the_demo_across_launches_until_its_account_is_removed(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("lagom-review-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Rc::new(Store::open(dir.join("mail.sqlite3")).unwrap());
+        let (bridge, mut rx) = Bridge::detached();
+        cx.update(|cx| cx.set_global(Mail { store: store.clone(), bridge, next_op: Rc::new(std::cell::Cell::new(0)), pending: Default::default(), _events: Task::ready(()) }));
+        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(false, "", window, cx));
+        let add = view.read_with(cx, |v, _| match &v.page { Page::AddAccount(add) => add.clone(), _ => panic!("first run opens Add account") });
+        let servers = crate::accounts::Servers::for_provider(crate::accounts::Provider::Other);
+        add.update_in(cx, |add, window, cx| { add.fill("Review@lagommail.app", "any", &servers, window, cx); add.connect(window, cx); });
+        let root = |cx: &mut VisualTestContext| cx.update(|window, _| window.root::<MainWindow>().flatten().unwrap());
+        let demo = root(cx);
+        let marker = store.path().with_file_name("review-demo");
+        // The flag makes the next launch open the demo (`main`); nothing reached the worker or the store.
+        assert_eq!(cx.update(|_, cx| review_marker(cx)), Some(marker.clone()));
+        assert!(marker.is_file() && demo.read_with(cx, |v, _| v.demo && v.review && v.live.is_none()));
+        assert!(rx.try_recv().is_err() && store.accounts().unwrap().is_empty());
+        demo.update_in(cx, |v, window, cx| v.remove_account("personal".into(), window, cx));
+        assert!(!marker.exists());
+        assert!(root(cx).read_with(cx, |v, _| !v.demo && !v.review && v.live.is_some() && matches!(v.page, Page::AddAccount(_))));
+        assert!(rx.try_recv().is_err());
+        cx.update(|window, _| window.remove_window());
+        cx.cx.update(|cx| cx.remove_global::<Mail>());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A demo window with a live side whose worker is `rx`: kept alive it never answers,
