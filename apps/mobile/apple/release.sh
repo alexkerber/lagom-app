@@ -50,6 +50,8 @@ if [ "$mode" = --unsigned ]; then
   exit 0
 fi
 
+# A local API key never signs out, unlike the Apple ID in Xcode; see docs/release.md.
+[[ -n ${LAGOM_ASC_KEY:-} || ! -f ../../../.env.asc ]] || source ../../../.env.asc
 auth=(-allowProvisioningUpdates)
 if [ -n "${LAGOM_ASC_KEY:-}" ]; then
   auth+=(-authenticationKeyPath "$LAGOM_ASC_KEY" -authenticationKeyID "$LAGOM_ASC_KEY_ID"
