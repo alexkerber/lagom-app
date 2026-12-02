@@ -78,7 +78,7 @@ internal val SplashIcon = 160.dp
         else -> Step.WELCOME
     }
     BackHandler(step == Step.CHOOSE) { choosing = false }
-    // Always the chooser: without OAuth client IDs it still lists iCloud, Fastmail, Yahoo and Other.
+    // Always the chooser: without OAuth client IDs it still lists Gmail, iCloud, Fastmail, Yahoo and Other.
     fun addAccount() { choosing = true }
     // motion.md: forward steps arrive from the end, back from the start; 250 ms ease-out with a fade, no bounce. "Remove
     // animations" in the system settings leaves only the change.
@@ -234,7 +234,8 @@ internal fun MailModel.startSignIn(context: Context, provider: SignInProvider) {
         MonoLabel("Other mail", Modifier.padding(top = 32.dp, bottom = 8.dp))
         // The address decides the servers, so every mail app opens the same form.
         Rows {
-            listOf("iCloud", "Fastmail", "Yahoo", "Other (IMAP)")
+            // Without Google sign-in, Gmail works with an app password in the same form.
+            listOfNotNull("Gmail".takeIf { providers.none { it.first == SignInProvider.GOOGLE } }, "iCloud", "Fastmail", "Yahoo", "Other (IMAP)")
                 .forEachIndexed { index, name ->
                     if (index > 0) Hairline(16)
                     Choice(name, enabled = !model.signingIn) { other() }

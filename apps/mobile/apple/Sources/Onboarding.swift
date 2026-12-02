@@ -195,9 +195,11 @@ struct ChooseMail: View {
                 }
                 MonoLabel(text: "Other mail").padding(.top, 32).padding(.bottom, 8)
                 // The address decides the servers, so every mail app opens the same form.
+                // Without Google sign-in, Gmail works with an app password in the same form.
+                let others = (providers.contains { $0.0 == .google } ? [] : ["Gmail"]) + ["iCloud", "Fastmail", "Yahoo", "Other (IMAP)"]
                 rows {
                     // Names only: the same envelope four times said nothing.
-                    ForEach(Array(["iCloud", "Fastmail", "Yahoo", "Other (IMAP)"].enumerated()), id: \.offset) { index, name in
+                    ForEach(Array(others.enumerated()), id: \.offset) { index, name in
                         if index > 0 { hairline(inset: 16) }
                         row(name) { other() }
                     }
