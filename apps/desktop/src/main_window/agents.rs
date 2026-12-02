@@ -217,7 +217,7 @@ impl MainWindow {
     #[cfg(unix)]
     pub(crate) fn create_remote(&mut self, cx: &mut Context<Self>) {
         let Some(form) = &self.agents.remote else { return };
-        let Some(live) = &self.live else { return self.notify("Start without LAGOM_DEMO to create an agent", cx) };
+        let Some(live) = &self.live else { return self.notify("Demo mode: agents need your own mail account", cx) };
         let fields = form.fields.each_ref().map(|f| f.read(cx).text());
         match files::create_remote(&live.store, fields, &form.accounts, form.level) {
             Ok(issued) => {
@@ -272,7 +272,7 @@ impl MainWindow {
             AgentChange::Cancel => self.agents.pending = None,
             AgentChange::Connect(kind, _) if self.live.is_none() => {
                 self.agents.pending = None;
-                self.notify(format!("Demo mode: start without LAGOM_DEMO to connect {kind}"), cx);
+                self.notify(format!("Demo mode: connecting {kind} needs your own mail account"), cx);
             }
             AgentChange::Preview(kind) => match files::preview(&self.agents, self.live.as_ref().map(|live| live.store.as_ref()), &kind) {
                 Ok(files) => self.agents.pending = Some((kind, files)),
@@ -280,7 +280,7 @@ impl MainWindow {
             },
             change => {
                 let Some(live) = &self.live else {
-                    return self.notify("Demo mode: start without LAGOM_DEMO to change AI Agents", cx);
+                    return self.notify("Demo mode: AI Agents settings need your own mail account", cx);
                 };
                 self.agents.pending = None;
                 let store = live.store.clone();

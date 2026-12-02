@@ -242,9 +242,11 @@ fn open_mailto(url: &str, demo: bool, cx: &mut App) {
 
 fn main() {
     if let Some(status) = cli::dispatch() { std::process::exit(status); }
-    let demo = std::env::var_os("LAGOM_DEMO").is_some_and(|v| v == "1");
+    let env_demo = std::env::var_os("LAGOM_DEMO").is_some_and(|v| v == "1");
+    // The store-review demo starts and ends while lagom runs, so each new window asks again.
+    let demo = move |cx: &App| env_demo || main_window::review_marker(cx).is_some_and(|p| p.exists());
     let app = Application::new().with_assets(Assets);
-    app.on_reopen(move |cx| reopen_main_window(demo, cx));
+    app.on_reopen(move |cx| reopen_main_window(demo(cx), cx));
     // A link that launches lagom arrives before `run`; the channel holds it until the window exists.
     // shortcut: on Windows and Linux a link while lagom runs starts a second process; forward it to the first one when that matters.
     let (links, mut incoming) = tokio::sync::mpsc::unbounded_channel();
@@ -261,11 +263,12 @@ fn main() {
         // After bind_keys: the macOS menu reads its shortcuts from the keymap when it is built.
         #[cfg(target_os = "macos")]
         menus::init(cx);
-        if !demo { notifications::init(cx, move |cx| open_main_window(false, cx)); }
-        open_main_window(demo, cx).expect("open main window");
+        // The review demo can end in live mail, which needs notifications.
+        if !env_demo { notifications::init(cx, move |cx| open_main_window(demo(cx), cx)); }
+        open_main_window(demo(cx), cx).expect("open main window");
         cx.spawn(async move |cx| {
             while let Some(url) = incoming.recv().await {
-                if cx.update(|cx| open_mailto(&url, demo, cx)).is_err() { return; }
+                if cx.update(|cx| open_mailto(&url, demo(cx), cx)).is_err() { return; }
             }
         }).detach();
         #[cfg(target_os = "macos")]
