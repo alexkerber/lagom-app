@@ -1,7 +1,8 @@
 //! Add an account, as on iOS and Android: Welcome on the first run, then "Choose your mail".
 //! "Continue with Google/Microsoft" runs sign-in in the browser. iCloud, Fastmail, Yahoo and
-//! "Other (IMAP)" ask for the address, as on mobile; the worker looks up the provider, then browser
-//! sign-in or the app-password form with its servers follows.
+//! "Other (IMAP)" ask for the address, as on mobile; so does Gmail in a build without Google
+//! sign-in. The worker looks up the provider, then browser sign-in or the app-password form with
+//! its servers follows.
 //! "Sign in" hands the account to the mail worker, which logs in to IMAP and SMTP before it
 //! saves anything.
 
@@ -362,10 +363,12 @@ impl AddAccount {
     }
 
     /// The rows in order: each OAuth client this build has, then the other mail apps. Hidden sign-in
-    /// rows match iOS and Android; Gmail and Outlook then go through "Other (IMAP)".
+    /// rows match iOS and Android. Without Google sign-in, Gmail leads the other mail apps: it works
+    /// with an app password. Outlook then goes through "Other (IMAP)".
     fn choices(&self) -> Vec<Choice> {
+        let gmail = (!(self.available)(oauth::Provider::Google)).then_some("Gmail");
         [oauth::Provider::Google, oauth::Provider::Microsoft].into_iter().filter(|p| (self.available)(*p)).map(Choice::SignIn)
-            .chain(["iCloud", "Fastmail", "Yahoo", "Other (IMAP)"].map(Choice::Lookup))
+            .chain(gmail.into_iter().chain(["iCloud", "Fastmail", "Yahoo", "Other (IMAP)"]).map(Choice::Lookup))
             .collect()
     }
 
@@ -800,6 +803,7 @@ impl AddAccount {
                                 d.child(
                                     div()
                                         .id("help")
+                                        .debug_selector(|| "help".into())
                                         .flex()
                                         .text_color(t.accent)
                                         .cursor_pointer()
@@ -943,6 +947,18 @@ mod tests {
         view.update(cx, |v, _| v.available = |p| p == oauth::Provider::Google);
         assert_eq!(view.read_with(cx, |v, _| v.choices()), [Choice::SignIn(oauth::Provider::Google), Choice::Lookup("iCloud"),
             Choice::Lookup("Fastmail"), Choice::Lookup("Yahoo"), Choice::Lookup("Other (IMAP)")]);
+    }
+
+    #[gpui::test]
+    fn gmail_row_without_google_sign_in_opens_the_app_password_form(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|window, cx| AddAccount { available: |p| p == oauth::Provider::Microsoft, ..AddAccount::new(true, vec![], window, cx) });
+        assert_eq!(view.read_with(cx, |v, _| v.choices()), [Choice::SignIn(oauth::Provider::Microsoft), Choice::Lookup("Gmail"),
+            Choice::Lookup("iCloud"), Choice::Lookup("Fastmail"), Choice::Lookup("Yahoo"), Choice::Lookup("Other (IMAP)")]);
+        view.update_in(cx, |v, window, cx| { v.press(1, window, cx); v.email.update(cx, |f, cx| f.set_text("me@gmail.com", cx)); });
+        view.update(cx, |v, cx| v.submit_email(cx));
+        view.update_in(cx, |v, window, cx| v.discovered("me@gmail.com", Discovery::OAuth(oauth::Provider::Google), window, cx));
+        assert_eq!(view.read_with(cx, |v, _| (v.screen, v.provider)), (Screen::Form, Provider::Gmail));
+        assert!(cx.debug_bounds("help").is_some(), "the form links to Google's app-password page");
     }
 
     #[gpui::test]

@@ -5,6 +5,8 @@
   OAuth, FFI, desktop Calendar and sign-in tests passed. iOS built for testing. Android debug assembly and JVM tests passed.
   Live Google consent and device timing remain unverified.
 
+- [ ] Builds without Google sign-in list Gmail first under "Other mail" on iOS, Android and desktop. The row opens the shared address form, where a Gmail address uses an app password. Branch `gmail-app-password-row`; closes with its merged PR.
+
 ## Privacy (audit 2026-11-25, after the T3 Code telemetry case)
 
 - [x] The site says "No AI features" (`site/privacy.html:94`, `site/index.html:199`), but Settings > AI Agents ships. Replace the claims, and say that a connected agent sends what it reads to its own provider.
