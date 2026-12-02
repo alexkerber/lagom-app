@@ -203,14 +203,19 @@ pub(crate) fn review_marker(cx: &App) -> Option<std::path::PathBuf> {
 
 /// The store-review demo is on: its flag exists and the store has no account. An account added outside the
 /// demo (lagom-cli, or a sign-in that finished during it) wins, and the flag goes.
+/// A store it cannot read opens live mail, which shows the error, and keeps the flag for the next try.
 pub(crate) fn review_demo_on(cx: &App) -> bool {
     let Some(flag) = review_marker(cx).filter(|p| p.exists()) else { return false };
-    let accounts = match cx.try_global::<Mail>() {
-        Some(mail) => mail.store.accounts(),
-        None => Store::default_path().and_then(Store::open).and_then(|store| store.accounts()),
+    // Read-only before the store is open: `Store::open` migrates and cleans up credentials.
+    let has_accounts = match cx.try_global::<Mail>() {
+        Some(mail) => mail.store.accounts().map(|a| !a.is_empty()).ok(),
+        None => Store::default_path().and_then(|path| Store::has_accounts(&path)).ok(),
     };
-    if accounts.is_ok_and(|a| !a.is_empty()) { std::fs::remove_file(&flag).ok(); return false; }
-    true
+    match has_accounts {
+        Some(false) => true,
+        Some(true) => { std::fs::remove_file(&flag).ok(); false }
+        None => false,
+    }
 }
 
 pub(crate) fn notify_without_window(messages: Vec<lagom_core::store::MessageSummary>, cx: &mut App) {

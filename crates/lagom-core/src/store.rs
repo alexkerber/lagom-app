@@ -474,6 +474,12 @@ impl Store {
         let list = if lost.is_empty() { last } else { format!("{} and {last}", lost.join(", ")) };
         Ok(format!("{kept} Removing the account also deletes what only lagom has: {list}."))
     }
+    /// Whether the store at `path` has an account, read-only: no migration and no credential cleanup.
+    pub fn has_accounts(path: &Path) -> Result<bool> {
+        let db = open_connection(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM accounts)", [], |r| r.get(0))?)
+    }
+
     pub fn accounts(&self) -> Result<Vec<Account>> {
         self.account_rows("SELECT * FROM accounts ORDER BY email,id", [])
     }
@@ -538,6 +544,21 @@ mod tests {
             .query_map(params!["account", 0], |r| r.get(3)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
         assert!(plan.iter().any(|p| p.contains("SEARCH m USING INDEX messages_visible_folder_date")), "{plan:?}");
     }
+    #[test]
+    fn has_accounts_reads_without_cleaning_pending_credentials() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("mail.sqlite3");
+        assert!(Store::has_accounts(&path).is_err(), "no store file, nothing created");
+        assert!(!path.exists());
+        let store = Store::open(&path).unwrap();
+        store.db.execute("INSERT INTO pending_credentials VALUES ('account','key')", []).unwrap();
+        assert!(!Store::has_accounts(&path).unwrap());
+        let config = ServerConfig { host: "127.0.0.1".into(), port: 3025, security: Security::Plain, username: "me@lagom.test".into() };
+        store.save_account(&Account::new("me@lagom.test".into(), config.clone(), config).unwrap()).unwrap();
+        assert!(Store::has_accounts(&path).unwrap());
+        assert_eq!(store.db.query_row("SELECT COUNT(*) FROM pending_credentials", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    }
+
     #[test]
     fn open_defers_pending_credentials_while_a_writer_is_busy() {
         let temp = tempfile::tempdir().unwrap();
