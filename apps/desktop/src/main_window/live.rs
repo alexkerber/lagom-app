@@ -169,7 +169,9 @@ impl Mail {
     }
 
     fn dispatch(events: Vec<Event>, cx: &mut App) {
-        if let Some(handle) = cx.windows().into_iter().find_map(|w| w.downcast::<MainWindow>()) {
+        // The review demo is no live window: agent requests wait and finished ops clear, as with none.
+        let live = cx.windows().into_iter().find_map(|w| w.downcast::<MainWindow>()).filter(|h| h.read(cx).is_ok_and(|v| v.live.is_some()));
+        if let Some(handle) = live {
             handle.update(cx, |this, window, cx| this.on_events(events, window, cx)).ok();
         } else {
             let messages = events.into_iter().filter_map(|event| match event {
@@ -1470,7 +1472,7 @@ impl MainWindow {
 
     pub(super) fn add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.live.is_none() {
-            return self.notify("Demo mode: start without LAGOM_DEMO to add an account", cx);
+            return self.notify(if self.review { "Demo mode: remove a sample account in Settings to add your own" } else { "Demo mode: start without LAGOM_DEMO to add an account" }, cx);
         }
         let can_cancel = self.live.as_ref().is_some_and(|l| !l.accounts.is_empty());
         let existing = self.live.as_ref().map(|l| l.accounts.iter().map(|a| a.email.clone()).collect()).unwrap_or_default();
@@ -1713,8 +1715,9 @@ impl MainWindow {
             std::fs::remove_file(&path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
         };
         if let Err(e) = done { return self.notify(format!("Could not {} the demo: {e}", if on { "start" } else { "end" }), cx) }
-        // Popouts belong to this view; the new one starts without them.
+        // Popouts belong to this view; the new one starts without them. Open agent requests wait for live mail.
         self.close_popouts(None, cx);
+        if self.live.is_some() { *cx.default_global::<crate::agent::confirm::Waiting>() = std::mem::take(&mut self.agent_sheets); }
         window.replace_root(cx, |window, cx| MainWindow::new(on, window, cx));
     }
 
@@ -2111,6 +2114,12 @@ mod tests {
         assert_eq!(cx.update(|_, cx| review_marker(cx)), Some(marker.clone()));
         assert!(marker.is_file() && demo.read_with(cx, |v, _| v.demo && v.review && v.live.is_none()));
         assert!(rx.try_recv().is_err() && store.accounts().unwrap().is_empty());
+        // A live op that ends during the demo still leaves the shared list, so Empty Trash works again after it.
+        cx.update(|_, cx| {
+            cx.global::<Mail>().pending.borrow_mut().insert(7, Some("me".into()));
+            Mail::dispatch(vec![Event::Op { op: 7, error: None }], cx);
+            assert!(cx.global::<Mail>().pending.borrow().is_empty());
+        });
         demo.update_in(cx, |v, window, cx| v.remove_account("personal".into(), window, cx));
         assert!(!marker.exists());
         assert!(root(cx).read_with(cx, |v, _| !v.demo && !v.review && v.live.is_some() && matches!(v.page, Page::AddAccount(_))));

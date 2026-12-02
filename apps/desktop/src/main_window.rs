@@ -434,7 +434,7 @@ impl MainWindow {
     pub fn new(demo: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // `LAGOM_SCREEN` opens one screen at launch, for screenshots.
         let screen = std::env::var("LAGOM_SCREEN").unwrap_or_default();
-        Self { review: demo && std::env::var_os("LAGOM_DEMO").is_none(), ..Self::with_screen(demo, &screen, window, cx) }
+        Self { review: demo && std::env::var_os("LAGOM_DEMO").is_none_or(|v| v != "1"), ..Self::with_screen(demo, &screen, window, cx) }
     }
 
     fn with_screen(demo: bool, screen: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
