@@ -2134,7 +2134,7 @@ mod tests {
         assert!(!marker.exists() && root(cx).read_with(cx, |v, _| !v.demo && v.live.is_some()));
         cx.update(|window, _| window.remove_window());
         cx.cx.update(|cx| cx.remove_global::<Mail>());
-        std::fs::remove_dir_all(dir).unwrap();
+        let _ = std::fs::remove_dir_all(dir); // Windows can still hold the SQLite file open.
     }
 
     /// A demo window with a live side whose worker is `rx`: kept alive it never answers,
