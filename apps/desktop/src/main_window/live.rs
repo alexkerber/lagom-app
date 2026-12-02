@@ -201,6 +201,23 @@ pub(crate) fn review_marker(cx: &App) -> Option<std::path::PathBuf> {
     cx.try_global::<Mail>().map_or_else(Store::default_path, |m| Ok(m.store.path().to_path_buf())).ok().map(|p| p.with_file_name("review-demo"))
 }
 
+/// The store-review demo is on: its flag exists and the store has no account. An account added outside the
+/// demo (lagom-cli, or a sign-in that finished during it) wins, and the flag goes.
+/// A store it cannot read opens live mail, which shows the error, and keeps the flag for the next try.
+pub(crate) fn review_demo_on(cx: &App) -> bool {
+    let Some(flag) = review_marker(cx).filter(|p| p.exists()) else { return false };
+    // Read-only before the store is open: `Store::open` migrates and cleans up credentials.
+    let has_accounts = match cx.try_global::<Mail>() {
+        Some(mail) => mail.store.accounts().map(|a| !a.is_empty()).ok(),
+        None => Store::default_path().and_then(|path| Store::has_accounts(&path)).ok(),
+    };
+    match has_accounts {
+        Some(false) => true,
+        Some(true) => { std::fs::remove_file(&flag).ok(); false }
+        None => false,
+    }
+}
+
 pub(crate) fn notify_without_window(messages: Vec<lagom_core::store::MessageSummary>, cx: &mut App) {
     if messages.is_empty() { return; }
     let Some(mail) = cx.try_global::<Mail>() else { return };
@@ -2118,6 +2135,14 @@ mod tests {
         assert_eq!(cx.update(|_, cx| review_marker(cx)), Some(marker.clone()));
         assert!(marker.is_file() && demo.read_with(cx, |v, _| v.demo && v.review && v.live.is_none()));
         assert!(rx.try_recv().is_err() && store.accounts().unwrap().is_empty());
+        assert!(cx.update(|_, cx| review_demo_on(cx)));
+        // An account that lands in the store outside the demo ends it at the next window, and the flag goes.
+        let config = ServerConfig { host: "127.0.0.1".into(), port: 3025, security: Security::Plain, username: "me@lagom.test".into() };
+        let real = Account::new("me@lagom.test".into(), config.clone(), config).unwrap();
+        store.save_account(&real).unwrap();
+        assert!(!cx.update(|_, cx| review_demo_on(cx)) && !marker.exists());
+        store.delete_account(&real.id).unwrap();
+        std::fs::write(&marker, b"").unwrap();
         // A live op that ends during the demo still leaves the shared list, so Empty Trash works again after it.
         cx.update(|_, cx| {
             cx.global::<Mail>().pending.borrow_mut().insert(7, Some("me".into()));

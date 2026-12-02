@@ -244,7 +244,7 @@ fn main() {
     if let Some(status) = cli::dispatch() { std::process::exit(status); }
     let env_demo = std::env::var_os("LAGOM_DEMO").is_some_and(|v| v == "1");
     // The store-review demo starts and ends while lagom runs, so each new window asks again.
-    let demo = move |cx: &App| env_demo || main_window::review_marker(cx).is_some_and(|p| p.exists());
+    let demo = move |cx: &App| env_demo || main_window::review_demo_on(cx);
     let app = Application::new().with_assets(Assets);
     app.on_reopen(move |cx| reopen_main_window(demo(cx), cx));
     // A link that launches lagom arrives before `run`; the channel holds it until the window exists.
