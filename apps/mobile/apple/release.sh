@@ -27,6 +27,8 @@ if [ "${LAGOM_PREBUILT:-}" = 1 ]; then
 else
   ../../../scripts/build-apple.sh
 fi
+# plutil accepts some malformed XML that App Store review rejects (ITMS-91056), so check strictly.
+xmllint --noout PrivacyInfo.xcprivacy
 xcodegen generate --spec project.yml
 
 # CFBundleShortVersionString takes three numbers only, so a pre-release ships as its 1.2.3 part.
