@@ -1710,6 +1710,10 @@ impl MainWindow {
     /// Starts or ends the store-review demo: the `LAGOM_DEMO=1` sample mail, with no server, password or
     /// store rows. Real accounts and the keychain stay as they are; only the flag file changes.
     fn review(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Only from an empty app: real accounts would keep syncing, notifying and badging under the sample mail.
+        if on && self.live.as_ref().is_some_and(|l| !l.accounts.is_empty()) {
+            return self.notify("The demo opens only when lagom has no accounts", cx);
+        }
         let Some(path) = review_marker(cx) else { return self.notify("Could not find lagom's data folder", cx) };
         let done = if on { std::fs::write(&path, b"") } else {
             std::fs::remove_file(&path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
@@ -2124,6 +2128,10 @@ mod tests {
         assert!(!marker.exists());
         assert!(root(cx).read_with(cx, |v, _| !v.demo && !v.review && v.live.is_some() && matches!(v.page, Page::AddAccount(_))));
         assert!(rx.try_recv().is_err());
+        // With a real account the demo stays shut: that account would keep syncing and notifying under it.
+        let live = root(cx);
+        live.update_in(cx, |v, window, cx| { v.live.as_mut().unwrap().accounts = crate::mail::demo_accounts(); v.review(true, window, cx); });
+        assert!(!marker.exists() && root(cx).read_with(cx, |v, _| !v.demo && v.live.is_some()));
         cx.update(|window, _| window.remove_window());
         cx.cx.update(|cx| cx.remove_global::<Mail>());
         std::fs::remove_dir_all(dir).unwrap();
