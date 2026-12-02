@@ -9,10 +9,14 @@ of fastlane `deliver`, so a later upload script can read them as they are. Paste
 | `en-US/subtitle.txt`         | 30    | 26   |
 | `en-US/promotional_text.txt` | 170   | 157  |
 | `en-US/description.txt`      | 4000  | 1680 |
+| `en-US/description-macos.txt` | 4000 | 1656 |
 | `en-US/keywords.txt`         | 100   | 96   |
 | `en-US/support_url.txt`      | URL   |      |
 | `en-US/privacy_url.txt`      | URL   |      |
 | `en-US/marketing_url.txt`    | URL   |      |
+
+The Mac version page takes `description-macos.txt`. The Mac app does not read the device calendar, and
+Microsoft sign-in is not verified in the Mac store build, so that text leaves both out. Every other text is the same on both pages.
 
 Before you submit:
 
