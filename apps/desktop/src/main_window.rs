@@ -216,7 +216,7 @@ mod agents;
 pub(crate) use agents::AgentChange;
 mod popout;
 pub use live::Live;
-pub(crate) use live::{notify_without_window, review_marker};
+pub(crate) use live::{notify_without_window, review_demo_on};
 use live::Then;
 use popout::MessageWindow;
 
