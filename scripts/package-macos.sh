@@ -217,7 +217,7 @@ PLIST
 </plist>
 PLIST
     # A local API key never signs out, unlike the Apple ID in Xcode; see docs/release.md.
-    [[ -n ${LAGOM_ASC_KEY:-} || ! -f .env.asc ]] || source .env.asc
+    [[ -n ${LAGOM_ASC_KEY:-} && -n ${LAGOM_ASC_KEY_ID:-} && -n ${LAGOM_ASC_ISSUER:-} || ! -f .env.asc ]] || source ./.env.asc
     auth=(-allowProvisioningUpdates)
     if [[ -n ${LAGOM_ASC_KEY:-} ]]; then
         auth+=(-authenticationKeyPath "$LAGOM_ASC_KEY" -authenticationKeyID "$LAGOM_ASC_KEY_ID"

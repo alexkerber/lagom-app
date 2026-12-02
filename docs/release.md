@@ -325,10 +325,10 @@ Workflow: `.github/workflows/package-ios.yml`. Script: `apps/mobile/apple/releas
   tells builds apart by the build number.
 - Signing is automatic (team `3KFU9JQ5LH`): the Apple ID in Xcode, or an App Store Connect API key when
   `LAGOM_ASC_KEY` (path to the .p8), `LAGOM_ASC_KEY_ID` and `LAGOM_ASC_ISSUER` are set.
-  Local builds read them from `.env.asc` in the repo root (git-ignored) when the environment lacks them.
-  Prefer the key: the Apple ID session in Xcode expires, and the export then fails with "App Store Connect
-  access ... is required". The key needs the Admin role, because the Mac App Store export signs with a
-  cloud-managed certificate.
+  Local builds read them from `.env.asc` in the repo root (git-ignored) when the environment lacks any
+  of them. Prefer the key: the Apple ID session in Xcode expires, and the export then fails with "App
+  Store Connect access ... is required". A local key that also exports the Mac App Store build needs the
+  Admin role, because that export signs with a cloud-managed certificate. The CI key below is separate.
 - Tags `v*`: archive, sign, export and upload to TestFlight.
 - `workflow_dispatch` on a `v*` tag: as a tag push. On a branch: an unsigned archive with the version
   `0.0.0-dev.<sha>`, as a build check. It no longer exports a signed .ipa: the key is in the `release`
