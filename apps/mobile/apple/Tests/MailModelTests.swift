@@ -20,6 +20,22 @@ final class MailModelTests: XCTestCase {
         XCTAssertFalse(model.syncing)
     }
 
+    @MainActor func testInboxAppearsBeforeTheRestOfSyncFinishes() async {
+        let model = MailModel()
+        let core = ComposeFixtureCore(noHandle: .init())
+        model.core = core
+        let inboxShown = expectation(description: "Inbox rows published during sync")
+        defer { core.afterInbox = nil }
+        core.afterInbox = {
+            await self.fulfillment(of: [inboxShown], timeout: 5)
+            XCTAssertTrue(model.syncing)
+            XCTAssertEqual(model.rows.map(\.id), [1])
+        }
+        // reload reads drafts after it publishes the mailbox rows.
+        core.onDraftList = { inboxShown.fulfill() }
+        await model.sync()
+    }
+
     func testNotificationContentGroupsAccountsAndTargetsNewestMail() {
         let row = MailRow(id: 1, account: "a", senderName: "", senderAddress: "sender@example.test", subject: "First", preview: "", dateUnix: 1, unread: true, hasAttachments: false, threadId: "thread-\(1)", messageCount: 1, messageIds: [1])
         XCTAssertTrue(mailNotices([]).isEmpty)
@@ -186,8 +202,12 @@ final class MailModelTests: XCTestCase {
 
     var queued: LocalDraft?
     var rejectSync = false
-    override func syncAll() async throws {
+    var afterInbox: (() async -> Void)?
+    var onDraftList: (() -> Void)?
+    override func syncAllWithProgress(progress: InboxProgress?) async throws {
         if rejectSync { throw MailError.Failed(reason: "Fixture sync refused") }
+        progress?.inboxSynced()
+        await afterInbox?()
     }
     override func undoSend(id: String) async throws -> Bool {
         guard let queued, queued.id == id else { return false }
@@ -212,6 +232,8 @@ final class MailModelTests: XCTestCase {
         [MailRow(id: 1, account: "fixture", senderName: "Sender", senderAddress: "s@example.test", subject: "Inbox", preview: "", dateUnix: 0, unread: false, hasAttachments: false, threadId: "thread-\(1)", messageCount: 1, messageIds: [1])]
     }
     override func localDrafts() async throws -> [DraftRow] {
+        onDraftList?()
+        onDraftList = nil
         let rows = saved.map(\.row)
         if suspendDraftList { await withCheckedContinuation { draftListGate = $0 } }
         if failDraftList { throw MailError.Failed(reason: "draft list failed") }

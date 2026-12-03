@@ -190,7 +190,7 @@ func mailNotices(_ rows: [MailRow]) -> [MailNotice] {
 }
 
 @MainActor @Observable
-final class MailModel {
+final class MailModel: InboxProgress {
     let attachmentDirectory: URL
     var attachmentURL: URL?
     private(set) var downloadingAttachments: Set<String> = []
@@ -579,6 +579,12 @@ final class MailModel {
         await reload()
     }
 
+    nonisolated func inboxSynced() {
+        Task { @MainActor in
+            if syncing { await reload() }
+        }
+    }
+
     func sync() async {
         guard let core, !demo else { return }
         if syncing { syncAgain = true; return }
@@ -588,7 +594,7 @@ final class MailModel {
         repeat {
             syncAgain = false
             do {
-                try await core.syncAll()
+                try await core.syncAllWithProgress(progress: self)
                 syncState = .synced(at: Int64(Date().timeIntervalSince1970))
             } catch {
                 syncState = .failed

@@ -362,8 +362,13 @@ async fn add(store: &Store, account: Account, password: Zeroizing<String>) -> la
     let _ = session.logout().await;
     Ok(account.into())
 }
+/// Sent after an account's Inbox is committed and the folder lock has been released.
+#[uniffi::export(callback_interface)]
+pub trait InboxProgress: Send + Sync {
+    fn inbox_synced(&self);
+}
 /// Runs on a blocking thread under `Stores::sync` and takes `network` for one step at a time.
-fn sync_account(stores: &Stores, a: &Account) -> lagom_core::Result<()> {
+fn sync_account(stores: &Stores, a: &Account, progress: Option<&dyn InboxProgress>) -> lagom_core::Result<()> {
     let password = a.password()?;
     let mut error = None;
     {
@@ -398,6 +403,9 @@ fn sync_account(stores: &Stores, a: &Account) -> lagom_core::Result<()> {
             session.as_mut().unwrap().sync_folder(&mut store, folder.id, DEFAULT_LIMIT).await
         });
         drop(store);
+        if folder.role == FolderRole::Inbox && result.is_ok() {
+            if let Some(progress) = progress { progress.inbox_synced(); }
+        }
         if let Err(e) = result {
             // A failed session may hold a half-read response; reconnect for the next folder.
             session = None;
@@ -410,8 +418,8 @@ fn sync_account(stores: &Stores, a: &Account) -> lagom_core::Result<()> {
     match error { Some(error) => Err(error), None => Ok(()) }
 }
 /// Mail, then Calendar and Google Tasks, which run even when mail failed.
-fn sync_with_google(stores: &Stores, a: &Account) -> lagom_core::Result<()> {
-    let mail = sync_account(stores, a);
+fn sync_with_google(stores: &Stores, a: &Account, progress: Option<&dyn InboxProgress>) -> lagom_core::Result<()> {
+    let mail = sync_account(stores, a, progress);
     if a.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google) {
         let _ = sync_google(stores, &a.id);
     }
@@ -554,7 +562,7 @@ impl LagomCore {
         self.run(move |s| s.removal_note(&account_id)).await
     }
     pub async fn sync(&self, account_id: String) -> Result<()> {
-        self.run_sync(move |stores| { let a = account(&stores.folder_lock(), &account_id)?; sync_with_google(stores, &a) }).await
+        self.run_sync(move |stores| { let a = account(&stores.folder_lock(), &account_id)?; sync_with_google(stores, &a, None) }).await
     }
     /// Calendar and Google Tasks for one account. It waits for no mail sync: its own lock serializes it.
     pub async fn sync_google(&self, account_id: String) -> Result<()> {
@@ -564,13 +572,16 @@ impl LagomCore {
         }).await
     }
     pub async fn sync_all(&self) -> Result<()> {
-        self.run_sync(|stores| {
+        self.sync_all_with_progress(None).await
+    }
+    pub async fn sync_all_with_progress(&self, progress: Option<Box<dyn InboxProgress>>) -> Result<()> {
+        self.run_sync(move |stores| {
             let mut first_error = None;
             let accounts = stores.folder_lock().accounts()?;
             for a in accounts {
                 // Re-read: a Calendar grant may have replaced this account's credential since the list was read.
                 let Ok(a) = account(&stores.folder_lock(), &a.id) else { continue };
-                if let Err(error) = sync_with_google(stores, &a) {
+                if let Err(error) = sync_with_google(stores, &a, progress.as_deref()) {
                     first_error.get_or_insert(lagom_core::Error::Folder { folder: a.email, source: Box::new(error) });
                 }
             }

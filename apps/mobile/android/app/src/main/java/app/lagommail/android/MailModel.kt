@@ -123,7 +123,7 @@ internal class MailModel(
     val demo: Boolean = false,
     /** The review account opened this demo: adding a real account is refused and Remove account leaves it. */
     val review: Boolean = false,
-) : ViewModel() {
+) : ViewModel(), InboxProgress {
     var downloadingAttachments by mutableStateOf<Set<Pair<Long, String>>>(emptySet()); private set
     var core: LagomCoreInterface? = null; private set
     var accounts by mutableStateOf<List<MailAccount>>(emptyList()); private set
@@ -498,6 +498,10 @@ internal class MailModel(
         // Busy until the list shows the flag, so a list action cannot replace the row between members.
         } finally { try { reload() } finally { readingIds -= id } }
     }
+    override fun inboxSynced() {
+        perform { if (syncing) reload() }
+    }
+
     suspend fun sync() {
         val core = core?.takeUnless { demo } ?: return
         if (syncing) { syncAgain = true; return }
@@ -506,7 +510,7 @@ internal class MailModel(
             do {
                 syncAgain = false
                 try {
-                    core.syncAll()
+                    core.syncAllWithProgress(this)
                     syncState = SyncState.Synced(now() / 1000)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { syncState = SyncState.Failed; error = e.mailMessage() }
