@@ -121,6 +121,7 @@ import Foundation
         return deadline
     }
     override func syncAll() async throws { syncs += 1 }
+    override func syncAllWithProgress(progress: InboxProgress?) async throws { syncs += 1 }
 }
 
 @MainActor final class DraftFixtureCore: LagomCore, @unchecked Sendable {
@@ -140,6 +141,7 @@ import Foundation
     var fail = false
     var syncs = 0
     override func syncAll() async throws { syncs += 1 }
+    override func syncAllWithProgress(progress: InboxProgress?) async throws { syncs += 1 }
     override func undoSend(id: String) async throws -> Bool {
         guard let sent, sent.id == id else { return false }
         drafts[id] = sent; self.sent = nil

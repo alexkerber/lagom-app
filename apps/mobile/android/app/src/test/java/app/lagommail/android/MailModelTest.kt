@@ -992,6 +992,19 @@ class MailModelTest {
         model.sync()
         assertEquals(1, core.sent.size)
     }
+    @Test fun inboxAppearsBeforeTheRestOfSyncFinishes() = runTest(dispatcher) {
+        val core = FakeCore()
+        val model = model(core); model.start()
+        val gate = CompletableDeferred<Unit>(); core.syncGate = gate
+        core.mail = listOf(row(1))
+        val sync = async { model.sync() }
+        try {
+            runCurrent()
+            assertTrue(model.syncing)
+            assertEquals(listOf(1L), model.rows.map { it.id })
+        } finally { gate.complete(Unit); sync.await() }
+    }
+
     @Test fun cachedReadsAndSendRemainAvailableDuringSync() = runTest(dispatcher) {
         val core = FakeCore().apply { mail = listOf(row(1)) }
         val model = model(core); model.start()
@@ -1342,6 +1355,10 @@ internal class FakeCore : LagomCoreInterface {
     override suspend fun cleanUpStore() = true
     override suspend fun backgroundSync(): List<MailRow> { syncAll(); return emptyList() }
     var syncs = 0
+    override suspend fun syncAllWithProgress(progress: InboxProgress?) {
+        progress?.inboxSynced()
+        syncAll()
+    }
     override suspend fun syncAll() { syncs++; syncGate?.await(); check(!rejectSync) { "Fixture sync refused" } }
     var googleGate: CompletableDeferred<Unit>? = null
     val googleSyncs = mutableListOf<String>()

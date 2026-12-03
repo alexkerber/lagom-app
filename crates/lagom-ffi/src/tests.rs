@@ -207,12 +207,18 @@ async fn imap_fixture_sync_and_rejected_flags_preserve_confirmed_state() {
 
 #[tokio::test]
 async fn folder_failure_keeps_inbox_first_and_reconnects_for_remaining_folders() {
+    struct Progress(tokio::sync::mpsc::UnboundedSender<()>);
+    impl InboxProgress for Progress {
+        fn inbox_synced(&self) { self.0.send(()).unwrap(); }
+    }
     for all in [false, true] {
         // Each independent fixture gets a protocol budget after its SQLite migrations.
         let (_dir, core) = fixture();
         tokio::time::timeout(HANG, async {
             let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
             let a = fixture_account(&core.stores.local.lock().unwrap(), "fixture@example.test", listener.local_addr().unwrap().port());
+            let (ready, mut progress) = tokio::sync::mpsc::unbounded_channel();
+            let reader = core.clone();
             let server = tokio::spawn(async move {
                 let mut selected = Vec::new();
                 for connection in 0..2 {
@@ -232,6 +238,10 @@ async fn folder_failure_keeps_inbox_first_and_reconnects_for_remaining_folders()
                         } else if let Some(name) = cmd.strip_prefix("SELECT ") {
                             selected.push((connection, name.to_owned()));
                             if name == "\"Archive\"" {
+                                if all {
+                                    progress.try_recv().expect("Inbox progress before Archive");
+                                    assert_eq!(reader.inbox(10, 0).await.unwrap().len(), 1);
+                                }
                                 failed = true;
                                 socket.get_mut().write_all(format!("{tag} NO refused\r\n").as_bytes()).await.unwrap();
                                 continue;
@@ -251,7 +261,7 @@ async fn folder_failure_keeps_inbox_first_and_reconnects_for_remaining_folders()
                 }
                 selected
             });
-            let result = if all { core.sync_all().await } else { core.sync(a.id.clone()).await };
+            let result = if all { core.sync_all_with_progress(Some(Box::new(Progress(ready)))).await } else { core.sync(a.id.clone()).await };
             assert!(result.unwrap_err().to_string().contains("Archive"));
             let inbox = core.inbox(10, 0).await.unwrap();
             assert_eq!(inbox.len(), 1, "Archive failure must not prevent incoming mail");
