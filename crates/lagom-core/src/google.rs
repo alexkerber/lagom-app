@@ -77,6 +77,9 @@ struct RemoteEvent {
     conference_data: Option<Conference>,
     #[serde(default)]
     attendees: Vec<RemoteAttendee>,
+    /// Set when an event has more attendees than maxAttendees; Google then lists only the user.
+    #[serde(default)]
+    attendees_omitted: bool,
     organizer: Option<RemoteAttendee>,
 }
 #[derive(Deserialize)]
@@ -124,8 +127,8 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
         // shortcut: no RRULE, add when CalDAV lands.
         url.query_pairs_mut().extend_pairs([
             ("singleEvents", "true"), ("showDeleted", "false"), ("maxResults", "50"), ("timeZone", "UTC"),
-            ("fields", "nextPageToken,items(id,status,summary,start,end,location,hangoutLink,htmlLink,conferenceData/entryPoints(entryPointType,uri),attendees(email,displayName,responseStatus,organizer,resource),organizer(email,displayName))"),
-            ("maxAttendees", "100"),
+            ("fields", "nextPageToken,items(id,status,summary,start,end,location,hangoutLink,htmlLink,conferenceData/entryPoints(entryPointType,uri),attendees(email,displayName,responseStatus,organizer,resource),attendeesOmitted,organizer(email,displayName))"),
+            ("maxAttendees", "250"),
             ("timeMin", &mail_parser::DateTime::from_timestamp(start).to_rfc3339()),
             ("timeMax", &mail_parser::DateTime::from_timestamp(end).to_rfc3339()),
         ]);
@@ -208,9 +211,13 @@ fn event(remote: RemoteEvent) -> Result<Event> {
     }
     let join_url = remote.hangout_link.filter(|s| safe_join_url(s)).or_else(|| remote.conference_data.and_then(|c|
         c.entry_points.into_iter().find(|e| e.entry_point_type == "video" && safe_join_url(&e.uri)).map(|e| e.uri)));
-    // Rooms and other resources are not people to show or email.
-    let mut guests: Vec<Guest> = remote.attendees.into_iter().filter(|a| !a.resource && !a.email.is_empty()).map(|a| Guest {
-        email: a.email, name: a.display_name.filter(|s| !s.trim().is_empty()), reply: a.response_status, organizer: a.organizer,
+    // Rooms and other resources are not people to show or email. A cut list would be wrong, so it shows as none.
+    // shortcut: events over maxAttendees show no guests; fetch the full event when the panel opens if that matters.
+    let attendees = if remote.attendees_omitted { vec![] } else { remote.attendees };
+    let mut guests: Vec<Guest> = attendees.into_iter().filter(|a| !a.resource && !a.email.is_empty()).map(|a| Guest {
+        email: a.email, name: a.display_name.filter(|s| !s.trim().is_empty()), organizer: a.organizer,
+        // An empty reply stays reserved for an organizer who does not attend.
+        reply: if a.response_status.is_empty() { "needsAction".into() } else { a.response_status },
     }).collect();
     // An organizer who does not attend, such as a group calendar, is not among the attendees; it gets no reply.
     if let Some(organizer) = remote.organizer.filter(|o| !o.email.is_empty() && !guests.is_empty() && !guests.iter().any(|g| g.organizer)) {

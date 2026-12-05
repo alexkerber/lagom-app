@@ -73,7 +73,7 @@ async fn fetch_pages_refresh_once_expand_recurrences_and_parse_join_links() {
     assert!(requests[1].contains("Bearer fresh"));
     assert!(requests[2].contains("pageToken=calendar-page-2"));
     assert!(requests[3].contains("calendars/fixture%2Fcalendar@example.test/events?"));
-    for key in ["singleEvents=true", "showDeleted=false", "timeZone=UTC", "timeMin=", "timeMax=", "maxResults=50", "fields=nextPageToken", "htmlLink", "responseStatus", "organizer", "resource", "maxAttendees=100"] { assert!(requests[3].contains(key), "{key}"); }
+    for key in ["singleEvents=true", "showDeleted=false", "timeZone=UTC", "timeMin=", "timeMax=", "maxResults=50", "fields=nextPageToken", "htmlLink", "responseStatus", "organizer", "resource", "maxAttendees=250", "attendeesOmitted"] { assert!(requests[3].contains(key), "{key}"); }
     assert!(requests[4].contains("pageToken=event-page-2"));
 }
 
@@ -310,6 +310,10 @@ fn organizer_outside_the_attendees_is_listed_first_without_a_reply() {
         "attendees":[{{"email":"guest@example.test","responseStatus":"accepted"}},{{"email":"host@example.test","responseStatus":"tentative"}}]}}"#));
     assert_eq!(flagged.iter().map(|g| g.organizer).collect::<Vec<_>>(), [false, true]);
     assert!(guests(&format!(r#"{{"id":"c",{time},"organizer":{{"email":"solo@example.test"}}}}"#)).is_empty(), "an event without guests lists none");
+    let attending = guests(&format!(r#"{{"id":"d",{time},"attendees":[{{"email":"host@example.test","organizer":true}}]}}"#));
+    assert_eq!(attending[0].reply, "needsAction", "an attending organizer without a reply still attends");
+    let cut = guests(&format!(r#"{{"id":"e",{time},"attendeesOmitted":true,"attendees":[{{"email":"me@example.test","responseStatus":"accepted"}}]}}"#));
+    assert!(cut.is_empty(), "a list cut at maxAttendees is not shown as the whole list");
 }
 
 #[tokio::test]

@@ -18,7 +18,7 @@ impl NewEvent {
         };
         event(RemoteEvent {
             id, status: String::new(), summary: Some(self.title.trim().into()), start: Some(time(&self.start)), end: Some(time(&self.end)),
-            location: self.location.clone(), hangout_link: None, html_link: None, conference_data: None, attendees: vec![], organizer: None,
+            location: self.location.clone(), hangout_link: None, html_link: None, conference_data: None, attendees: vec![], attendees_omitted: false, organizer: None,
         }).map_err(|_| Error::Invalid("enter a valid start and later end"))
     }
 
