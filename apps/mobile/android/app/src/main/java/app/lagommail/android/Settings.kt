@@ -49,8 +49,10 @@ import app.lagommail.core.MailAccount
     var failed by remember { mutableStateOf<String?>(null) }
     fun open(intent: Intent) = try { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         catch (_: ActivityNotFoundException) { failed = "No app on this phone can open this." }
+    // Resolved, so a removed account's editor closes and leaves Settings readable.
+    val signature = model.accounts.firstOrNull { it.id == signing }
     // A Surface, not a Column: it takes every touch, so nothing reaches the list underneath.
-    Surface(Modifier.fillMaxSize().then(if (signing != null) Modifier.clearAndSetSemantics {} else Modifier), color = lagom.bg) { Column(Modifier.fillMaxSize()) {
+    Surface(Modifier.fillMaxSize().then(if (signature != null) Modifier.clearAndSetSemantics {} else Modifier), color = lagom.bg) { Column(Modifier.fillMaxSize()) {
         // Material's full-screen surface: Close at the top left; an account's page has Back there instead.
         TopBar(Modifier.statusBarsPadding(), start = 4.dp) {
             if (index >= 0) LagomIconButton("Back to Settings", R.drawable.ic_chevron_left) { open = null }
@@ -95,7 +97,7 @@ import app.lagommail.core.MailAccount
             }
         }
     } }
-    model.accounts.firstOrNull { it.id == signing }?.let { account -> SignatureScreen(model, account) { signing = null } }
+    signature?.let { account -> SignatureScreen(model, account) { signing = null } }
     model.accounts.firstOrNull { it.id == naming }?.let { account -> NameDialog(model, account) { naming = null } }
     // The Mac's words: the question names the account, Keep is the way out.
     // Only on the open account's page: Back while the words load leaves the question behind.
