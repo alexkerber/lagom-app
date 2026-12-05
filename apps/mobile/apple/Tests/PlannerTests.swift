@@ -66,6 +66,10 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(w.group(at(w, "2026-11-10")), "Tuesday 10 November")
         XCTAssertEqual(w.group(at(w, "2026-11-02")), "Monday 2 November")
         XCTAssertEqual(w.group(at(w, "2025-12-31")), "Wednesday, 31 December 2025")
+        let dates = [at(w, "2026-11-12"), at(w, "2026-11-10", 9), at(w, "2026-11-10", 15), at(w, "2025-12-31")]
+        let groups = w.groups(dates) { $0 }
+        XCTAssertEqual(groups.map(\.title), ["Today", "Tuesday 10 November", "Wednesday, 31 December 2025"])
+        XCTAssertEqual(groups.map(\.items.count), [1, 2, 1])
     }
 
     func testDueChipsAreRelativeThenDatedAndOverdueBeforeToday() {

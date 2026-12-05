@@ -176,6 +176,13 @@ struct MailView: View {
                 }
             }
         }
+        // J and K move through the list, as on the Mac; here, so they also work while a pushed message covers the list.
+        .background {
+            if model.mailbox != .drafts {
+                KeyCommand(title: "Next message", key: "j") { step(shownRows, by: 1) }
+                KeyCommand(title: "Previous message", key: "k") { step(shownRows, by: -1) }
+            }
+        }
         // Below the Duo's status bar (about 150 pt) and centred on its tab bar, which sits 6 pt in from the
         // column's centre; both measured in the Duo simulator.
         // The tab bar hides while a message is open, so Delete and Done take its place at the bottom.
@@ -434,21 +441,23 @@ struct MailView: View {
         }
     }
 
-    private var inbox: some View {
-        // Trash shows Empty Trash instead of the filter, so it lists everything Empty Trash deletes. A search replaces
-        // the filter, so it finds read mail too; the filter comes back with the mailbox.
-        let unreadOnly = unreadOnly && !(model.mailbox == .trash && model.folder == nil) && model.searchQuery.isEmpty
-        let rows = (unreadOnly ? model.rows.filter(\.unread) : model.rows)
+    /// Trash shows Empty Trash instead of the filter, so it lists everything Empty Trash deletes. A search replaces
+    /// the filter, so it finds read mail too; the filter comes back with the mailbox.
+    private var filtering: Bool { unreadOnly && !(model.mailbox == .trash && model.folder == nil) && model.searchQuery.isEmpty }
+
+    /// The rows the list shows: the filter applied, rows that are leaving left out.
+    private var shownRows: [MailRow] {
+        (filtering ? model.rows.filter(\.unread) : model.rows)
             .filter { !leaving.contains($0.id) && !$0.messageIds.contains(where: leaving.contains) }
+    }
+
+    private var inbox: some View {
+        let unreadOnly = filtering
+        let rows = shownRows
         let ids = rows.map(\.id)
         let words = DateWords()
         return VStack(spacing: 0) {
             header
-                // J and K move through the list, as on the Mac.
-                .background {
-                    KeyCommand(title: "Next message", key: "j") { step(rows, by: 1) }
-                    KeyCommand(title: "Previous message", key: "k") { step(rows, by: -1) }
-                }
             List {
                 Group {
                     if !model.failures.isEmpty {
@@ -466,7 +475,7 @@ struct MailView: View {
                             .accessibilityHint("Sends again")
                         }
                     }
-                    ForEach(grouped(rows) { words.group(Date(timeIntervalSince1970: TimeInterval($0.dateUnix))) }) { group in
+                    ForEach(words.groups(rows) { Date(timeIntervalSince1970: TimeInterval($0.dateUnix)) }) { group in
                         GroupHeader(title: group.title)
                         ForEach(group.items, id: \.id) { row in mailRow(row, words: words) }
                     }

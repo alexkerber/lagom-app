@@ -70,12 +70,18 @@ struct TodayView: View {
                 .tint(Theme.ink)
                 .environment(\.openURL, OpenURLAction { url in
                     guard url.absoluteString == "lagom-today:mail" else { return .systemAction }
-                    openMail(nil)
+                    openInbox()
                     return .handled
                 })
             // The page's only call to action, as on the Mac.
-            HouseButton(title: "Open Inbox", icon: "inbox", primary: true) { openMail(nil) }.padding(.top, 4)
+            HouseButton(title: "Open Inbox", icon: "inbox", primary: true, action: openInbox).padding(.top, 4)
         }
+    }
+
+    /// The unified Inbox's list, not a message left open there earlier.
+    private func openInbox() {
+        model.selectedID = nil
+        openMail(nil)
     }
 
     private var schedule: some View {
@@ -1224,8 +1230,9 @@ private struct WeekEvent: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .presentationCompactAdaptation(.popover)
-            .task {
-                guard let core = model.core, !event.guests.isEmpty else { return }
+            // Again when a sync changes the guests while the details are open.
+            .task(id: event.guests) {
+                guard let core = model.core, !event.guests.isEmpty else { recipients = []; return }
                 recipients = (try? await core.emailGuests(event: event)) ?? []
             }
         }

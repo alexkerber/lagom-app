@@ -100,6 +100,18 @@ struct DateWords {
         }
     }
 
+    /// The list in its day groups: one formatted heading per local day, not one per row.
+    func groups<Item>(_ items: [Item], date: (Item) -> Date) -> [RowGroup<Item>] {
+        var titles: [Date: String] = [:]
+        return grouped(items) { item in
+            let day = calendar.startOfDay(for: date(item))
+            if let title = titles[day] { return title }
+            let title = group(day)
+            titles[day] = title
+            return title
+        }
+    }
+
     /// A due chip: relative words near today, then a date; `overdue` before today.
     func due(_ value: String) -> (label: String, overdue: Bool)? {
         guard let date = day(value) else { return nil }
