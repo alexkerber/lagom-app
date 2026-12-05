@@ -1698,8 +1698,8 @@ pub(crate) fn sheet_layer() -> Div {
     div().absolute().inset_0().flex().justify_center().items_start().pt(px(SHEET_TOP))
 }
 
-/// How far below the window's top edge every sheet starts.
-pub(crate) const SHEET_TOP: f32 = 56.;
+/// How far below the window's top edge every sheet starts: clear of the page header.
+pub(crate) const SHEET_TOP: f32 = 72.;
 
 /// A sheet's title, after its Close button: the display face at the size of an empty state's title.
 pub(crate) fn sheet_title(title: impl Into<SharedString>) -> Div {
