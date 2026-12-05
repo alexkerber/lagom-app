@@ -57,11 +57,23 @@ async fn fetch_pages_refresh_once_expand_recurrences_and_parse_join_links() {
     assert_eq!(events[1].start_utc, mail_parser::DateTime::parse_rfc3339("2026-11-09T08:00:00Z").unwrap().to_timestamp());
     assert_eq!(events[1].join_url.as_deref(), Some("https://meet.example.test/fixture"));
     assert_eq!(events[1].html_link.as_deref(), Some("https://www.google.com/calendar/event?eid=fixture"));
+    assert!(events[0].guests.is_empty());
+    let guest = |email: &str, name: Option<&str>, reply: &str, organizer| crate::calendar::Guest { email: email.into(), name: name.map(Into::into), reply: reply.into(), organizer };
+    assert_eq!(events[1].guests, [guest("host@example.test", Some("Fixture host"), "accepted", true), guest("no@example.test", None, "declined", false),
+        guest("maybe@example.test", None, "tentative", false), guest("quiet@example.test", None, "needsAction", false)], "rooms and blank names are dropped");
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("cache.db")).unwrap();
+    let (imap, smtp) = crate::presets::servers("fixture@gmail.com").unwrap();
+    let account = Account::new("fixture@gmail.com".into(), imap, smtp).unwrap();
+    store.save_account(&account).unwrap();
+    store.replace_calendar_window(&account.id, i64::MIN, i64::MAX, &result).unwrap();
+    let cached = store.today_events("2026-11-09", events[1].start_utc, events[1].end_utc).unwrap();
+    assert_eq!(cached.iter().find(|e| e.event.remote_id == "meeting").unwrap().event.guests, events[1].guests);
     let requests = server.await.unwrap();
     assert!(requests[1].contains("Bearer fresh"));
     assert!(requests[2].contains("pageToken=calendar-page-2"));
     assert!(requests[3].contains("calendars/fixture%2Fcalendar@example.test/events?"));
-    for key in ["singleEvents=true", "showDeleted=false", "timeZone=UTC", "timeMin=", "timeMax=", "maxResults=50", "fields=nextPageToken", "htmlLink"] { assert!(requests[3].contains(key), "{key}"); }
+    for key in ["singleEvents=true", "showDeleted=false", "timeZone=UTC", "timeMin=", "timeMax=", "maxResults=50", "fields=nextPageToken", "htmlLink", "responseStatus", "organizer", "resource", "maxAttendees=250", "attendeesOmitted"] { assert!(requests[3].contains(key), "{key}"); }
     assert!(requests[4].contains("pageToken=event-page-2"));
 }
 
@@ -190,7 +202,7 @@ fn draft() -> crate::calendar::NewEvent {
         location: None,
         title: "Fixture planning".into(), start: "2026-03-29T01:30:00+01:00".into(), end: "2026-03-29T03:30:00+02:00".into(),
         time_zone: "Europe/Stockholm".into(), all_day: false, description: Some("Fixture notes".into()),
-        attendees: vec!["guest@example.test".into()], meet: true,
+        attendees: vec!["guest@example.test".into()], meet: true, reminders: None,
     }
 }
 const CREATED: &str = r#"{"id":"created","summary":"Fixture planning","start":{"dateTime":"2026-03-29T01:30:00+01:00"},"end":{"dateTime":"2026-03-29T03:30:00+02:00"},"conferenceData":{"entryPoints":[{"entryPointType":"video","uri":"https://meet.example.test/new"}]}}"#;
@@ -222,6 +234,7 @@ async fn insert_meet_refreshes_once_preserves_dst_offsets_and_immediately_caches
     assert_eq!(body["summary"], "Fixture planning");
     assert_eq!(body["description"], "Fixture notes");
     assert_eq!(body["attendees"], serde_json::json!([{"email":"guest@example.test"}]));
+    assert!(body.get("location").is_none() && body.get("reminders").is_none(), "unset fields keep Google's defaults");
     assert_eq!(body["conferenceData"]["createRequest"]["conferenceSolutionKey"]["type"], "hangoutsMeet");
     let request_id = body["conferenceData"]["createRequest"]["requestId"].as_str().unwrap();
     assert_eq!(uuid::Uuid::parse_str(request_id).unwrap().get_version_num(), 4);
@@ -266,6 +279,41 @@ async fn insert_all_day_end_is_exclusive_and_no_guests_or_meet_are_omitted() {
     assert_eq!(body["start"], serde_json::json!({"date":"2026-03-29"}));
     assert_eq!(body["end"], serde_json::json!({"date":"2026-03-30"}));
     for key in ["conferenceData", "attendees", "description"] { assert!(body.get(key).is_none(), "{key}"); }
+}
+
+#[tokio::test]
+async fn insert_sends_location_and_popup_alerts_or_turns_alerts_off() {
+    for (reminders, overrides) in [(vec![10], serde_json::json!([{"method":"popup","minutes":10}])), (vec![], serde_json::json!([]))] {
+        let (base, server) = server(vec![("200 OK", CREATED)]).await;
+        let draft = crate::calendar::NewEvent { location: Some("Fixture room".into()), reminders: Some(reminders), ..draft() };
+        create_with(&base, "primary", &draft, |_| std::future::ready(Ok(Zeroizing::new("fixture".into())))).await.unwrap();
+        let body = request_body(&server.await.unwrap()[0]);
+        assert_eq!(body["location"], "Fixture room");
+        assert_eq!(body["reminders"], serde_json::json!({"useDefault": false, "overrides": overrides}));
+    }
+    for (reminders, valid) in [(vec![40_320; 5], true), (vec![40_321], false), (vec![10; 6], false)] {
+        let draft = crate::calendar::NewEvent { reminders: Some(reminders), ..draft() };
+        assert_eq!(draft.body().is_ok(), valid, "Google allows five alerts, each up to four weeks before");
+    }
+}
+
+#[test]
+fn organizer_outside_the_attendees_is_listed_first_without_a_reply() {
+    let guests = |json: &str| event(serde_json::from_str(json).unwrap()).unwrap().guests;
+    let time = r#""start":{"date":"2026-11-09"},"end":{"date":"2026-11-10"}"#;
+    let group = guests(&format!(r#"{{"id":"a",{time},"organizer":{{"email":"team@group.calendar.google.com","displayName":"Team"}},
+        "attendees":[{{"email":"guest@example.test","responseStatus":"accepted"}}]}}"#));
+    assert_eq!((group[0].email.as_str(), group[0].name.as_deref(), group[0].reply.as_str(), group[0].organizer),
+        ("team@group.calendar.google.com", Some("Team"), "", true));
+    assert_eq!(group.len(), 2);
+    let flagged = guests(&format!(r#"{{"id":"b",{time},"organizer":{{"email":"Host@example.test"}},
+        "attendees":[{{"email":"guest@example.test","responseStatus":"accepted"}},{{"email":"host@example.test","responseStatus":"tentative"}}]}}"#));
+    assert_eq!(flagged.iter().map(|g| g.organizer).collect::<Vec<_>>(), [false, true]);
+    assert!(guests(&format!(r#"{{"id":"c",{time},"organizer":{{"email":"solo@example.test"}}}}"#)).is_empty(), "an event without guests lists none");
+    let attending = guests(&format!(r#"{{"id":"d",{time},"attendees":[{{"email":"host@example.test","organizer":true}}]}}"#));
+    assert_eq!(attending[0].reply, "needsAction", "an attending organizer without a reply still attends");
+    let cut = guests(&format!(r#"{{"id":"e",{time},"attendeesOmitted":true,"attendees":[{{"email":"me@example.test","responseStatus":"accepted"}}]}}"#));
+    assert!(cut.is_empty(), "a list cut at maxAttendees is not shown as the whole list");
 }
 
 #[tokio::test]
@@ -410,6 +458,7 @@ async fn conditional_event_changes_cache_only_confirmed_writes() {
     let id = "created";
     let snapshot = change::fetch_event_with(&base, calendar, id, change_token).await.unwrap();
     assert_eq!(snapshot.attendees, ["old@example.test"]);
+    assert_eq!(snapshot.event.guests.iter().map(|g| g.email.as_str()).collect::<Vec<_>>(), ["old@example.test"], "a read event lists the same guests");
     assert_eq!(snapshot.description.as_deref(), Some("Notes"));
     assert_eq!(snapshot.etag, r#""old""#);
 

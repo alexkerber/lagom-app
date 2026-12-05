@@ -131,9 +131,20 @@ pub(super) fn demo_events(day: chrono::NaiveDate) -> Vec<lagom_core::calendar::A
                 remote_id: format!("demo-{hour}"), title: title.into(), start: if hour == 0 { day.to_string() } else { start.to_rfc3339() }, end: if hour == 0 { day.succ_opt().unwrap().to_string() } else { end.to_rfc3339() },
                 start_utc: start.timestamp(), end_utc: end.timestamp(), all_day: hour == 0,
                 location: (hour == 11).then(|| "Studio, 2nd floor".into()), join_url: (hour == 11).then(|| "https://meet.example.test/demo".into()), html_link: None,
+                guests: if hour == 11 { demo_guests() } else { vec![] },
             },
         })
     }).collect()
+}
+
+/// The organizer is the demo's own address, which "Email guests" leaves out.
+fn demo_guests() -> Vec<lagom_core::calendar::Guest> {
+    [("you@home.example", None, "accepted", true), ("mia@family.example", Some("Mia Berg"), "accepted", false),
+        ("noor@friends.example", Some("Noor"), "tentative", false), ("sam@work.example", None, "declined", false),
+        ("lee@work.example", None, "needsAction", false)]
+        .into_iter().map(|(email, name, reply, organizer)| lagom_core::calendar::Guest {
+            email: email.into(), name: name.map(Into::into), reply: reply.into(), organizer,
+        }).collect()
 }
 
 pub(super) fn day_start<T: chrono::TimeZone>(date: chrono::NaiveDate, zone: &T) -> i64 {
@@ -194,7 +205,7 @@ mod tests {
             remote_id: id.into(), title: id.into(), start: start.into(), end: end.into(),
             start_utc: chrono::DateTime::parse_from_rfc3339(start).unwrap().timestamp(),
             end_utc: chrono::DateTime::parse_from_rfc3339(end).unwrap().timestamp(),
-            all_day: false, location: None, join_url: None, html_link: None,
+            all_day: false, location: None, join_url: None, html_link: None, guests: vec![],
         }).collect();
         store.replace_calendar_window(&account.id, i64::MIN, i64::MAX, &[(lagom_core::calendar::Calendar {
             remote_id: "primary".into(), name: "Fixture".into(), color: None, shown: true, writable: true,

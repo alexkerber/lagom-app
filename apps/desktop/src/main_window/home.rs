@@ -505,7 +505,7 @@ mod tests {
         let at = |d, h, m| zone.with_ymd_and_hms(2026, 11, d, h, m, 0).unwrap();
         let event = |start: chrono::DateTime<chrono::FixedOffset>, end: chrono::DateTime<chrono::FixedOffset>, all_day| lagom_core::calendar::Event {
             remote_id: String::new(), title: String::new(), start: String::new(), end: String::new(),
-            start_utc: start.timestamp(), end_utc: end.timestamp(), all_day, location: None, join_url: None, html_link: None,
+            start_utc: start.timestamp(), end_utc: end.timestamp(), all_day, location: None, join_url: None, html_link: None, guests: vec![],
         };
         let time = |h| chrono::NaiveTime::from_hms_opt(h, 0, 0);
         // No events: the next time later than now.

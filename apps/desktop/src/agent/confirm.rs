@@ -257,6 +257,7 @@ Noor, you are welcome too. Bring the card game.\n\n"
                     location: Some("Kitchen table".into()),
                     join_url: None,
                     html_link: None,
+                    guests: vec![],
                 },
                 description: Some("Dates, budget and who books the cabin.".into()),
                 attendees: vec!["you@home.example".into(), "mia@family.example".into()],
@@ -272,6 +273,7 @@ Noor, you are welcome too. Bring the card game.\n\n"
                 description: Some("Dates, budget and who books the cabin. Noor joins for the budget part.".into()),
                 attendees: vec!["you@home.example".into(), "mia@family.example".into(), "Noor <noor@friends.example>".into()],
                 meet: false,
+                reminders: None,
             };
             match screen {
                 "agent-confirm-delete" => ("event.delete", Snapshot::Event { calendar: String::new(), name: "Family".into(), old: Some(old), new: None }),
