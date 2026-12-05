@@ -675,7 +675,7 @@ private const val NEW_LIST = Long.MIN_VALUE
                 keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                 actions = KeyboardActions(onDone = { save() }))
         }
-        if (planner.lists.size > 1) ChoiceRow("List", planner.lists.firstOrNull { it.id == list }?.name.orEmpty(), planner.lists.map { it.name }, !saving) {
+        if (planner.lists.size > 1) ChoiceRow("List", planner.lists.firstOrNull { it.id == list }?.name.orEmpty(), planner.lists.map { it.name }, planner.lists.indexOfFirst { it.id == list }, !saving) {
             list = planner.lists[it].id
         }
         SwitchRow("Due date", R.drawable.ic_calendar, due != null, !saving) { dueDay = if (it) (due ?: LocalDate.now()).toEpochDay() else null }
@@ -895,11 +895,11 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
         PickerRow(if (allDay) "Last day" else "End date", words(end.toLocalDate()), !saving) { picking = "endDate" }
         if (!allDay) PickerRow("End", time(end), !saving) { picking = "end" }
         SwitchRow("All day", R.drawable.ic_sun, allDay, !saving) { allDay = it }
-        ChoiceRow("Alert", EventAlerts[alert].first, EventAlerts.map { it.first }, !saving) { alert = it }
+        ChoiceRow("Alert", EventAlerts[alert].first, EventAlerts.map { it.first }, alert, !saving) { alert = it }
         FieldRow("Location") { LineInput(location, { location = it }, !saving, "Location") }
         if (calendars.size > 1 || gone) {
             ChoiceRow("Calendar", calendars.firstOrNull { it.account to it.calendar == chosen }?.label ?: "Choose a calendar",
-                calendars.map { it.label }, !saving) { calendar = calendars[it].let { option -> option.account to option.calendar } }
+                calendars.map { it.label }, calendars.indexOfFirst { it.account to it.calendar == chosen }, !saving) { calendar = calendars[it].let { option -> option.account to option.calendar } }
         } else calendars.firstOrNull()?.let { FieldRow("Calendar") { Text(it.label, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
         SwitchRow("Add Google Meet", R.drawable.ic_video, meet, !saving) { meet = it }
         FieldRow("Guests") { LineInput(guests, { guests = it }, !saving, "Guests", hint = "Email addresses (optional)",
@@ -942,8 +942,8 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
         contentDescription = "$label, $value"
     }) { Text(value, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
 
-/** A form line whose value opens a menu of [options]; [choose] gets the picked index. */
-@Composable private fun ChoiceRow(label: String, value: String, options: List<String>, enabled: Boolean, choose: (Int) -> Unit) {
+/** A form line whose value opens a menu of [options], [selected] (an index, as names can repeat) marked; [choose] gets the picked index. */
+@Composable private fun ChoiceRow(label: String, value: String, options: List<String>, selected: Int, enabled: Boolean, choose: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         PickerRow(label, value, enabled) { open = true }
@@ -951,7 +951,7 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
         DropdownMenu(open, { open = false }, offset = DpOffset(80.dp, 0.dp)) {
             options.forEachIndexed { index, option ->
                 DropdownMenuItem(text = { Text(option) }, onClick = { open = false; choose(index) },
-                    trailingIcon = if (option == value) {{ LagomIcon(R.drawable.ic_done, tint = lagom.ink2, size = 16.dp) }} else null)
+                    trailingIcon = if (index == selected) {{ LagomIcon(R.drawable.ic_done, tint = lagom.ink2, size = 16.dp) }} else null)
             }
         }
     }
