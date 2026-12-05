@@ -476,7 +476,7 @@ impl MainWindow {
                             .items_center()
                             .gap(px(8.))
                             .child(
-                                guarded(button(&t, "Deny and revoke", None).ml(px(-12.)).text_color(if armed { t.danger } else { t.ink2 }), false),
+                                guarded(button(&t, "Deny and disconnect", None).ml(px(-12.)).text_color(if armed { t.danger } else { t.ink2 }), false),
                             )
                             .child(div().flex_1())
                             .child(

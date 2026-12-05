@@ -352,7 +352,7 @@ impl MainWindow {
                     .children([(View::Day, "Day"), (View::Week, "Week"), (View::Month, "Month")].into_iter().map(|(view, label)|
                         button(&t, label, None).when(view == self.week.view, |d| d.bg(t.sel))
                             .on_click(cx.listener(move |this, _, window, cx| { this.calendar_date(this.week.anchor, view, cx); window.focus(&this.focus); })))))
-                .child(icon_button(&t, "calendar-panel-toggle", "icons/calendar-panel.svg", "Toggle calendar panel · ⌘⌥P")
+                .child(icon_button(&t, "calendar-panel-toggle", "icons/calendar-panel.svg", crate::shortcuts::tip("Show or hide the calendar panel", "alt-secondary-p"))
                     .when(show_panel, |d| d.bg(t.sel)).on_click(cx.listener(|this, _, window, cx| { this.toggle_calendar_panel(cx); window.focus(&this.focus); })))
                 // The create action ends the header, as on every page.
                 .child(button(&t, "New event", Some(t.accent)).on_click(cx.listener(|this, _, window, cx| this.new_event_default(window, cx)))));

@@ -89,7 +89,7 @@ ssh   ──> lagom remote        ──┘
 - Authorization happens twice: when the request arrives, and again in the step that makes the
   change. A worker command from an agent carries the agent, the token ID and the level it needs;
   the worker reads the policy again before it acts. A command that waited in the queue through a
-  revoke, an expiry or a lowered level does nothing.
+  Disconnect, an expiry or a lowered level does nothing.
 
 ## 3. Identity and tokens
 
@@ -117,7 +117,7 @@ Every request carries a token. No token means refused. A token belongs to one ag
 - Token sources in the client: `--token <value>`, `--agent <agent id>` (reads the token file) or
   `LAGOM_TOKEN`. The first one given is the only one used. A missing token file is an error; the
   client does not fall through to another source. `--token` shows in `ps` to other users.
-- Revoke deletes the agent's token rows and token file. Removing an agent also deletes the agent,
+- Disconnect deletes the agent's token rows and token file. Removing an agent also deletes the agent,
   so a forgotten `authorized_keys` line for it points at nothing.
 
 Source address. Under a forced command, `sshd` sets `SSH_CONNECTION`. `lagom remote` sends its
@@ -162,7 +162,7 @@ effective(resource) = min( global level,   # the account's row, else the group d
 - Defaults are least privilege. Both group defaults start at None. A new account has no row, so
   it takes its group default. A new agent starts at Read for mail and for calendars.
 - A read-only agent stays read-only: the global matrix can lower an agent, never raise it.
-- The app reads the policy from the store for every check. A change in Settings and a Revoke
+- The app reads the policy from the store for every check. A change in Settings and a Disconnect
   apply at once. A removed account loses its rows.
 - Tasks are not exposed in this version.
 
@@ -350,12 +350,12 @@ The Confirmation toggle in Settings controls mail sends for all agents.
    The sheet compares raw descriptions and shows the current description when they differ. Body and description appear
    last in scrollable boxes with the complete reviewed text. Expand appears only on overflow.
    Each text box and the outer preview show “More below” while content remains below their viewport. Replies and forwards send only the reviewed plain text and listed attachments.
-4. **Deny** has focus and Escape declines. **Deny and revoke** also revokes the agent's tokens.
+4. **Deny** has focus and Escape declines. **Deny and disconnect** also disconnects the agent.
    After either denial or a disconnect while waiting, the same agent receives `busy` for 30 seconds.
-   Approval and revocation require a mouse click in the active window. Each front sheet and window activation
+   Approval and disconnection require a mouse click in the active window. Each front sheet and window activation
    starts a 700 ms delay. A replacement for a withdrawn request says “The previous request was withdrawn”
    and waits 1.5 seconds. The cooldown starts at withdrawal even with the window closed. Only the replacement shows the notice.
-   Activation clicks and keyboard shortcuts cannot approve or revoke.
+   Activation clicks and keyboard shortcuts cannot approve or disconnect.
 5. While the sheet awaits approval, a decline, a 120 s timeout or a client disconnect ends the request.
    The audit records `denied` and the app sends nothing.
 6. On Approve the app authorizes again (token, expiry, levels, master switch) and compares the
@@ -369,12 +369,12 @@ On the authenticated connection, immediately before MAIL FROM, the outbox checks
 Revocation after this check cannot recall the transaction. `SUBMIT_DEADLINE` bounds the wait for acceptance to 60 seconds.
 Disabling access or changing a grant invalidates queued approvals even if access is later restored.
 Only agent-initiated sends carry the agent and token IDs. A person can send an agent draft from Compose.
-Revocation, Disconnect, token replacement and disabling access commit the authority change before restoring drafts.
+Disconnect, token replacement and disabling access commit the authority change before restoring drafts.
 Grant and token changes sweep all stale unclaimed sends, including failed sends. Startup recovery repeats the sweep.
 A worker releasing a claim after a definite failure restores stale mail in the same transaction.
 Uncertain deliveries stay available for the person to review. Each restoration has its own savepoint.
 A failed restoration rolls back that draft, logs the failure and drops its queue row.
-Undo and revocation keep any newer Compose draft. Successful revocation cleanup audits `revoked`.
+Undo and Disconnect keep any newer Compose draft. Successful Disconnect cleanup audits `revoked`.
 The `draft.send` row says `ok` when the mail is queued, before the Undo window and SMTP.
 Later outcomes of an agent send add `draft.send` rows in the same transaction as the outbox change:
 `undone` for Undo, `failed` for a refused send and `uncertain` when delivery is unknown, also after an interrupted send.
@@ -417,7 +417,7 @@ Every request that reaches the app is logged, refused ones too. Table `agent_aud
 - Verified refusals before worker dispatch and busy replies are counted per agent, minute, command and result.
 - Socket admission failures are counted off the listener thread. Settings shows the newest 50 rows for each agent.
 - Rows have no foreign keys: they outlive the agent and the token. Removing an account deletes its rows.
-- Settings shows the log by agent, newest first, with Revoke on each agent.
+- Settings shows the log by agent, newest first, with Disconnect on each agent.
 
 ## 11. Store
 
@@ -494,7 +494,7 @@ monogram, its name and one line under it:
   "Triage mail · Read calendar") and its last use, with Disconnect.
 - Connected while agent access is off: a Paused pill and "Agent access is off". Every request
   fails in this state.
-- Remote: the host label, "Remote over SSH", the expiry date and Revoke or Remove.
+- Remote: the host label, "Remote over SSH", the expiry date and Disconnect or Remove.
 
 The binaries and directories above were seen on one development machine. The
 skill directories of Cursor and OpenClaw and the exact arguments of each `mcp add` are not
@@ -525,7 +525,7 @@ it is unchanged. Disconnect in the header does this for every agent and switches
 - "Confirmation pop-ups", on by default.
 - "Show AI Agents in sidebar": a row with the number of active agents and a mark while a
   confirmation waits. It opens this page.
-- Activity: the audit log with Revoke.
+- Activity: the audit log with Disconnect.
 - No paid tiers.
 
 ## 15. Plan
@@ -556,20 +556,20 @@ Tests that prove the required properties:
 |                              | b    | Token for account A: lists, search and `availability` hold no row of B; `--account B` is `not_found`.                                                                                                                                                                                                                                                                                               |
 | Enforcement per agent        | a    | Global Triage and agent Read give Read. The global matrix never raises an agent.                                                                                                                                                                                                                                                                                                                    |
 |                              | d    | Over the socket: the Read agent's `action archive` is `forbidden` and the mail stays; the Triage agent's succeeds. One agent cannot edit, delete or send another agent's draft, or a person's.                                                                                                                                                                                                      |
-| Authorization at the change  | d    | A write queued behind a paused worker does nothing after a revoke, an expiry or a lowered level.                                                                                                                                                                                                                                                                                                    |
+| Authorization at the change  | d    | A write queued behind a paused worker does nothing after a Disconnect, an expiry or a lowered level.                                                                                                                                                                                                                                                                                                |
 | Access off                   | b    | No socket file while off. Switching off closes it and ends open requests.                                                                                                                                                                                                                                                                                                                           |
 | No state change on read      | b    | Every read command runs against a seeded store and a scripted IMAP server. A digest of messages (flags, folder, Later), drafts, outbox and events is equal before and after. The server sees no `STORE`, and fetches only with `BODY.PEEK`. A write on the read connection fails.                                                                                                                   |
 | Cross-account IDs rejected   | a    | Codec round trip. An ID of account B resolves to `not_found` for a caller with A only. Rows that are not copies give `conflict` on a write.                                                                                                                                                                                                                                                         |
 |                              | b    | The response for a B ID is byte-equal to the response for an ID that does not exist, and no query runs for it.                                                                                                                                                                                                                                                                                      |
 |                              | d    | `move` to a folder of B, a draft of B and a forward of a B mail are `not_found`. Nothing changes.                                                                                                                                                                                                                                                                                                   |
-| Confirmation blocks sends    | d    | `draft send` waits. Decline, timeout and client disconnect give `denied` and an empty outbox. A revoke, an expiry or a lowered level while waiting sends nothing. A draft edited or deleted while waiting gives `conflict` and the newer draft stays. Approve queues exactly the snapshot, and Undo brings the draft back. No protocol command approves. With the toggle off the send goes through. |
+| Confirmation blocks sends    | d    | `draft send` waits. Decline, timeout and client disconnect give `denied` and an empty outbox. Disconnect, expiry or a lowered level while waiting sends nothing. A draft edited or deleted while waiting gives `conflict` and the newer draft stays. Approve queues exactly the snapshot, and Undo brings the draft back. No protocol command approves. With the toggle off the send goes through.  |
 |                              | d2   | Create, update and delete wait for the sheet and need Send. The sheet lists guests that the request did not name. An event changed at Google while waiting gives `conflict`. A lost answer gives `uncertain`. A calendar of B is `not_found`.                                                                                                                                                       |
 | No delete for good           | d    | A server without `MOVE` and `UIDPLUS`: `archive`, `move` and `trash` give `unsupported` and the scripted server sees no `EXPUNGE`.                                                                                                                                                                                                                                                                  |
 | Token expiry                 | a    | Expired, revoked, malformed and unknown tokens each give `unauthorized`.                                                                                                                                                                                                                                                                                                                            |
 | IP limits                    | a    | IPv4 and IPv6 ranges; an address outside; a remote token without `source_ip`.                                                                                                                                                                                                                                                                                                                       |
 |                              | f    | `lagom remote` with `SSH_CONNECTION` and `SSH_ORIGINAL_COMMAND` set: inside and outside the range. Shell characters, `--token` and `--agent` in both spellings, path flags and unknown subcommands are refused. A missing token file fails with `LAGOM_TOKEN` set. The line for `authorized_keys` parses back to the same agent, ranges and expiry. A removed agent's line reaches no newer agent.  |
 | Fixed errors                 | b    | Every error line matches the table in section 6. A forced internal error carries no path or SQL.                                                                                                                                                                                                                                                                                                    |
-| Audit                        | b, d | Each call, also a refused one, adds one row. A filter that holds a subject and a token leaves neither in the log. Revoke stops the next request. Undo, a refused send, an unknown delivery and an interrupted send of an agent's queued mail each add one `draft.send` row; a temporary failure adds none.                                                                                          |
+| Audit                        | b, d | Each call, also a refused one, adds one row. A filter that holds a subject and a token leaves neither in the log. Disconnect stops the next call. Undo, a refused send, an unknown delivery and an interrupted send of an agent's queued mail each add one `draft.send` row; a temporary failure adds none.                                                                                         |
 | Agent draft caps             | d    | The 51st agent draft gives `too_large` and stores nothing. An edit at the count cap still works. An unsent queued draft counts; a submitted one does not.                                                                                                                                                                                                                                              |
 | Connect writes on click only | e    | With a temporary home: detection writes nothing; Connect writes only the listed files, the token file is 0600, and a `lagom` on `PATH` that the app did not link stays. The MCP entry starts with the agent's own identity. Disconnect removes what Connect wrote.                                                                                                                                  |
 

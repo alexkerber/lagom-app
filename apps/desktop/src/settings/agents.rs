@@ -206,7 +206,7 @@ impl Agents {
                 entry(90, "3f9a1c0b77de", "personal", "action.archive", "ok"),
                 entry(240, "3f9a1c0b77de", "personal", "thread", "ok"),
                 entry(260, "3f9a1c0b77de", "work", "search", "not_found:outside_scope"),
-                entry(300, "3f9a1c0b77de", "personal", "search", "ok"),
+                entry(300, "3f9a1c0b77de", "personal", "action.unsnooze", "ok"),
                 entry(3600, "8c21d0e4a913", "personal", "events", "ok"),
             ],
             ..Self::new()
@@ -388,9 +388,9 @@ pub fn view(t: &Theme, lead: f32, a: &Agents, accounts: &[Account], colors: &[Rg
         if let Some(remote) = row.filter(|r| r.remote) {
             let id = remote.id.clone();
             let expiry = remote.expires.and_then(|ts| chrono::DateTime::from_timestamp(ts, 0));
-            let status = expiry.map_or_else(|| "Revoked".into(), |end| format!("{} {}", if end > chrono::Utc::now() { "Expires" } else { "Expired" }, end.date_naive()));
+            let status = expiry.map_or_else(|| "Disconnected".into(), |end| format!("{} {}", if end > chrono::Utc::now() { "Expires" } else { "Expired" }, end.date_naive()));
             line = line.child(note(t, status).flex_shrink_0())
-                .child(stop(t, button(t, if expiry.is_some() { "Revoke" } else { "Remove" }, None).id(("remote-action", ix)).text_color(t.ink2))
+                .child(stop(t, button(t, if expiry.is_some() { "Disconnect" } else { "Remove" }, None).id(("remote-action", ix)).text_color(t.ink2))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let change = if expiry.is_some() { AgentChange::Disconnect(id.clone()) } else { AgentChange::RemoveRemote(id.clone()) };
                         this.agent_change(change, cx)
@@ -476,7 +476,7 @@ pub fn view(t: &Theme, lead: f32, a: &Agents, accounts: &[Account], colors: &[Rg
         .child(activity(t, a, accounts, cx)))
 }
 
-/// The audit log by agent, newest first, with Revoke on each connected agent.
+/// The audit log by agent, newest first, with Disconnect on each connected agent.
 fn activity(t: &Theme, a: &Agents, accounts: &[Account], cx: &mut Context<MainWindow>) -> Div {
     let mut groups: Vec<(Option<&str>, Vec<&AuditEntry>)> = Vec::new();
     for e in &a.activity {
@@ -503,7 +503,7 @@ fn activity(t: &Theme, a: &Agents, accounts: &[Account], cx: &mut Context<MainWi
                 .child(div().flex_1().min_w(px(0.)).font_weight(FontWeight::MEDIUM).one_line().child(name))
                 .children(row.filter(|r| r.active).map(|r| {
                     let id = r.id.clone();
-                    stop(t, button(t, "Revoke", None).id(SharedString::from(format!("revoke-{id}")))
+                    stop(t, button(t, "Disconnect", None).id(SharedString::from(format!("revoke-{id}")))
                         .debug_selector({ let id = id.clone(); move || format!("revoke-{id}") }))
                         .text_color(t.danger)
                         .on_click(cx.listener(move |this, _, _, cx| this.agent_change(AgentChange::Disconnect(id.clone()), cx)))
@@ -513,13 +513,73 @@ fn activity(t: &Theme, a: &Agents, accounts: &[Account], cx: &mut Context<MainWi
             let ok = e.result == "ok";
             group = group.child(div().flex().items_center().gap(px(12.)).px(px(14.)).min_h(px(30.)).border_t_1().border_color(t.line)
                 .child(mono(crate::mail::when(e.at, now), t.ink2).w(px(64.)).flex_shrink_0())
-                .child(mono(e.command.clone(), t.ink).w(px(112.)).flex_shrink_0().one_line())
+                .child(div().w(px(112.)).flex_shrink_0().text_size(px(size::SNIPPET)).text_color(t.ink).one_line().child(command_label(&e.command).to_string()))
                 .child(div().flex_1().min_w(px(0.)).text_size(px(size::SNIPPET)).text_color(t.ink2).one_line().child(account.to_string()))
-                .child(mono(e.result.replace('_', " ").replace(':', " · "), if ok { t.ink2 } else { t.danger }).flex_shrink_0()));
+                .child(mono(result_label(&e.result), if ok { t.ink2 } else { t.danger }).flex_shrink_0()));
         }
         log = log.child(group);
     }
     log
+}
+
+/// An audit command in the app's own words: "action.archive" reads "Done". A new command shows as is.
+fn command_label(command: &str) -> &str {
+    match command {
+        "accounts" => "List accounts",
+        "folders" => "List folders",
+        "emails" => "List mail",
+        "search" => "Search",
+        "thread" => "Read conversation",
+        "attachment" => "Attachment",
+        "contacts" => "Contacts",
+        "events" => "List events",
+        "availability" => "Availability",
+        "draft.list" => "List drafts",
+        "draft.show" => "Read draft",
+        "draft.create" => "New draft",
+        "draft.schedule" => "Schedule send",
+        "draft.edit" => "Edit draft",
+        "draft.delete" => "Delete draft",
+        "draft.send" => "Send",
+        "action.archive" => "Done",
+        "action.move" => "Move",
+        "action.read" => "Mark read",
+        "action.unread" => "Mark unread",
+        "action.star" => "Star",
+        "action.unstar" => "Unstar",
+        "action.snooze" => "Later",
+        "action.unsnooze" => "Remove from Later",
+        "action.trash" => "Delete",
+        "event.create" => "New event",
+        "event.update" => "Edit event",
+        "event.delete" => "Delete event",
+        "remote.refused" => "Remote refused",
+        "refusals" => "Refused",
+        "unknown" => "Unknown",
+        other => other,
+    }
+}
+
+/// An audit result for display. The stored codes keep "revoked"; a withdrawn send can also come
+/// from a lowered level or a changed grant, so it reads "access changed".
+fn result_label(result: &str) -> String {
+    let result = if result == "revoked" { "access changed" } else { result };
+    result.replace("unknown_or_revoked", "unknown_or_disconnected").replace('_', " ").replace(':', " · ")
+}
+
+#[test]
+fn activity_results_say_disconnected_not_revoked() {
+    assert_eq!(result_label("revoked"), "access changed");
+    assert_eq!(result_label("unauthorized:unknown_or_revoked"), "unauthorized · unknown or disconnected");
+    assert_eq!(result_label("not_found"), "not found");
+}
+
+#[test]
+fn activity_shows_commands_in_the_app_words() {
+    for (command, label) in [("action.archive", "Done"), ("action.snooze", "Later"), ("action.move", "Move"),
+        ("action.trash", "Delete"), ("draft.send", "Send"), ("event.delete", "Delete event"), ("future.command", "future.command")] {
+        assert_eq!(command_label(command), label);
+    }
 }
 
 #[cfg(all(test, unix))]
