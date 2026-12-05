@@ -1232,7 +1232,9 @@ private struct WeekEvent: View {
             .presentationCompactAdaptation(.popover)
             // Again when a sync changes the guests while the details are open.
             .task(id: event.guests) {
-                guard let core = model.core, !event.guests.isEmpty else { recipients = []; return }
+                // The old list's recipients go at once, so the button never writes to guests no longer shown.
+                recipients = []
+                guard let core = model.core, !event.guests.isEmpty else { return }
                 recipients = (try? await core.emailGuests(event: event)) ?? []
             }
         }
