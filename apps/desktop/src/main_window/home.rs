@@ -128,7 +128,7 @@ impl MainWindow {
                 .child(div().flex().mr(px(8.))
                     .child(div().id("home-unread").debug_selector(|| "home-unread".into()).text_color(t.ink).cursor_pointer().hover(|s| s.opacity(0.7))
                         .child(unread).on_click(cx.listener(move |this, _, window, cx| open(this, window, cx))))
-                    .child("."))
+                    .child(div().text_color(t.ink).child(".")))
                 .child(next))
             // One size up from a toolbar button: the page's only call to action.
             .child(button(&t, "Open Inbox", Some(t.accent)).mt(px(28.)).h(px(36.)).px(px(16.)).text_size(px(size::BODY)).on_click(cx.listener(move |this, _, window, cx| open(this, window, cx))))
@@ -507,7 +507,7 @@ mod tests {
         let at = |d, h, m| zone.with_ymd_and_hms(2026, 11, d, h, m, 0).unwrap();
         let event = |start: chrono::DateTime<chrono::FixedOffset>, end: chrono::DateTime<chrono::FixedOffset>, all_day| lagom_core::calendar::Event {
             remote_id: String::new(), title: String::new(), start: String::new(), end: String::new(),
-            start_utc: start.timestamp(), end_utc: end.timestamp(), all_day, location: None, join_url: None, html_link: None,
+            start_utc: start.timestamp(), end_utc: end.timestamp(), all_day, location: None, join_url: None, html_link: None, guests: vec![],
         };
         let time = |h| chrono::NaiveTime::from_hms_opt(h, 0, 0);
         // No events: the next time later than now.

@@ -19,7 +19,7 @@ pub struct MessageWindow {
 
 impl html::WebHost for MessageWindow {
     fn hints(&mut self, over: bool, command: bool, shift: bool, cx: &mut Context<Self>) {
-        self.main.update(cx, |main, _, cx| main.update_hints(over, gpui::Modifiers { platform: command, shift, ..Default::default() }, cx)).ok();
+        self.main.update(cx, |main, _, cx| main.update_hints(over, polish::web_modifiers(command, shift), cx)).ok();
     }
     fn mail_action(&mut self, action: Run, _: &mut Window, cx: &mut Context<Self>) {
         let id = self.id;

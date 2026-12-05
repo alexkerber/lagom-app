@@ -72,7 +72,7 @@ fn new_event(form: EventForm) -> lagom_core::Result<NewEvent> {
         location: None,
         title: form.title.trim().into(), start, end, all_day: form.all_day,
         time_zone: if form.all_day { String::new() } else { form.time_zone },
-        description: (!form.description.trim().is_empty()).then_some(form.description), attendees, meet: form.meet,
+        description: (!form.description.trim().is_empty()).then_some(form.description), attendees, meet: form.meet, reminders: None,
     };
     draft.event("validation".into())?;
     Ok(draft)
@@ -361,7 +361,7 @@ fn seed(data_dir: String, without_calendar: Option<Option<String>>) -> Result<()
     }
     let event = |id: &str, title: &str, start: i64, minutes: i64, join: Option<&str>| lagom_core::calendar::Event {
         remote_id: id.into(), title: title.into(), start: String::new(), end: String::new(), start_utc: start, end_utc: start + minutes * 60,
-        all_day: false, location: None, join_url: join.map(Into::into), html_link: None };
+        all_day: false, location: None, join_url: join.map(Into::into), html_link: None, guests: vec![] };
     let mut planning = event("planning", "Planning day", at(0, 0, 0), 24 * 60, None);
     (planning.all_day, planning.start, planning.end) = (true, today.to_string(), (today + chrono::Duration::days(1)).to_string());
     let events = vec![planning, event("plan", "Plan the day", at(0, 9, 0), 30, None),

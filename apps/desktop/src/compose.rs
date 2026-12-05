@@ -758,17 +758,18 @@ impl Compose {
                     .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .pl(px(16.))
-                    .pr(px(8.))
+                    .gap(px(8.))
+                    .pl(px(8.))
+                    .pr(px(16.))
                     .bg(t.subtle)
                     .border_b_1()
                     .border_color(t.line)
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(if self.reply.is_some() { "Reply" } else { "New message" }))
+                    // Close keeps a changed draft: the Close Window path, which drops an untouched new sheet.
                     .child(
-                        icon_button(t, "discard", "icons/trash.svg", "Discard draft · ⌘⌫")
-                            .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
-                    ),
+                        icon_button(t, "compose-close", "icons/close.svg", crate::shortcuts::tip("Close", "secondary-w"))
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::main_window::CloseWindow), cx)),
+                    )
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(if self.reply.is_some() { "Reply" } else { "New message" })),
             )
             .child(
                 div()
@@ -810,16 +811,16 @@ impl Compose {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .px(px(16.))
+                    .px(px(24.))
                     .border_t_1()
                     .border_color(t.line)
+                    // Discard deletes at once, so it sits at the far left: away from Close and from Send.
                     .child(
-                        button(t, "Send", Some(t.accent))
-                            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
+                        button(t, "Discard draft", None).ml(px(-12.))
+                            .text_color(t.danger)
+                            .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
                     )
-                    // shortcut: Attach and Send later are left out until the core supports them.
-                    .child(div().flex_1())
-                    .child(match self.problem {
+                    .child(div().flex_1().min_w(px(0.)).child(match self.problem {
                         Some(p) => div().text_size(px(size::SNIPPET)).text_color(t.danger).child(p),
                         None => mono(
                             match self.words {
@@ -828,7 +829,12 @@ impl Compose {
                             },
                             t.ink2,
                         ),
-                    }),
+                    }))
+                    // shortcut: Attach and Send later are left out until the core supports them.
+                    .child(
+                        button(t, "Send", Some(t.accent))
+                            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
+                    ),
             )
     }
 

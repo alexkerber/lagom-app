@@ -1,4 +1,4 @@
-use gpui::{Keystroke, Modifiers};
+use gpui::{Keystroke, Modifiers, SharedString};
 
 pub(crate) struct SubmitShortcut {
     #[cfg(test)]
@@ -43,18 +43,18 @@ pub(crate) const LIST: &[Group] = &[
         ("Move to a folder", &["m"]),
         ("Mark read or unread", &["shift-u"]),
         ("Delete", &["backspace"]),
-        ("Open in a new window", &["secondary-o"]),
+        ("Open in new window", &["secondary-o"]),
         ("Undo", &["secondary-z"]),
         ("Send", &["secondary-enter"]),
     ]),
-    ("Tasks and calendar", &[
+    ("To-do and Calendar", &[
         ("New task", &["t"]),
         ("Complete task", &["space"]),
         ("New event", &["n"]),
         ("Previous and next week", &["left", "right"]),
     ]),
     ("Everywhere", &[
-        ("Commands and search", &["secondary-k"]),
+        ("Search", &["secondary-k"]),
         ("Today, Mail, Calendar, To-do", &["secondary-1", "secondary-2", "secondary-3", "secondary-4"]),
         ("Show or hide the sidebar", &["alt-secondary-s"]),
         ("Full or compact sidebar", &["shift-alt-secondary-s"]),
@@ -78,6 +78,20 @@ fn label_for(chord: &str, macos: bool) -> String {
         k => k.to_uppercase(),
     };
     format!("{}{key}", prefix(macos, has("ctrl"), has("alt"), has("shift"), has("secondary")))
+}
+
+/// A tooltip: "Bold · ⌘B" on macOS, "Bold · Ctrl+B" elsewhere.
+pub(crate) fn tip(name: &str, chord: &str) -> SharedString {
+    tip_for(name, chord, cfg!(target_os = "macos"))
+}
+
+fn tip_for(name: &str, chord: &str, macos: bool) -> SharedString {
+    format!("{name} · {}", label_for(chord, macos)).into()
+}
+
+/// The held modifier that adds to a selection: "⌘" on macOS, "Ctrl" elsewhere.
+pub(crate) fn secondary() -> &'static str {
+    if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" }
 }
 
 /// Modifier glyphs in Apple's order (⌃⌥⇧⌘); words joined by "+" elsewhere, Ctrl first.
@@ -104,6 +118,18 @@ mod tests {
         for (_, rows) in LIST { for (_, chords) in *rows { for c in *chords {
             Keystroke::parse(c).unwrap_or_else(|e| panic!("{c}: {e}"));
         } } }
+    }
+
+    #[test]
+    fn tooltips_follow_the_platform() {
+        for (name, chord, mac, other) in [("Bold", "secondary-b", "Bold · ⌘B", "Bold · Ctrl+B"),
+            ("Bulleted list", "secondary-shift-8", "Bulleted list · ⇧⌘8", "Bulleted list · Ctrl+Shift+8"),
+            ("Show sidebar", "alt-secondary-s", "Show sidebar · ⌥⌘S", "Show sidebar · Ctrl+Alt+S"),
+            ("Delete", "backspace", "Delete · ⌫", "Delete · Backspace"),
+            ("Task actions", "alt-enter", "Task actions · ⌥↵", "Task actions · Alt+Enter"),
+            ("Today", "secondary-1", "Today · ⌘1", "Today · Ctrl+1")] {
+            assert_eq!((tip_for(name, chord, true).as_ref(), tip_for(name, chord, false).as_ref()), (mac, other), "{chord}");
+        }
     }
 
     #[test]

@@ -5,7 +5,7 @@ fn calendar() -> Calendar {
 }
 fn event(id: &str, start: &str, end: &str, all_day: bool) -> Event {
     let stamp = |s: &str| mail_parser::DateTime::parse_rfc3339(&if all_day { format!("{s}T00:00:00Z") } else { s.into() }).unwrap().to_timestamp();
-    Event { remote_id: id.into(), title: id.into(), start: start.into(), end: end.into(), start_utc: stamp(start), end_utc: stamp(end), all_day, location: None, join_url: None, html_link: None }
+    Event { remote_id: id.into(), title: id.into(), start: start.into(), end: end.into(), start_utc: stamp(start), end_utc: stamp(end), all_day, location: None, join_url: None, html_link: None, guests: vec![] }
 }
 fn setup() -> (tempfile::TempDir, Store, Account) {
     let dir = tempfile::tempdir().unwrap();
@@ -41,7 +41,7 @@ fn calendar_migrates_v9_without_changing_mail_or_tasks() {
     store.set_account_scopes(&account.id, crate::oauth::GOOGLE_CALENDAR_SCOPES).unwrap();
     store.save_account(&account).unwrap();
     assert!(crate::oauth::calendar_allowed(&store.account_scopes(&account.id).unwrap()));
-    assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 25);
+    assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 26);
 }
 
 #[test]
@@ -204,7 +204,7 @@ fn v11_cache_upgrade_preserves_events_without_inventing_coverage() {
     assert_eq!(cached[0].event.title, "Kept");
     assert!(cached[0].event.html_link.is_none());
     assert!(crate::oauth::calendar_allowed(&store.account_scopes("fixture").unwrap()));
-    assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 25);
+    assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 26);
 }
 
 #[test]

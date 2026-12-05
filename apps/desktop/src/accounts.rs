@@ -847,11 +847,12 @@ impl AddAccount {
                     .items_center()
                     .gap(px(16.))
                     .pt(px(8.))
+                    // The status reads first; the primary button ends the row, as in every sheet.
+                    .child(div().flex_1().min_w(px(0.)).children(self.status(t)))
                     .child(
                         button(t, if self.state == State::Connecting { "Signing in" } else { "Sign in" }, Some(t.accent))
                             .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
-                    )
-                    .children(self.status(t)),
+                    ),
             )
     }
 }

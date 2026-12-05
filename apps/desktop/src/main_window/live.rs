@@ -2736,7 +2736,7 @@ mod tests {
             store.replace_calendar_window(&account.id, start - 7 * 86400, start + 60 * 86400,
                 &[(lagom_core::calendar::Calendar { remote_id: "primary".into(), name: "Fixture".into(), color: None, shown: true, writable: false },
                     vec![lagom_core::calendar::Event { remote_id: "cached".into(), title: "Cached event".into(), start: day.to_string(), end: day.succ_opt().unwrap().to_string(),
-                        start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None }])]).unwrap();
+                        start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None, guests: vec![] }])]).unwrap();
             store.set_account_scopes(&account.id, "").unwrap();
             v.on_events(vec![Event::CalendarSync(account.id.clone(), SyncState::Failed("Calendar permission revoked".into())), Event::Changed], window, cx);
             v.show_section(2, window, cx);
@@ -3324,6 +3324,31 @@ mod tests {
         assert!(!store.agent_setting(Setting::Enabled).unwrap());
         assert_eq!(snapshot(home.path()), before);
         view.read_with(cx, |v, _| assert_eq!(v.agents.active(), 0));
+    }
+
+    #[gpui::test]
+    fn email_guests_writes_from_the_event_account_not_the_selected_one(cx: &mut TestAppContext) {
+        let (view, cx, _rx) = window(cx);
+        view.update_in(cx, |v, window, cx| {
+            let live = v.live.as_mut().unwrap();
+            let config = live.accounts[0].imap.clone();
+            let other = Account::new("other@example.com".into(), config.clone(), config).unwrap();
+            live.store.save_account(&other).unwrap();
+            live.accounts = live.store.accounts().unwrap();
+            live.current = live.accounts.iter().position(|a| a.email == "me@lagom.test").unwrap();
+            let guest = |email: &str, reply: &str, organizer| lagom_core::calendar::Guest { email: email.into(), name: None, reply: reply.into(), organizer };
+            v.week.detail = Some(lagom_core::calendar::AgendaEvent { account: other.id.clone(), calendar: "Work".into(), calendar_id: "primary".into(), event: lagom_core::calendar::Event {
+                remote_id: "fixture".into(), title: "Fixture review".into(), start: "2026-11-09".into(), end: "2026-11-10".into(),
+                start_utc: 0, end_utc: 86400, all_day: true, location: None, join_url: None, html_link: None,
+                guests: vec![guest("team@group.calendar.google.com", "", true), guest("Other@Example.com", "accepted", false),
+                    guest("me@lagom.test", "declined", false), guest("guest@example.test", "needsAction", false)],
+            } });
+            v.email_guests(window, cx);
+            let compose = v.compose.as_ref().expect("compose opens").read(cx);
+            assert_eq!(compose.account_id(), Some(other.id.as_str()));
+            // Only the event account's own address and the non-attending organizer are left out.
+            assert_eq!(compose.outgoing(cx).to, ["me@lagom.test", "guest@example.test"]);
+        });
     }
 
     #[gpui::test]
@@ -4000,10 +4025,10 @@ mod tests {
                 remote_id: "primary".into(), name: "Fixture calendar".into(), color: None, shown: true, writable: true,
             }, vec![lagom_core::calendar::Event {
                 remote_id: "fixture".into(), title: "Fixture event".into(), start: day.to_string(), end: day.succ_opt().unwrap().to_string(),
-                start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None,
+                start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None, guests: vec![],
             }, lagom_core::calendar::Event {
                 remote_id: "fixture-next".into(), title: "Next fixture event".into(), start: day.to_string(), end: day.succ_opt().unwrap().to_string(),
-                start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None,
+                start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None, guests: vec![],
             }])]).unwrap();
             v.on_events(vec![Event::CalendarSync(account.id, SyncState::Synced(0)), Event::Changed], window, cx);
             assert_eq!(v.today.events.len(), 2);

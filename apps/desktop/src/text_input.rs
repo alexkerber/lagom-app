@@ -1096,7 +1096,7 @@ impl TextInput {
     /// action as its shortcut to the field, which keeps focus.
     fn format_bar(&self, t: &Theme) -> impl IntoElement {
         let hover = Rgba { a: if t.dark { 0.1 } else { 0.06 }, ..t.ink };
-        let button = |id: &'static str, tip: &'static str, path: &'static str, on: bool, action: Box<dyn Action>| {
+        let button = |id: &'static str, tip: gpui::SharedString, path: &'static str, on: bool, action: Box<dyn Action>| {
             let theme = *t;
             div()
                 .id(id).group(id)
@@ -1108,7 +1108,7 @@ impl TextInput {
                 .h(px(BAR_BUTTON_H))
                 .rounded(px(5.))
                 .child(icon(path, if on { t.ink } else { t.ink2 }, 16.).group_hover(id, move |s| s.text_color(theme.ink)))
-                .tooltip(move |_, cx| cx.new(|_| crate::main_window::Tip(theme, tip.into())).into())
+                .tooltip(move |_, cx| cx.new(|_| crate::main_window::Tip(theme, tip.clone())).into())
                 .when(on, |d| d.bg(t.subtle))
                 .when(!on, |d| d.hover(move |s| s.bg(hover)))
                 .active(move |s| s.bg(t.press))
@@ -1140,13 +1140,13 @@ impl TextInput {
                 spread_radius: px(0.),
             }])
             .text_size(px(crate::theme::size::BASE))
-            .child(button("bold", "Bold · ⌘B", "icons/bold.svg", self.buffer.wrapping("**").is_some(), Box::new(Bold)))
-            .child(button("italic", "Italic · ⌘I", "icons/italic.svg", self.buffer.wrapping("_").is_some(), Box::new(Italic)))
+            .child(button("bold", crate::shortcuts::tip("Bold", "secondary-b"), "icons/bold.svg", self.buffer.wrapping("**").is_some(), Box::new(Bold)))
+            .child(button("italic", crate::shortcuts::tip("Italic", "secondary-i"), "icons/italic.svg", self.buffer.wrapping("_").is_some(), Box::new(Italic)))
             .child(separator())
-            .child(button("link", "Insert link", "icons/link.svg", false, Box::new(Link)))
+            .child(button("link", "Insert link".into(), "icons/link.svg", false, Box::new(Link)))
             .child(separator())
-            .child(button("bullets", "Bulleted list · ⌘⇧8", "icons/list-bullets.svg", false, Box::new(Bullets)))
-            .child(button("numbers", "Numbered list · ⌘⇧7", "icons/list-numbers.svg", false, Box::new(Numbers)))
+            .child(button("bullets", crate::shortcuts::tip("Bulleted list", "secondary-shift-8"), "icons/list-bullets.svg", false, Box::new(Bullets)))
+            .child(button("numbers", crate::shortcuts::tip("Numbered list", "secondary-shift-7"), "icons/list-numbers.svg", false, Box::new(Numbers)))
     }
 }
 

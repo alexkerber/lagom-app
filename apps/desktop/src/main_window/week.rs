@@ -493,7 +493,7 @@ mod tests {
             remote_id: format!("{start}-{end}"), title: "Fixture event".into(), start: day.to_string(), end: day.succ_opt().unwrap().to_string(),
             start_utc: midnight + start as i64 * 60, end_utc: midnight + end as i64 * 60,
             all_day, location: Some("Fixture room".into()), join_url: Some("https://meet.example.test/fixture".into()),
-            html_link: Some("https://www.google.com/calendar/event?eid=fixture".into()),
+            html_link: Some("https://www.google.com/calendar/event?eid=fixture".into()), guests: vec![],
         } }
     }
 
@@ -699,6 +699,31 @@ mod tests {
             view.update(cx, |v, cx| { v.week.panel = Some(shown); v.week.detail = Some(v.week.days[day][2].clone()); v.toggle_calendar_panel(cx); });
             assert_eq!(view.read_with(cx, |v, _| (v.week.detail.is_none(), v.week.panel)), (true, Some(false)));
         }
+    }
+
+    #[gpui::test]
+    fn event_guests_show_replies_and_email_guests_leaves_out_the_own_address(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "calendar-event", window, cx));
+        cx.simulate_resize(gpui::size(px(1440.), px(1000.)));
+        cx.run_until_parked();
+        let guests = view.read_with(cx, |v, _| v.week.detail.clone().unwrap().event.guests);
+        assert_eq!(guests.iter().map(panel::guest_line).collect::<Vec<_>>(), ["Organizer · Accepted", "Accepted", "Maybe", "Declined", "No reply"]);
+        let list = cx.debug_bounds("event-guests").unwrap();
+        for index in 0..guests.len() {
+            assert!(list.contains(&cx.debug_bounds(format!("event-guest-{index}").leak()).unwrap().center()));
+        }
+        // With only the own address left there is no one to write to; the panel then hides the action.
+        assert!(panel::guest_addresses(&guests[..1], Some("you@home.example")).is_empty());
+        // The demo writes as you@home.example, the organizer; the address match ignores case.
+        view.update(cx, |v, _| v.week.detail.as_mut().unwrap().event.guests[0].email = "You@Home.example".into());
+        let at = cx.debug_bounds("Email guests").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        let compose = view.read_with(cx, |v, _| v.compose.clone()).expect("compose opens");
+        let mail = compose.read_with(cx, |c, cx| c.outgoing(cx));
+        assert_eq!(mail.to, ["mia@family.example", "noor@friends.example", "sam@work.example", "lee@work.example"]);
+        assert_eq!(mail.subject, "Design review");
+        assert!(mail.in_reply_to.is_none());
     }
 
     #[gpui::test]

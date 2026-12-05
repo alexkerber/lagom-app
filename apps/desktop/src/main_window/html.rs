@@ -159,7 +159,7 @@ pub(crate) fn scroll_by(scroll: &gpui::ScrollHandle, step: Step, window: &Window
 const BRIDGE: &str = r#"
 let overMail = false;
 const hints = e => {
-  if (e.isTrusted) window.ipc.postMessage(`hints ${Number(overMail)} ${Number(!!e.metaKey)} ${Number(!!e.shiftKey)}`);
+  if (e.isTrusted) window.ipc.postMessage(`hints ${Number(overMail)} ${Number(!!e[closeModifier])} ${Number(!!e.shiftKey)}`);
 };
 addEventListener('mouseover', e => { overMail = true; hints(e); }, true);
 addEventListener('mouseout', e => { if (!e.relatedTarget) { overMail = false; hints(e); } }, true);
@@ -270,7 +270,7 @@ pub(crate) trait WebHost: 'static + Sized {
 
 impl WebHost for MainWindow {
     fn hints(&mut self, over: bool, command: bool, shift: bool, cx: &mut Context<Self>) {
-        self.update_hints(over, gpui::Modifiers { platform: command, shift, ..Default::default() }, cx);
+        self.update_hints(over, super::polish::web_modifiers(command, shift), cx);
     }
     fn mail_action(&mut self, action: Run, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.inbox.current() { self.mail_action_on(id, action, window, cx); }

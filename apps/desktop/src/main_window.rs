@@ -229,7 +229,9 @@ use live::Then;
 use popout::MessageWindow;
 
 /// The section rows' tooltips: the label and its key.
-const SECTION_TIPS: [&str; 4] = ["Today · ⌘1", "Mail · ⌘2", "Calendar · ⌘3", "To-do · ⌘4"];
+fn section_tip(ix: usize) -> SharedString {
+    crate::shortcuts::tip(SECTIONS[ix].0, ["secondary-1", "secondary-2", "secondary-3", "secondary-4"][ix])
+}
 
 const SECTIONS: [(&str, &str); 4] = [
     ("Today", "icons/home.svg"),
@@ -874,15 +876,20 @@ impl MainWindow {
     }
 
     fn compose_kind(&mut self, reply: Option<usize>, kind: ComposeKind, window: &mut Window, cx: &mut Context<Self>) {
-        self.compose_with(reply, kind, None, window, cx);
+        self.compose_with(reply, kind, None, None, window, cx);
     }
 
     /// A new message from a mailto link, never a reopened draft.
     pub(crate) fn compose_mailto(&mut self, link: lagom_core::compose::Mailto, window: &mut Window, cx: &mut Context<Self>) {
-        self.compose_with(None, ComposeKind::Reply, Some(link), window, cx);
+        self.compose_with(None, ComposeKind::Reply, Some(link), None, window, cx);
     }
 
-    fn compose_with(&mut self, reply: Option<usize>, kind: ComposeKind, link: Option<lagom_core::compose::Mailto>, window: &mut Window, cx: &mut Context<Self>) {
+    /// A new message from `account` when it is still there, else as `compose_mailto`.
+    pub(super) fn compose_from(&mut self, account: &str, link: lagom_core::compose::Mailto, window: &mut Window, cx: &mut Context<Self>) {
+        self.compose_with(None, ComposeKind::Reply, Some(link), Some(account), window, cx);
+    }
+
+    fn compose_with(&mut self, reply: Option<usize>, kind: ComposeKind, link: Option<lagom_core::compose::Mailto>, from: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() || self.compose.as_ref().is_some_and(|c| c.read(cx).is_modal()) {
             if link.is_some() { self.notify("Close the open message, then open the link again", cx); }
             return;
@@ -951,7 +958,7 @@ impl MainWindow {
             None => {
                 let m = reply.map(|id| &self.inbox.mail[id]);
                 let account = match &self.live {
-                    Some(live) => m.and_then(|m| live.accounts.iter().find(|a| a.id == m.account)).or_else(|| live.account()).cloned(),
+                    Some(live) => m.map(|m| m.account.as_str()).or(from).and_then(|id| live.accounts.iter().find(|a| a.id == id)).or_else(|| live.account()).cloned(),
                     None => {
                         let accounts = mail::demo_accounts();
                         m.and_then(|m| accounts.iter().find(|a| a.id == m.account)).or_else(|| accounts.first()).cloned()
@@ -1959,7 +1966,7 @@ impl MainWindow {
             // No gap, and 2 pt into the sidebar's padding: at the narrowest sidebar (180) the two buttons then just
             // clear the sidebar button on macOS (x 114).
             .child(div().flex().flex_shrink_0().justify_end().mr(px(-2.))
-                .child(icon_button(t, "search", "icons/search.svg", if cfg!(target_os = "macos") { "Search · ⌘K" } else { "Search · Ctrl+K" })
+                .child(icon_button(t, "search", "icons/search.svg", crate::shortcuts::tip("Search", "secondary-k"))
                     // The same action as ⌘K and the menu, so all three open it on the same pages.
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx)))
                 .child(new_message_button(t, cx)))
@@ -1971,13 +1978,13 @@ impl MainWindow {
                     .flex_shrink_0()
                     .children(SECTIONS.iter().enumerate().map(|(ix, &(label, path))| {
                         let active = matches!((&self.page, ix), (Page::Home, 0) | (Page::Mail | Page::Drafts, 1) | (Page::Calendar, 2) | (Page::Todo, 3));
-                        let theme = *t;
+                        let (theme, tip) = (*t, section_tip(ix));
                         // No ⌘ keys on the rows; the tooltip still names them.
                         sidebar_nav(t, path, label, None, active, self.window_active, true).debug_selector(move || format!("section-{ix}"))
                             // A quiet number, as on every other row; no filled pill.
                             .when(ix == 1 && unread > 0, |d| d.child(roll(
                                 mono(unread.to_string(), t.ink2).debug_selector(|| "mail-unread-badge".into()), format!("mail-{unread}"))))
-                            .tooltip(move |_, cx| cx.new(|_| Tip(theme, SECTION_TIPS[ix].into())).into())
+                            .tooltip(move |_, cx| cx.new(|_| Tip(theme, tip.clone())).into())
                             .on_click(cx.listener(move |this, _, window, cx| this.show_section(ix, window, cx)))
                     })))
                 .when(show_mail, |d| d.child(self.mail_nav(cx).id("mail-sidebar").debug_selector(|| "mail-sidebar".into())
@@ -2403,8 +2410,8 @@ impl MainWindow {
                             controls.child(calm(mono("Updating…", t.ink2), "trash-updating"))
                         } else if self.confirm_empty_trash {
                             controls
-                                .child(button(t, "Delete all", Some(t.danger)).on_click(cx.listener(|this, _, _, cx| this.empty_trash(cx))))
                                 .child(button(t, "Cancel", None).on_click(cx.listener(|this, _, _, cx| { this.confirm_empty_trash = false; cx.notify(); })))
+                                .child(button(t, "Delete all", Some(t.danger)).on_click(cx.listener(|this, _, _, cx| this.empty_trash(cx))))
                         } else {
                             controls.child(button(t, "Empty Trash", None).on_click(cx.listener(|this, _, _, cx| { this.confirm_empty_trash = this.can_empty_trash(); cx.notify(); })))
                         }
@@ -2514,7 +2521,7 @@ impl MainWindow {
                     .child(div().flex_1())
                     .child(mono(format!("{} / {}", self.inbox.list().iter().position(|&row| row == id).unwrap_or(0) + 1, self.inbox.shown_count()), t.ink2).debug_selector(|| "message-counter".into()))
                     .child(
-                        icon_button(t, "pop-out", "icons/pop-out.svg", "Open in New Window · ⌘O")
+                        icon_button(t, "pop-out", "icons/pop-out.svg", crate::shortcuts::tip("Open in new window", "secondary-o"))
                             .on_click(cx.listener(|this, _, window, cx| this.open_popout(window, cx))),
                     )
                     .child(
@@ -2554,8 +2561,8 @@ impl MainWindow {
                 .px(px(6.)).py(px(2.)).rounded(px(radius::CONTROL)).child(format!("Unsubscribe from {}", m.from))
                 .on_click(cx.listener(move |this, _, _, cx| { this.unsubscribe = Some((store, Unsub::Confirm)); cx.notify(); }))),
             Some(Unsub::Confirm) => line.child(choice.explain())
-                .child(button(t, "Unsubscribe", None).on_click(cx.listener(move |this, _, _, cx| this.confirm_unsubscribe(store, cx))))
-                .child(button(t, "Cancel", None).on_click(cx.listener(|this, _, _, cx| { this.unsubscribe = None; cx.notify(); }))),
+                .child(button(t, "Cancel", None).on_click(cx.listener(|this, _, _, cx| { this.unsubscribe = None; cx.notify(); })))
+                .child(button(t, "Unsubscribe", None).on_click(cx.listener(move |this, _, _, cx| this.confirm_unsubscribe(store, cx)))),
             Some(Unsub::Working) => line.child(calm(div().child("Unsubscribing…"), ("unsubscribing", store as usize))),
             // shortcut: no "Move all from this sender to Trash" offer; there is no sender-wide bulk move to reuse yet.
             Some(Unsub::Done) => line.child(div().debug_selector(|| "unsubscribed".into()).child("Unsubscribed")),
@@ -2573,8 +2580,8 @@ fn toolbar() -> Div {
 }
 
 /// A borderless glyph button with a tooltip, as in a macOS toolbar.
-pub(crate) fn icon_button(t: &Theme, id: &'static str, path: &'static str, tip: &'static str) -> Stateful<Div> {
-    let theme = *t;
+pub(crate) fn icon_button(t: &Theme, id: &'static str, path: &'static str, tip: impl Into<SharedString>) -> Stateful<Div> {
+    let (theme, tip) = (*t, tip.into());
     pressable(div().id(id), t, false).group("action")
         .debug_selector(move || id.into())
         .flex()
@@ -2585,7 +2592,7 @@ pub(crate) fn icon_button(t: &Theme, id: &'static str, path: &'static str, tip: 
         .rounded(px(radius::CONTROL))
         .text_color(t.ink2)
         .child(action_glyph(t, path, None))
-        .tooltip(move |_, cx| cx.new(|_| Tip(theme, tip.into())).into())
+        .tooltip(move |_, cx| cx.new(|_| Tip(theme, tip.clone())).into())
 }
 
 pub(crate) struct Tip(pub(crate) Theme, pub(crate) SharedString);
@@ -5062,6 +5069,22 @@ mod dispatch {
         assert!(handles[1].read_with(&popup, |_, _| ()).is_err());
         assert!(handles[0].read_with(&popup, |_, _| ()).is_ok());
         assert_eq!(popup.cx.update(|cx| cx.windows().len()), 2);
+    }
+
+    #[gpui::test]
+    fn compose_close_keeps_the_draft_and_send_ends_the_button_row(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_keystrokes("c");
+        cx.simulate_input("someone@example.com");
+        cx.run_until_parked();
+        // Close at the top left, Discard at the bottom left, Send at the bottom right.
+        let (close, discard, send) = (cx.debug_bounds("compose-close").unwrap(), cx.debug_bounds("Discard draft").unwrap(), cx.debug_bounds("Send").unwrap());
+        assert!(close.top() < discard.top() && close.left() <= discard.left(), "close {close:?} discard {discard:?}");
+        assert!(send.left() > discard.right() && (send.top() - discard.top()).abs() <= px(1.), "send {send:?} discard {discard:?}");
+        cx.simulate_click(close.center(), Default::default());
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.compose.is_none() && v.drafts.len() == 1), "Close keeps the draft");
     }
 
     #[gpui::test]
