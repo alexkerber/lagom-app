@@ -1696,6 +1696,12 @@ impl MainWindow {
         cx.notify();
     }
 
+    pub(crate) fn toggle_today_mail(&mut self, cx: &mut Context<Self>) {
+        self.panes.today_mail = !self.panes.today_mail;
+        self.save_panes(cx);
+        cx.notify();
+    }
+
     fn save_panes(&mut self, cx: &mut Context<Self>) {
         if let Some(path) = &self.preferences_path {
             panes::Writes::save(self.panes, path.clone(), cx);
@@ -2840,6 +2846,7 @@ impl Render for MainWindow {
                     signing_in,
                     group: self.panes.group_conversations,
                     notifications: self.panes.notifications,
+                    today_mail: self.panes.today_mail,
                     task_lists: &self.today.lists,
                     default_list: self.today.default,
                     names: &self.names,
@@ -4844,7 +4851,7 @@ mod dispatch {
     fn divider_clicks_preserve_preferences_in_a_narrow_window(cx: &mut TestAppContext) {
         let (view, cx) = open(cx);
         let path = std::env::temp_dir().join(format!("lagom-divider-click-{}.json", std::process::id()));
-        let panes = Panes { sidebar: 320., list: 560., sidebar_hidden: false, sidebar_rail: false, group_conversations: true, notifications: true, start_page: StartPage::Mail, window: None };
+        let panes = Panes { sidebar: 320., list: 560., sidebar_hidden: false, sidebar_rail: false, group_conversations: true, notifications: true, today_mail: true, start_page: StartPage::Mail, window: None };
         // Valid JSON with trailing whitespace also detects an unnecessary save.
         let bytes = format!("{}\n", serde_json::to_string(&panes).unwrap());
         std::fs::write(&path, &bytes).unwrap();

@@ -475,13 +475,6 @@ impl MainWindow {
         }
     }
 
-    /// Open tasks due today or earlier, for Today's count.
-    pub(super) fn due_today(&self) -> usize {
-        let day = self.today.day.as_str();
-        today_tasks(&self.today.tasks, self.today.default, day).iter()
-            .filter(|task| task.due.as_deref().is_some_and(|due| due.get(..10).unwrap_or(due) <= day)).count()
-    }
-
     pub(super) fn home_tasks(&self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let mut tasks = today_tasks(&self.today.tasks, self.today.default, &self.today.day);
