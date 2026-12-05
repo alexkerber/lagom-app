@@ -1477,8 +1477,8 @@ impl MainWindow {
         let before = self.inbox.selected;
         f(&mut self.inbox);
         let ix = self.inbox.selected;
-        // The toolbar More belongs to the message it opened on.
-        if ix != before && self.message_menu == Some(polish::TOOLBAR_MENU) {
+        // The toolbar More belongs to the message, or the selection, it opened on.
+        if (ix != before || self.inbox.multi()) && self.message_menu == Some(polish::TOOLBAR_MENU) {
             self.message_menu = None;
         }
         if ix == before || self.inbox.multi() {
@@ -1675,6 +1675,35 @@ pub(crate) fn hint_bar(t: &Theme, hints: &[(&[&str], &str)]) -> Div {
         .collect::<Vec<_>>().join(" · ");
     div().debug_selector(|| "hint-bar".into()).h(px(HINT_H)).flex_shrink_0().px(px(PAGE_GUTTER)).flex().items_center()
         .child(mono(text, t.ink2).font_family(font::MONO).one_line())
+}
+
+/// Every empty page and pane: an icon, a short title with a full stop and one quiet line, centred in the space
+/// it is given, a little above the middle. It fades in once, calmly; a fade only, so reduced motion keeps it.
+pub(crate) fn empty_state(t: &Theme, path: &'static str, title: &'static str, line: Option<&'static str>) -> Div {
+    let content = div().flex().flex_col().items_center().text_center().gap(px(6.))
+        .child(div().mb(px(10.)).child(icon(path, t.ink2, 32.)))
+        .child(div().font_family(font::DISPLAY).font_weight(FontWeight::BOLD).text_size(px(size::TITLE)).text_color(t.ink).child(title))
+        .children(line.map(|line| div().text_color(t.ink2).child(line)))
+        .with_animation(title, Animation::new(crate::theme::motion::EMPTY).with_easing(ease_out_quint()), |el, delta| el.opacity(delta));
+    div().debug_selector(|| "empty-state".into()).flex_1().min_w(px(0.)).flex().flex_col().items_center().justify_center()
+        .gap(px(12.)).px(px(PAGE_GUTTER)).pb(px(48.)).child(content)
+}
+
+/// The width of a form sheet (New event, an agent's request). Compose is wider: it is for writing.
+pub(crate) const SHEET_W: f32 = 560.;
+
+/// Where a sheet sits: centred across, its top edge at a fixed height, so a sheet that grows only grows down.
+/// A row, not a column: in a column the sheet is a flex item, and the fields inside it lose their definite height.
+pub(crate) fn sheet_layer() -> Div {
+    div().absolute().inset_0().flex().justify_center().items_start().pt(px(SHEET_TOP))
+}
+
+/// How far below the window's top edge every sheet starts: clear of the page header.
+pub(crate) const SHEET_TOP: f32 = 72.;
+
+/// A sheet's title, after its Close button: the display face at the size of an empty state's title.
+pub(crate) fn sheet_title(title: impl Into<SharedString>) -> Div {
+    div().min_w(px(0.)).font_family(font::DISPLAY).font_weight(FontWeight::BOLD).text_size(px(size::TITLE)).child(title.into())
 }
 
 /// New message from any page, beside Search: in the sidebar's title row and the hidden sidebar's row (the rail has its own).
@@ -2471,15 +2500,20 @@ impl MainWindow {
             // Nothing to say before the list is known.
             if self.inbox.list().is_empty() && self.list_loading() { return div().flex_1(); }
             let more = self.has_more();
-            // An empty Later, Sent, Done or Trash says what lands there, as on iOS and Android.
-            let mailbox = (!self.inbox.unread_only && self.inbox.list().is_empty()).then(|| self.inbox.open_kind().and_then(Kind::empty)).flatten();
-            return div().flex_1().flex().flex_col().gap(px(12.)).items_center().justify_center().text_color(t.ink2)
-                .debug_selector(|| "empty-mailbox".into())
-                .child(icon(mailbox.map_or("icons/inbox.svg", |m| m.0), t.ink2, 32.))
-                // Empty pages speak in the display face, as Today does.
-                .child(div().font_family(font::DISPLAY).font_weight(FontWeight::BOLD).text_size(px(size::TITLE)).text_color(t.ink)
-                    .child(match (mailbox, self.inbox.unread_only, more) { (Some(m), _, _) => m.1, (None, false, _) => "No messages", (None, true, true) => "No unread messages in loaded mail", (None, true, false) => "No unread messages" }))
-                .when_some(mailbox, |d, m| d.child(m.2))
+            // An empty inbox is the goal; an empty Later, Sent, Done or Trash says what lands there, as on iOS and Android.
+            let mailbox = (!self.inbox.unread_only && self.inbox.list().is_empty()).then(|| match self.inbox.open {
+                None => Some(("icons/inbox.svg", "Nothing left.", "Not too much. Not too little. Just right.")),
+                Some(_) => self.inbox.open_kind().and_then(Kind::empty),
+            }).flatten();
+            let (path, title, line) = match (mailbox, self.inbox.unread_only, more) {
+                (Some((path, title, line)), _, _) => (path, title, Some(line)),
+                // A Cmd- or Ctrl-click can clear the selection of a mailbox that still has mail.
+                _ if !self.inbox.list().is_empty() => ("icons/mail.svg", "No message selected.", None),
+                (None, false, _) => ("icons/inbox.svg", "No messages.", None),
+                (None, true, true) => ("icons/unread.svg", "No unread messages in loaded mail.", None),
+                (None, true, false) => ("icons/unread.svg", "No unread messages.", None),
+            };
+            return empty_state(t, path, title, line).debug_selector(|| "empty-mailbox".into())
                 .when(self.inbox.unread_only && more, |d| d.child(button(t, "Load more", None)
                     .on_click(cx.listener(|this, _, _, cx| this.load_more(cx)))));
         };
@@ -2511,7 +2545,7 @@ impl MainWindow {
                     .when(!trash, |d| d.child(
                         polish::shortcut_button(t, "Later", None, self.hints.visible).on_click(cx.listener(|this, _, _, cx| this.act(Move::Later, cx))),
                     ))
-                    .child(polish::toolbar_menu(t, self.message_menu == Some(polish::TOOLBAR_MENU), trash, self.inbox.selection_unread(),
+                    .child(polish::toolbar_menu(t, self.message_menu == Some(polish::TOOLBAR_MENU), trash, self.inbox.selection_unread(), false,
                         cx.listener(|this, action: &polish::MessageAction, window, cx| this.toolbar_action(*action, window, cx))))
                     .when((web || m.rich.is_some()) && self.web.has_remote && !m.remote, |d| {
                         d.child(button(t, "Load remote images", None).on_click(cx.listener(move |this, _, _, cx| {
@@ -2797,7 +2831,7 @@ impl Render for MainWindow {
             self.reveal_row(self.inbox.selected);
         }
         self.prune();
-        if self.message_menu.is_some_and(|id| if id == polish::TOOLBAR_MENU { self.inbox.single().is_none() || self.inbox.single() != self.more_on || !matches!(self.page, Page::Mail) }
+        if self.message_menu.is_some_and(|id| if id == polish::TOOLBAR_MENU { self.inbox.single().is_none() && !self.inbox.multi() || self.inbox.single() != self.more_on || !matches!(self.page, Page::Mail) }
             else { self.inbox.single() != Some(id) && !self.expanded.contains_key(&id) && !self.popouts.iter().any(|(open, _)| *open == id) }) {
             self.message_menu = None;
         }
@@ -2863,8 +2897,7 @@ impl Render for MainWindow {
             window.set_window_title(&title);
             self.title = title;
         }
-        let empty = matches!(self.page, Page::Mail) && self.inbox.list().is_empty() && self.inbox.open.is_none() && self.inbox.account_filter.is_none() && !self.inbox.unread_only && !self.list_loading();
-        let reading = matches!(self.page, Page::Mail) && !empty && self.inbox.current().is_some();
+        let reading = matches!(self.page, Page::Mail) && self.inbox.current().is_some();
         if matches!(self.page, Page::Settings(_)) { self.prepare_signatures(window, cx); }
         let on_mail = matches!(self.page, Page::Mail | Page::Drafts);
         if self.sidebar_mail != on_mail { self.sidebar_mail = on_mail; self.sidebar_fade = Some(Instant::now()); }
@@ -2904,8 +2937,6 @@ impl Render for MainWindow {
                     lead: self.header_lead,
                 }, cx)
             }
-            // Undo from the empty screen brings the list back. An empty folder keeps its header.
-            Page::Mail if empty => crate::empty_inbox::view(&t, self.sync_icon(), self.sync_line().unwrap_or_else(|| "Personal · synced 10:12".into())),
             Page::Mail => div().flex_1().min_w(px(0.)).flex().child(div().id("mail-content").flex_1().min_w(px(0.)).flex()
                 .on_hover(cx.listener(|this, over: &bool, window, cx| this.update_hints(*over, window.modifiers(), cx)))
                 .child(self.message_list(list_height, cx)).child(self.reading_pane(cx))),
@@ -2999,7 +3030,8 @@ impl Render for MainWindow {
                 // Esc on an account's Settings page goes back to the list.
                 this.close_account_settings(window, cx);
             } else if !this.overlay_open(cx) {
-                this.message_menu = None;
+                // Esc first closes an open menu, so a multi-selection survives it.
+                if this.message_menu.take().is_some() { cx.notify(); return; }
                 this.select(|inbox| inbox.select(inbox.selected), cx);
                 this.confirm_empty_trash = false;
                 this.finish_resize(cx);
@@ -3047,7 +3079,7 @@ impl Render for MainWindow {
                     .child(panel)
                     .children(toasts)
                     // The list divider waits for a slide to end, so a drag never moves under the pointer.
-                    .when(matches!(self.page, Page::Mail) && !empty && self.sidebar_slide.is_none(), |d| d.child(self.divider(Divider::List, self.list_w - 3., cx)))),
+                    .when(matches!(self.page, Page::Mail) && self.sidebar_slide.is_none(), |d| d.child(self.divider(Divider::List, self.list_w - 3., cx)))),
             )
             .when(!welcome && slide.is_none() && drawn > 0., |d| d.child(self.divider(Divider::Sidebar, self.sidebar_w - 3., cx)))
             // One place in every state, so the way back never moves.

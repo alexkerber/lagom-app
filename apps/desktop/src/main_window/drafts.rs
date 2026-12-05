@@ -70,7 +70,7 @@ impl MainWindow {
             .child(page_header(self.header_lead, page_title("Drafts"), None))
             .child(div().id("draft-list").debug_selector(|| "draft-list".into()).flex_1().min_h(px(0.)).overflow_y_scroll()
                 .px(px(PAGE_GUTTER)).pb(px(20.)).flex().flex_col().gap(px(8.))
-                .when(self.draft_rows.is_empty(), |d| d.child(div().text_color(t.ink2).child("No drafts")))
+                .when(self.draft_rows.is_empty(), |d| d.child(empty_state(t, "icons/edit-draft.svg", "No drafts.", Some("Mail you close before you send it waits here."))))
                 .children(self.draft_rows.iter().rev().map(|draft| {
                     let id = draft.id.clone();
                     let account = self.live.as_ref().and_then(|live| live.accounts.iter().find(|a| a.id == draft.account))

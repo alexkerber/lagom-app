@@ -10,7 +10,6 @@ mod command_palette;
 mod compose;
 #[cfg(target_os = "macos")]
 mod default_mail;
-mod empty_inbox;
 mod folders;
 mod mail;
 mod main_window;

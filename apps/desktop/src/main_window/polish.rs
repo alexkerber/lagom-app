@@ -191,16 +191,17 @@ pub(super) fn reading_menu(t: &Theme, id: usize, open: bool,
 }
 
 /// The reading toolbar's More: the actions beside Reply, Later and Done, in the same order as iOS and Android.
-pub(super) fn toolbar_menu(t: &Theme, open: bool, trash: bool, unread: bool,
+/// `many`: several messages are selected, so the actions that write to one message drop out.
+pub(super) fn toolbar_menu(t: &Theme, open: bool, trash: bool, unread: bool, many: bool,
     action: impl Fn(&MessageAction, &mut Window, &mut App) + 'static) -> Div {
-    menu(t, icon_button(t, "More", "icons/more.svg", "More"), open, true, &toolbar_items(trash, unread), action)
+    menu(t, icon_button(t, "More", "icons/more.svg", "More"), open, true, &toolbar_items(trash, unread, many), action)
 }
 
-fn toolbar_items(trash: bool, unread: bool) -> Vec<(&'static str, Option<&'static str>, MessageAction)> {
+fn toolbar_items(trash: bool, unread: bool, many: bool) -> Vec<(&'static str, Option<&'static str>, MessageAction)> {
     let read = (if unread { "Mark read" } else { "Mark unread" }, Some("shift-u"), MessageAction::Unread);
     [("Reply all", Some("shift-r"), MessageAction::ReplyAll), ("Forward", Some("f"), MessageAction::Forward),
         ("Move", Some("m"), MessageAction::Move), ("Delete", Some("backspace"), MessageAction::Delete), read]
-        .into_iter().filter(|item| !(trash && item.0 == "Delete")).collect()
+        .into_iter().filter(|item| !(trash && item.0 == "Delete") && !(many && matches!(item.0, "Reply all" | "Forward"))).collect()
 }
 
 fn menu(t: &Theme, trigger: Stateful<Div>, open: bool, left: bool, items: &[(&'static str, Option<&'static str>, MessageAction)],
@@ -300,9 +301,10 @@ mod tests {
 
     #[test]
     fn toolbar_more_keeps_one_order_and_drops_delete_in_trash() {
-        let labels = |trash, unread| toolbar_items(trash, unread).into_iter().map(|item| item.0).collect::<Vec<_>>();
-        assert_eq!(labels(false, false), ["Reply all", "Forward", "Move", "Delete", "Mark unread"]);
-        assert_eq!(labels(true, true), ["Reply all", "Forward", "Move", "Mark read"]);
+        let labels = |trash, unread, many| toolbar_items(trash, unread, many).into_iter().map(|item| item.0).collect::<Vec<_>>();
+        assert_eq!(labels(false, false, false), ["Reply all", "Forward", "Move", "Delete", "Mark unread"]);
+        assert_eq!(labels(true, true, false), ["Reply all", "Forward", "Move", "Mark read"]);
+        assert_eq!(labels(false, true, true), ["Move", "Delete", "Mark read"]);
     }
 
     #[test]

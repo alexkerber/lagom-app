@@ -11,7 +11,7 @@ use gpui::{
     ExternalPaths, FocusHandle, Focusable, FontWeight, KeyDownEvent, PathPromptOptions, Rgba, Subscription, Task, Window,
 };
 
-use crate::main_window::{button, icon_button, mono, pressable, html::{Web, WebHost}};
+use crate::main_window::{button, icon_button, mono, pressable, sheet_layer, sheet_title, SHEET_TOP, html::{Web, WebHost}};
 use crate::motion::spring;
 use crate::mail::recipients;
 use crate::text_input::{TextInput, TextInputEvent};
@@ -739,15 +739,14 @@ impl Compose {
             .id("compose-sheet")
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.import_paths(paths.paths(), window, cx)))
             .w(px(800.))
-            .h(px(if self.quote_open { 760. } else { 560. }))
-            // The taller sheet with an open quote stays inside a short window.
-            .when(self.quote_open, |d| d.max_h(relative(0.94)))
+            // Inside a short window, with a margin below. In pixels: a relative max height leaves the body without a definite height.
+            .h(px((if self.quote_open { 760_f32 } else { 560. }).min(f32::from(window.viewport_size().height) - SHEET_TOP - 16.)))
             .flex()
             .flex_col()
             .bg(t.raised)
             .border_1()
             .border_color(t.line)
-            .rounded(px(radius::CARD))
+            .rounded(px(radius::PANEL))
             .shadow_lg()
             .overflow_hidden()
             // The fading sheet keeps its hitboxes: a click must not refocus a field and take ⌘Z.
@@ -761,7 +760,6 @@ impl Compose {
                     .gap(px(8.))
                     .pl(px(8.))
                     .pr(px(16.))
-                    .bg(t.subtle)
                     .border_b_1()
                     .border_color(t.line)
                     // Close keeps a changed draft: the Close Window path, which drops an untouched new sheet.
@@ -769,7 +767,7 @@ impl Compose {
                         icon_button(t, "compose-close", "icons/close.svg", crate::shortcuts::tip("Close", "secondary-w"))
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::main_window::CloseWindow), cx)),
                     )
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(if self.reply.is_some() { "Reply" } else { "New message" })),
+                    .child(sheet_title(if self.reply.is_some() { "Reply" } else { "New message" })),
             )
             .child(
                 div()
@@ -889,23 +887,16 @@ impl Render for Compose {
         let t = self.theme;
         // A light veil, as AppKit sheets barely dim the window behind them.
         let scrim = Rgba { a: 0.12, ..gpui::rgb(0x000000) };
-        let layer = div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(scrim)
-            .child(self.sheet(window, cx));
-        // Bottom padding shifts the centred sheet up by half its value.
-        let out = |d: Div, v: f32| d.opacity(1. - v).pb(px(crate::motion::travel(160.) * v));
+        let layer = sheet_layer().bg(scrim).child(self.sheet(window, cx));
+        // The top edge is pinned, so the layer itself rises.
+        let out = |d: Div, v: f32| d.opacity(1. - v).top(px(-crate::motion::travel(80.) * v));
         let layer = match self.phase {
             // Leaving: ease-out, as a spring would bounce a sheet that is on its way off screen.
             Phase::Sent => layer.with_animation("compose-out", Animation::new(SLIDE).with_easing(ease_out_quint()), out).into_any_element(),
             // Arriving (open, or back after Undo): rises 12 px into place on a spring and fades in.
             Phase::Open | Phase::Restored => layer
                 .with_animation(if self.phase == Phase::Open { "compose-open" } else { "compose-in" }, Animation::new(SLIDE), |d, v| {
-                    d.opacity(ease_out_quint()(v)).pt(px(crate::motion::travel(24.) * (1. - spring(v))))
+                    d.opacity(ease_out_quint()(v)).mt(px(crate::motion::travel(12.) * (1. - spring(v))))
                 })
                 .into_any_element(),
             Phase::Gone => layer.into_any_element(),

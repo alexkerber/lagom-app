@@ -1301,14 +1301,6 @@ impl MainWindow {
         self.demo_loading || self.read_key().is_some_and(|k| self.inbox.landed.as_ref() != Some(&k.list()))
     }
 
-    /// "Personal · synced 10:12" for the current account, `None` in demo mode.
-    pub(super) fn sync_line(&self) -> Option<SharedString> {
-        let live = self.live.as_ref()?;
-        let line = format!("{} · {}", short_name(live.account()?), self.sync_state()?);
-        // The empty inbox footer has room for the reason the list header keeps in a tooltip.
-        Some(match self.sync_error() { Some(e) => format!("{line}: {e}"), None => line }.into())
-    }
-
     pub(super) fn sync_icon(&self) -> &'static str {
         let Some(live) = &self.live else { return "icons/cloud-synced.svg" };
         live.account().and_then(|a| live.shown_sync(&a.id)).as_ref().map_or("icons/cloud-syncing.svg", polish::sync_icon)
@@ -1822,7 +1814,7 @@ mod tests {
         // GPUI keeps debug bounds from earlier frames, so only a first appearance is checked.
         let drawn = |cx: &mut VisualTestContext| {
             cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); });
-            (cx.debug_bounds("list-loading").is_some(), cx.debug_bounds("empty-inbox").is_some())
+            (cx.debug_bounds("list-loading").is_some(), cx.debug_bounds("empty-mailbox").is_some())
         };
         // Startup: the read runs in the background and nothing is known yet.
         view.update(cx, |v, cx| { v.inbox = Inbox::live(); v.reload(cx); });
@@ -5223,7 +5215,6 @@ mod tests {
             v.on_events(vec![Event::Sync(account.clone(), SyncState::Failed("connection refused".into()))], window, cx);
             assert_eq!(v.sync_state().unwrap().as_ref(), "not synced");
             assert_eq!(v.sync_error().as_deref(), Some("connection refused"));
-            assert!(v.sync_line().unwrap().ends_with("not synced: connection refused"));
             v.on_events(vec![Event::Sync(account, SyncState::Synced(0))], window, cx);
             assert_eq!(v.sync_error(), None);
         });

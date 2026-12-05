@@ -1,5 +1,5 @@
 //! Settings: accounts first, as a list that opens a page per account (name, signature,
-//! sign-in, remove), then general switches, the default task list, About and the keyboard shortcuts. Remove asks inside the
+//! sign-in, remove), then Mail, To-do, AI Agents, App, About and the keyboard shortcuts. Remove asks inside the
 //! app, not in a system dialog, and deletes the saved password and the local mail; the server
 //! keeps its mail.
 
@@ -13,7 +13,8 @@ use gpui::{div, point, prelude::*, px, relative, Animation, AnimationExt, BoxSha
 use lagom_core::account::{Account, Auth};
 use lagom_core::oauth::Provider;
 
-use crate::main_window::{button, icon, icon_button, page_header, page_title, pressable, MainWindow, OneLine, PAGE_GUTTER};
+use crate::main_window::{button, icon, icon_button, page_header, page_title, pressable, AgentChange, MainWindow, OneLine, PAGE_GUTTER};
+use lagom_core::agent::policy::Setting;
 use crate::text_input::TextInput;
 use crate::motion::spring;
 use crate::theme::{radius, size, Theme};
@@ -156,22 +157,15 @@ fn main_page(t: &Theme, d: &Data, cx: &mut Context<MainWindow>) -> Div {
             .child(stop(t, button(t, "Add account", None)).on_click(cx.listener(|this, _, window, cx| this.settings_add(window, cx)))))
         .when(d.accounts.is_empty(), |s| s.child(div().text_color(t.ink2).child("No accounts yet.")))
         .when(!d.accounts.is_empty(), |s| s.child(rows));
-    let general = div().flex().flex_col().gap(px(12.))
-        .child(section(t, "General", None))
+    // Grouped by the sidebar's own words; a group with nothing to set on this platform is left out.
+    let mail = div().flex().flex_col().gap(px(12.))
+        .child(section(t, "Mail", None))
         .child(plate(t).px(px(14.)).py(px(6.))
             .child(stop(t, toggle_row(t, "Group by conversation", d.group)).on_click(cx.listener(|this, _, _, cx| this.toggle_conversations(cx))))
             .child(stop(t, toggle_row(t, "Notifications for new mail", d.notifications)).on_click(cx.listener(|this, _, _, cx| this.toggle_notifications(cx))))
-            .child(stop(t, toggle_row(t, "Unread mail on Today", d.today_mail)).on_click(cx.listener(|this, _, _, cx| this.toggle_today_mail(cx))))
-            .children(d.updates.map(|on| stop(t, toggle_row(t, "Check for updates automatically", on)).on_click(cx.listener(move |_, _, _, cx| { #[cfg(lagom_sparkle)] crate::updates::set_automatic(!on); cx.notify(); }))))
-            .children(d.default_mail.map(|on| default_mail_row(t, on, cx)))
-            .child(stop(t, pressable(div().id("open-agents"), t, false)).debug_selector(|| "open-agents".into())
-                .flex().items_center().gap(px(8.)).min_h(px(32.)).py(px(4.)).border_t_1().border_color(t.line).cursor_pointer()
-                .on_click(cx.listener(|this, _, window, cx| this.open_agents(window, cx)))
-                .child(div().flex_1().child("AI Agents"))
-                .child(div().text_color(t.ink2).child(if d.agents.enabled { "On" } else { "Off" }))
-                .child(icon("icons/chevron-right.svg", t.ink2, 16.))));
+            .child(stop(t, toggle_row(t, "Unread mail on Today", d.today_mail)).on_click(cx.listener(|this, _, _, cx| this.toggle_today_mail(cx)))));
     let lists = (!d.task_lists.is_empty()).then(|| div().debug_selector(|| "default-task-lists".into()).flex().flex_col().gap(px(12.))
-        .child(section(t, "Default task list", Some("New tasks go here.")))
+        .child(section(t, "To-do", Some("New tasks go to the default list.")))
         .child(plate(t).p(px(4.)).children(d.task_lists.iter().map(|list| {
             let id = list.id;
             let on = d.default_list == Some(id);
@@ -183,6 +177,24 @@ fn main_page(t: &Theme, d: &Data, cx: &mut Context<MainWindow>) -> Div {
                     .id(("default-task-list", id as usize)).debug_selector(move || format!("default-task-list-{id}")))
                     .on_click(cx.listener(move |this, _, _, cx| { this.save_task(crate::main_window::TaskChange::DefaultList(id), cx); })))
         }))));
+    let sidebar = d.agents.sidebar;
+    let agents = div().flex().flex_col().gap(px(12.))
+        .child(section(t, "AI Agents", None))
+        .child(plate(t).px(px(14.)).py(px(6.))
+            .child(stop(t, pressable(div().id("open-agents"), t, false)).debug_selector(|| "open-agents".into())
+                .flex().items_center().gap(px(8.)).min_h(px(32.)).py(px(4.)).cursor_pointer()
+                .on_click(cx.listener(|this, _, window, cx| this.open_agents(window, cx)))
+                .child(div().flex_1().child("Agent access"))
+                .child(div().text_color(t.ink2).child(if d.agents.enabled { "On" } else { "Off" }))
+                .child(icon("icons/chevron-right.svg", t.ink2, 16.)))
+            .child(div().border_t_1().border_color(t.line)
+                .child(stop(t, toggle_row(t, "Show AI Agents in sidebar", sidebar))
+                    .on_click(cx.listener(move |this, _, _, cx| this.agent_change(AgentChange::Toggle(Setting::Sidebar, !sidebar), cx))))));
+    let app = (d.updates.is_some() || d.default_mail.is_some()).then(|| div().flex().flex_col().gap(px(12.))
+        .child(section(t, "App", None))
+        .child(plate(t).px(px(14.)).py(px(6.))
+            .children(d.updates.map(|on| stop(t, toggle_row(t, "Check for updates automatically", on)).on_click(cx.listener(move |_, _, _, cx| { #[cfg(lagom_sparkle)] crate::updates::set_automatic(!on); cx.notify(); }))))
+            .children(d.default_mail.map(|on| default_mail_row(t, on, d.updates.is_some(), cx)))));
     div()
         .w_full()
         .max_w(px(600.))
@@ -190,8 +202,10 @@ fn main_page(t: &Theme, d: &Data, cx: &mut Context<MainWindow>) -> Div {
         .flex_col()
         .gap(px(32.))
         .child(accounts)
-        .child(general)
+        .child(mail)
         .children(lists)
+        .child(agents)
+        .children(app)
         // About before the shortcuts: mobile has the same sections, without the last one, and ⌘/ still scrolls to the end.
         .child(about(t, cx))
         .child(shortcuts(t))
@@ -325,9 +339,10 @@ fn password_form(t: &Theme, id: &str, form: Option<&NewPassword>, cx: &mut Conte
 }
 
 /// Mail links open in lagom. There is no way back from here: another app takes over in its own settings.
-fn default_mail_row(t: &Theme, on: bool, cx: &mut Context<MainWindow>) -> Div {
+/// `below`: another row sits above it on the plate, so it draws the line between them.
+fn default_mail_row(t: &Theme, on: bool, below: bool, cx: &mut Context<MainWindow>) -> Div {
     let row = div().debug_selector(|| "default-mail".into()).flex().items_center().justify_between().gap(px(16.)).min_h(px(32.)).py(px(4.))
-        .border_t_1().border_color(t.line);
+        .when(below, |r| r.border_t_1().border_color(t.line));
     if on { return row.child("lagom is your default mail app").child(icon("icons/complete-task.svg", t.ink2, 16.)); }
     row.child("Make lagom the default mail app")
         .child(stop(t, div().id("make-default-mail").rounded(px(radius::CONTROL)).child(button(t, "Make default", None)))
@@ -335,8 +350,9 @@ fn default_mail_row(t: &Theme, on: bool, cx: &mut Context<MainWindow>) -> Div {
 }
 
 pub(crate) fn toggle_row(t: &Theme, label: &'static str, on: bool) -> Stateful<Div> {
-    div().id(label).debug_selector(move || label.into()).flex().items_center().justify_between().min_h(px(32.))
-        .child(label)
+    // The label takes the free space, so a glyph a caller adds sits right after the switch.
+    div().id(label).debug_selector(move || label.into()).flex().items_center().gap(px(8.)).min_h(px(32.))
+        .child(div().flex_1().min_w(px(0.)).child(label))
         .child(switch(t, label, on))
 }
 
