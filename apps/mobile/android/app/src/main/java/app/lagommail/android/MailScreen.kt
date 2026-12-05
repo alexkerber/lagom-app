@@ -458,6 +458,9 @@ internal class MailDates(
         }
     }
 
+    // One formatted heading per day: the list groups every loaded row on each pass.
+    private val headings = HashMap<java.time.LocalDate, String>()
+
     /** The list's group headers, desktop `date_group`: Today, Yesterday, then the date, with the year only when it differs. */
     fun group(date: java.time.Instant): String {
         val day = day(date)
@@ -465,7 +468,7 @@ internal class MailDates(
         return when {
             days <= 0L -> "Today"
             days == 1L -> "Yesterday"
-            else -> format(day, if (day.year == today.year) "EEEEdMMMM" else "EEEEdMMMMyyyy")
+            else -> headings.getOrPut(day) { format(day, if (day.year == today.year) "EEEEdMMMM" else "EEEEdMMMMyyyy") }
         }
     }
 }

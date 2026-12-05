@@ -235,11 +235,6 @@ internal class PlannerModel : ViewModel() {
         viewModelScope.launch { try { eventAnswer = createEvent(calendar, form) ?: "" } finally { savingEvent = false } }
     }
 
-    /** The day a full-screen New event opened on; null while none is open. */
-    var newEvent by mutableStateOf<LocalDate?>(null)
-    /** The open full-screen New task: Today's starts due today, To-do's undated. */
-    var newTask by mutableStateOf<NewTask?>(null)
-
     /** The stored message a task came from; null, with the reason shown, when it is gone. */
     suspend fun mail(todo: Todo): Long? {
         val core = core ?: return null
@@ -302,8 +297,6 @@ internal class PlannerModel : ViewModel() {
         fun monday(day: LocalDate): LocalDate = day.minusDays(day.dayOfWeek.value - 1L)
     }
 }
-
-internal data class NewTask(val due: LocalDate?)
 
 /** Desktop `week_label`: the day's ISO week, "Week 49". */
 internal fun weekLabel(day: LocalDate) = "Week ${day.get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR)}"

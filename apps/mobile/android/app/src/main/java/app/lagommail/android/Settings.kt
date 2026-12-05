@@ -50,7 +50,7 @@ import app.lagommail.core.MailAccount
     fun open(intent: Intent) = try { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         catch (_: ActivityNotFoundException) { failed = "No app on this phone can open this." }
     // A Surface, not a Column: it takes every touch, so nothing reaches the list underneath.
-    Surface(Modifier.fillMaxSize(), color = lagom.bg) { Column(Modifier.fillMaxSize()) {
+    Surface(Modifier.fillMaxSize().then(if (signing != null) Modifier.clearAndSetSemantics {} else Modifier), color = lagom.bg) { Column(Modifier.fillMaxSize()) {
         // Material's full-screen surface: Close at the top left; an account's page has Back there instead.
         TopBar(Modifier.statusBarsPadding(), start = 4.dp) {
             if (index >= 0) LagomIconButton("Back to Settings", R.drawable.ic_chevron_left) { open = null }

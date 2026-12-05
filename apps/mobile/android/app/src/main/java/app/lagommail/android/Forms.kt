@@ -240,10 +240,15 @@ private fun ContentResolver.attachment(uri: Uri): SendAttachment {
     }
 }
 
+/** The full-screen forms on screen; the home's page bar and sidebar step aside while any is. */
+internal val LocalOpenForms = staticCompositionLocalOf { mutableIntStateOf(0) }
+
 /** Material's full-screen dialog, as Compose: Close at the top left, the title, the primary action at the top right,
- *  then the form's rows. Back closes it too, unless [busy]. */
+ *  then the form's rows. It covers its page, which hides from TalkBack meanwhile. Back closes it too, unless [busy]. */
 @Composable internal fun FormScreen(title: String, action: String, canAct: Boolean, busy: Boolean, close: () -> Unit, act: () -> Unit,
     content: @Composable ColumnScope.() -> Unit) {
+    val forms = LocalOpenForms.current
+    DisposableEffect(forms) { forms.intValue++; onDispose { forms.intValue-- } }
     BackHandler { if (!busy) close() }
     // A Surface takes every touch, so nothing reaches the page underneath.
     Surface(Modifier.fillMaxSize(), color = lagom.bg) {

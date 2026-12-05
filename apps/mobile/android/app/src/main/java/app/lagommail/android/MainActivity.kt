@@ -374,10 +374,12 @@ class MainActivity : ComponentActivity() {
     // Add account from Today's Settings opens on Mail; when it closes, Settings and Today come back.
     LaunchedEffect(section) { if (section != AppSection.TODAY && !mailOpen) todaySettings = false }
     LaunchedEffect(mailOpen) { if (!mailOpen && todaySettings && section == AppSection.MAIL) show(AppSection.TODAY) }
-    // New event and New task are full-screen forms over the page, as Compose; Compose wins while both are open.
-    val formOpen = !mailOpen && (planner.newEvent != null || planner.newTask != null)
+    // A full-screen form (New event, New task, Signature) counts itself here; the bar and sidebar step aside, as for Compose.
+    val openForms = remember { mutableIntStateOf(0) }
+    val formOpen = openForms.intValue > 0
     // A message reads full height on a phone; its back returns to the list and the bar.
     val bar = !mailOpen && !formOpen && !(section == AppSection.MAIL && model.selectedId != null && !twoPane)
+    CompositionLocalProvider(LocalOpenForms provides openForms) {
     Scaffold(containerColor = if (sidebar) lagom.sidebar else lagom.bg,
         bottomBar = { if (!sidebar && bar) LagomBar(section, planner.unreadCount, ::choose) }) { padding ->
         Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
@@ -391,7 +393,7 @@ class MainActivity : ComponentActivity() {
             }
             // The page meets the sidebar at a straight edge and runs to the screen's edges, as desktop and iPad.
             Box(Modifier.weight(1f).fillMaxHeight().background(lagom.bg)) {
-                Box(if (formOpen) Modifier.clearAndSetSemantics {} else Modifier) { when (section) {
+                when (section) {
                     // Today's title opens Settings too. Settings covers
                     // Today instead of replacing it, so Back finds Today where it was.
                     AppSection.TODAY -> Box(Modifier.fillMaxSize()) {
@@ -407,13 +409,10 @@ class MainActivity : ComponentActivity() {
                     // The tablet layouts' breakpoint: a phone, also in landscape, keeps the one-day grid.
                     AppSection.CALENDAR -> CalendarScreen(planner, model, grid = twoPane)
                     AppSection.TODO -> TodoScreen(planner, model)
-                } }
-                if (formOpen) {
-                    planner.newEvent?.let { day -> NewEventScreen(planner, day) { planner.newEvent = null } }
-                    planner.newTask?.let { start -> NewTaskScreen(planner, start) { planner.newTask = null } }
                 }
             }
         }
+    }
     }
 }
 

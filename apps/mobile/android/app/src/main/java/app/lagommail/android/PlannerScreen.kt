@@ -212,11 +212,12 @@ private fun AgendaItem.webLink(): String? = joinUrl?.takeIf { it.startsWith("htt
 
 /** The calm Today page, as iOS `TodayView`: schedule, what is due, and a short look at unread mail. */
 @Composable internal fun TodayScreen(planner: PlannerModel, model: MailModel, openSettings: (() -> Unit)? = null, openMail: (Long?) -> Unit) {
+    var newTask by rememberSaveable { mutableStateOf(false) }
     val now = nowSeconds()
     val words = DateWords()
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().then(if (newTask) Modifier.clearAndSetSemantics {} else Modifier)) {
         PageTitle(AppSection.TODAY.title) {
-            LagomIconButton("New task", R.drawable.ic_new_task, enabled = planner.lists.isNotEmpty()) { planner.newTask = NewTask(LocalDate.now()) }
+            LagomIconButton("New task", R.drawable.ic_new_task, enabled = planner.lists.isNotEmpty()) { newTask = true }
             openSettings?.let { LagomIconButton("Settings", R.drawable.ic_settings, onClick = it) }
         }
         Refreshable(planner, { planner.reload() }, Modifier.weight(1f)) {
@@ -255,7 +256,7 @@ private fun AgendaItem.webLink(): String? = joinUrl?.takeIf { it.startsWith("htt
                             planner.perform { planner.toggle(todo, TICK_MILLIS) }
                         }
                     }
-                    AddRow("New task", enabled = planner.lists.isNotEmpty()) { planner.newTask = NewTask(LocalDate.now()) }
+                    AddRow("New task", enabled = planner.lists.isNotEmpty()) { newTask = true }
                 }
                 Column {
                     MonoLabel("Mail", Modifier.padding(bottom = 8.dp))
@@ -274,6 +275,7 @@ private fun AgendaItem.webLink(): String? = joinUrl?.takeIf { it.startsWith("htt
             }
         }
     }
+    if (newTask) NewTaskScreen(planner, LocalDate.now()) { newTask = false }
 }
 
 /** iOS `accountAccent`: an event's account colour once there are several accounts, else the accent. */
@@ -396,6 +398,7 @@ private const val NEW_LIST = Long.MIN_VALUE
  *  in place, with due chips above the keyboard. Enter adds and keeps the field open for the next task; Close or Back
  *  keeps what was typed. The bar's New task, as every page's create action, opens the full-screen form. */
 @Composable internal fun TodoScreen(planner: PlannerModel, model: MailModel) {
+    var newTask by rememberSaveable { mutableStateOf(false) }
     // The list the field is open in, NEW_LIST, or null.
     var adding by rememberSaveable { mutableStateOf<Long?>(null) }
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -457,9 +460,9 @@ private const val NEW_LIST = Long.MIN_VALUE
         } else SwipeTodoRow(planner, todo, words, modifier) { edit(todo) }
     }
     BackHandler(enabled = adding != null || editing != null) { commit() }
-    Column(Modifier.fillMaxSize().imePadding()) {
+    Column(Modifier.fillMaxSize().imePadding().then(if (newTask) Modifier.clearAndSetSemantics {} else Modifier)) {
         PageTitle(AppSection.TODO.title) {
-            LagomIconButton("New task", R.drawable.ic_new_task, enabled = planner.lists.isNotEmpty()) { commit(); planner.newTask = NewTask(null) }
+            LagomIconButton("New task", R.drawable.ic_new_task, enabled = planner.lists.isNotEmpty()) { commit(); newTask = true }
         }
         // Calendar granted but Google Tasks declined or taken back: as the Mac's To-do, ask here.
         CalendarAccessButtons(planner, model, planner.tasksAccess, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), tasks = true)
@@ -517,6 +520,7 @@ private const val NEW_LIST = Long.MIN_VALUE
         }
         if (editing != null || (adding != null && adding != NEW_LIST)) DueBar(due, { dueDay = it?.toEpochDay() }, { picking = true }) { commit() }
     }
+    if (newTask) NewTaskScreen(planner, null) { newTask = false }
     if (picking) {
         // The picker counts in UTC midnights.
         val today = LocalDate.now().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
@@ -648,11 +652,11 @@ private const val NEW_LIST = Long.MIN_VALUE
 
 /** iOS `NewTaskView` as a full-screen form: a title, the list when there are several, and an optional due date. */
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun NewTaskScreen(planner: PlannerModel, start: NewTask, close: () -> Unit) {
+@Composable private fun NewTaskScreen(planner: PlannerModel, startDue: LocalDate?, close: () -> Unit) {
     var title by rememberSaveable { mutableStateOf("") }
     var list by rememberSaveable { mutableStateOf(planner.defaultList) }
     // As an epoch day, which saved state can hold.
-    var dueDay by rememberSaveable { mutableStateOf(start.due?.toEpochDay()) }
+    var dueDay by rememberSaveable { mutableStateOf(startDue?.toEpochDay()) }
     val due = dueDay?.let(LocalDate::ofEpochDay)
     var saving by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
@@ -748,12 +752,13 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
     val days = if (oneDay) listOf(selected) else week
     val byDay = planner.week.groupBy { it.day }
     var shown by remember { mutableStateOf<AgendaItem?>(null) }
+    var creating by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     // 16 dp as Today and To-do, on phones and tablets alike.
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).then(if (creating != null) Modifier.clearAndSetSemantics {} else Modifier)) {
         WeekHeader(planner, if (oneDay) selected else planner.weekStart.plusDays(3),
             newEvent = {
                 planner.eventAnswer = null
-                planner.newEvent = if (oneDay) selected else calendarDay(planner.weekStart, LocalDate.now())
+                creating = if (oneDay) selected else calendarDay(planner.weekStart, LocalDate.now())
             }.takeIf { planner.eventCalendars.isNotEmpty() }) {
             selected = LocalDate.now()
             planner.perform { planner.showWeek(0) }
@@ -805,6 +810,7 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
         }
     }
     shown?.let { EventDetails(planner, model, it) { shown = null } }
+    creating?.let { NewEventScreen(planner, it) { creating = null } }
 }
 
 /** The selected day's month on phones, the week's Thursday on tablets, its ISO week under it, and the week buttons. */
@@ -832,7 +838,7 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
 /** Desktop `new_event_sheet` as Material's full-screen form: the same fields, words and defaults, with the system's
  *  date and time pickers. */
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun NewEventScreen(planner: PlannerModel, day: LocalDate, close: () -> Unit) {
+@Composable private fun NewEventScreen(planner: PlannerModel, day: LocalDate, close: () -> Unit) {
     val defaults = remember(day) { newEventTimes(day, LocalDateTime.now()) }
     var title by rememberSaveable { mutableStateOf("") }
     var start by rememberSaveable { mutableStateOf(defaults.first) }
