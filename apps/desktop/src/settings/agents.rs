@@ -206,7 +206,7 @@ impl Agents {
                 entry(90, "3f9a1c0b77de", "personal", "action.archive", "ok"),
                 entry(240, "3f9a1c0b77de", "personal", "thread", "ok"),
                 entry(260, "3f9a1c0b77de", "work", "search", "not_found:outside_scope"),
-                entry(300, "3f9a1c0b77de", "personal", "search", "ok"),
+                entry(300, "3f9a1c0b77de", "personal", "action.unsnooze", "ok"),
                 entry(3600, "8c21d0e4a913", "personal", "events", "ok"),
             ],
             ..Self::new()
