@@ -187,6 +187,7 @@ Defaults in the code until the maintainer decides (Figma "Lagom · Folders", fra
 
 - [ ] Site: when the Mac app is live in the Mac App Store, add a "macOS · Mac App Store" button beside the .dmg button; keep both. Add a Google Play button when Android is live.
 - [ ] Desktop layout pass: the same place for page titles, primary actions, close buttons, side panels and keyboard hints on every page, so people find things. Audit first, then fixes on macOS, Windows and Linux.
+  - [x] Page chrome: one page header (title, subtitle, actions) on Today, Mail, Calendar, To-do, Settings and Drafts; the create action at its right end (New task, New event) and New message beside Search; one hint bar on Mail, Calendar, To-do and Today; the header stays on the window controls' row with the sidebar full, compact or hidden, with Search kept when hidden; one 24 pt gutter; Settings left-aligned; a tighter gap under Today's top block.
 - [ ] After the desktop pass: the same layout and polish pass on iOS and Android.
 - [x] Mail list: day headings ("Today", "Yesterday", then the date) between rows on desktop.
   - Verified: GPUI tests (headings at day changes, j/k land on mail rows) and demo screenshots on macOS. Not verified: Windows and Linux by hand, live mail.
