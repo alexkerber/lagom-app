@@ -185,6 +185,7 @@ Defaults in the code until the maintainer decides (Figma "Lagom · Folders", fra
 
 ## Product line
 
+- [ ] Site: when the Mac app is live in the Mac App Store, add a "macOS · Mac App Store" button beside the .dmg button; keep both. Add a Google Play button when Android is live.
 - [ ] Desktop layout pass: the same place for page titles, primary actions, close buttons, side panels and keyboard hints on every page, so people find things. Audit first, then fixes on macOS, Windows and Linux.
 - [ ] After the desktop pass: the same layout and polish pass on iOS and Android.
 - [ ] Mail list: day headings ("Today", "Yesterday", then the date) between rows on desktop.
