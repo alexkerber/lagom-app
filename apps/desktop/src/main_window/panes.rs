@@ -178,7 +178,10 @@ impl Panes {
         };
         let list =
             bounded(self.list, 420., LIST_MIN, LIST_MAX).min((available - sidebar).max(LIST_MIN));
-        (sidebar, list)
+        // Beside the rail or with no sidebar the list header starts after the window controls: widen the list by
+        // that much while the reading pane keeps its minimum.
+        let controls = (super::rail::controls_end(self.sidebar_hidden) - sidebar - super::PAGE_GUTTER).max(0.);
+        (sidebar, list.max((LIST_MIN + controls).min(available - sidebar)))
     }
 
     pub fn resize_sidebar(&mut self, width: f32, viewport: f32) {
@@ -373,13 +376,30 @@ mod tests {
     }
 
     #[test]
+    fn list_makes_room_for_the_window_controls_beside_the_rail_or_no_sidebar() {
+        let mut panes = Panes::new(1440.);
+        panes.resize_list(280., 1440.);
+        for (rail, hidden) in [(true, false), (false, true)] {
+            panes.sidebar_rail = rail;
+            panes.sidebar_hidden = hidden;
+            let (sidebar, list) = panes.fit(1440.);
+            let lead = (super::super::rail::controls_end(hidden) - sidebar).max(super::super::PAGE_GUTTER);
+            assert_eq!(list, LIST_MIN + lead - super::super::PAGE_GUTTER);
+            // At the smallest window the reading pane keeps its minimum before the list grows.
+            assert_eq!(panes.fit(720.).1, LIST_MIN);
+        }
+    }
+
+    #[test]
     fn collapse_and_show_preserve_sidebar_width() {
         let mut panes = Panes::new(1440.);
         // Dragged narrow, the sidebar becomes the rail; narrower still, it hides.
         panes.resize_sidebar(119., 1440.);
         assert_eq!((panes.fit(1440.), panes.sidebar_rail, panes.sidebar_hidden), ((RAIL_W, 420.), true, false));
         panes.resize_sidebar(RAIL_W / 2. - 1., 1440.);
-        assert_eq!((panes.fit(1440.), panes.sidebar_hidden), ((0., 420.), true));
+        // With no sidebar the list header starts after the window controls; the list widens to keep its room.
+        let hidden_list = 420f32.max(LIST_MIN + super::super::rail::controls_end(true) - super::super::PAGE_GUTTER);
+        assert_eq!((panes.fit(1440.), panes.sidebar_hidden), ((0., hidden_list), true));
         assert_eq!(panes.sidebar, 220.);
         panes.sidebar_hidden = false;
         panes.sidebar_rail = false;

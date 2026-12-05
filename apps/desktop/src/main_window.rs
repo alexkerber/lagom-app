@@ -121,8 +121,16 @@ const LIST_PAD: f32 = 6.;
 const SIDEBAR_ROW: f32 = 28.;
 /// The Folders group fits its heading (28 px button + 6 px) and six rows, so "N more" is never cut; more rows scroll.
 const FOLDERS_MAX: f32 = 34. + 6. * (SIDEBAR_ROW + 2.);
-/// The list and reading pane headers, a macOS toolbar's height.
+/// Every page header and the reading pane's toolbar, a macOS toolbar's height.
 const HEADER_H: f32 = 52.;
+/// The left and right margin of every page: titles, row content and the hint bar start on it.
+pub(crate) const PAGE_GUTTER: f32 = 24.;
+/// The hint bar at the foot of a page.
+const HINT_H: f32 = 32.;
+/// Mail rows pad their content by 10; the list's side inset puts that content on the gutter.
+const LIST_INSET: f32 = PAGE_GUTTER - 10.;
+/// Toolbar buttons pad their label by 12; the first one's drawing starts on the gutter, its hover plate past it.
+const TOOLBAR_LEAD: f32 = PAGE_GUTTER - 12.;
 /// Compact windows scroll the sidebar groups beneath the title-bar row.
 pub const MIN_WINDOW: (f32, f32) = (720., 600.);
 
@@ -395,6 +403,8 @@ pub struct MainWindow {
     mailbox_popover: bool,
     /// The sidebar's drawn width this frame; it narrows while the sidebar slides.
     sidebar_shown_w: f32,
+    /// Where page headers start this frame: the gutter, or after the window controls when the sidebar does not cover them.
+    header_lead: f32,
     scroll: ScrollHandle,
     // (list offset when the trackpad gesture started, hold it): a sideways swipe and its momentum
     // keep the list where it was, including the drift before the direction locked.
@@ -541,6 +551,7 @@ impl MainWindow {
             sidebar_slide: None,
             mailbox_popover: false,
             sidebar_shown_w: 0.,
+            header_lead: PAGE_GUTTER,
             scroll: ScrollHandle::new(),
             scroll_hold: (Pixels::ZERO, false),
             glide: None,
@@ -1643,9 +1654,41 @@ pub(crate) fn pressable(el: Stateful<Div>, t: &Theme, selected: bool) -> Statefu
 
 /// A push button. `fill`: the colour of a primary button; `None` is a borderless one that fills on hover. Shortcuts
 /// live in the menus and the command palette, not on the button.
-/// The title row every page starts with, as on iOS and Android: Calendar's month, at the height of its buttons.
-pub(crate) fn page_title(text: &'static str) -> Div {
-    div().min_h(px(30.)).flex().items_center().font_family(font::DISPLAY).font_weight(FontWeight::BOLD).text_size(px(size::SUBJECT)).child(text)
+/// The title a page header shows, as on iOS and Android: Calendar's month, at the height of its buttons.
+pub(crate) fn page_title(text: impl Into<SharedString>) -> Div {
+    div().min_h(px(30.)).flex().items_center().font_family(font::DISPLAY).font_weight(FontWeight::BOLD).text_size(px(size::SUBJECT)).child(text.into())
+}
+
+/// The header every page starts with: the title at the left gutter, an optional quiet line under it, and the
+/// page's actions, added with `.child`, at the right end. `lead` clears the window controls when the sidebar
+/// does not cover them (`MainWindow::header_lead`).
+pub(crate) fn page_header(lead: f32, title: impl IntoElement, subtitle: Option<AnyElement>) -> Div {
+    div().debug_selector(|| "page-header".into()).h(px(HEADER_H)).flex_shrink_0().flex().items_center().gap(px(8.))
+        .pl(px(lead)).pr(px(PAGE_GUTTER))
+        .child(div().debug_selector(|| "page-title".into()).flex_1().min_w(px(0.)).flex().flex_col().child(title).children(subtitle))
+}
+
+/// The keys a page answers to, bottom left on the gutter: "J K select · E done". Keys follow the platform.
+pub(crate) fn hint_bar(t: &Theme, hints: &[(&[&str], &str)]) -> Div {
+    let text = hints.iter()
+        .map(|(keys, action)| format!("{} {action}", keys.iter().map(|k| crate::shortcuts::label(k)).collect::<Vec<_>>().join(" ")))
+        .collect::<Vec<_>>().join(" · ");
+    div().debug_selector(|| "hint-bar".into()).h(px(HINT_H)).flex_shrink_0().px(px(PAGE_GUTTER)).flex().items_center()
+        .child(mono(text, t.ink2).font_family(font::MONO).one_line())
+}
+
+/// New message from any page, beside Search: in the sidebar's title row and the hidden sidebar's row (the rail has its own).
+/// It opens the sheet as the palette's New message does; the C key only works on Mail, so the tip names none.
+fn new_message_button(t: &Theme, cx: &mut Context<MainWindow>) -> Stateful<Div> {
+    icon_button(t, "new-message", "icons/new-message.svg", "New message")
+        .on_click(cx.listener(|this, _, window, cx| this.new_message(window, cx)))
+}
+
+impl MainWindow {
+    /// The New message buttons. Not over the event editor: closing the sheet would take its focus.
+    pub(super) fn new_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !(matches!(self.page, Page::Calendar) && self.week.editor.is_some()) { self.open_compose(false, window, cx); }
+    }
 }
 
 pub(crate) fn button(t: &Theme, label: &'static str, fill: Option<Rgba>) -> Stateful<Div> {
@@ -1920,10 +1963,13 @@ impl MainWindow {
             // Elsewhere the same row tops the sidebar. The sidebar button floats above it (`sidebar_button`).
             .pt(px(if cfg!(target_os = "macos") { 11. } else { 12. }))
             // No tab stop: Tab would leave Compose's field cycle. ⌘K and the menu are the keyboard route.
-            .child(div().flex().flex_shrink_0().justify_end()
+            // No gap, and 2 pt into the sidebar's padding: at the narrowest sidebar (180) the two buttons then just
+            // clear the sidebar button on macOS (x 114).
+            .child(div().flex().flex_shrink_0().justify_end().mr(px(-2.))
                 .child(icon_button(t, "search", "icons/search.svg", crate::shortcuts::tip("Search", "secondary-k"))
                     // The same action as ⌘K and the menu, so all three open it on the same pages.
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx))))
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx)))
+                .child(new_message_button(t, cx)))
             .child(div().id("sidebar-content").flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&self.sidebar_scroll).flex().flex_col().gap(px(20.))
                 .child(div()
                     .flex()
@@ -2144,8 +2190,8 @@ impl MainWindow {
                 let fill = div()
                     .absolute()
                     .top(px(fill_y))
-                    .left(px(LIST_PAD))
-                    .right(px(LIST_PAD))
+                    .left(px(LIST_INSET))
+                    .right(px(LIST_INSET))
                     .h(px(ROW_H))
                     .rounded(px(radius::CONTROL))
                     .bg(sel_bg);
@@ -2290,8 +2336,8 @@ impl MainWindow {
                     div()
                         .absolute()
                         .top(px(y))
-                        .left(px(LIST_PAD))
-                        .right(px(LIST_PAD))
+                        .left(px(LIST_INSET))
+                        .right(px(LIST_INSET))
                         .h(px(ROW_H))
                         .overflow_hidden()
                         .child(fill)
@@ -2343,35 +2389,20 @@ impl MainWindow {
             .border_r_1()
             .border_color(t.line)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    .debug_selector(|| "list-header".into())
+                page_header(self.header_lead, page_title(self.list_title()).one_line(), Some(div().id("sync-status").flex().items_center().gap(px(6.))
+                        // Synced is the quiet default: the cloud shows only while it syncs or fails.
+                        .when(self.sync_icon() != "icons/cloud-synced.svg", |d| d.child(icon(self.sync_icon(), t.ink2, 16.)))
+                        .child(roll(mono(subtitle, t.ink2).one_line(), format!("left-{left}")))
+                        // A failed sync says why on hover and tries again on click.
+                        .when_some(self.sync_error(), |d, error| {
+                            let theme = *t;
+                            let tip: SharedString = format!("{}. Click to try again.", error.trim_end_matches('.')).into();
+                            d.cursor_pointer()
+                                .tooltip(move |_, cx| cx.new(|_| Tip(theme, tip.clone())).into())
+                                .on_click(cx.listener(|this, _, _, cx| { this.sync_now(); cx.notify(); }))
+                        }).into_any_element()))
                     .h(px(self.list_header_height()))
                     .when(self.confirm_empty_trash, |d| d.flex_col().items_start().py(px(8.)))
-                    .flex_shrink_0()
-                    .px(px(16.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_w(px(0.))
-                            .child(div().font_family(font::DISPLAY).font_weight(FontWeight::BOLD).one_line().child(self.list_title()))
-                            .child(div().id("sync-status").flex().items_center().gap(px(6.))
-                                // Synced is the quiet default: the cloud shows only while it syncs or fails.
-                                .when(self.sync_icon() != "icons/cloud-synced.svg", |d| d.child(icon(self.sync_icon(), t.ink2, 16.)))
-                                .child(roll(mono(subtitle, t.ink2).one_line(), format!("left-{left}")))
-                                // A failed sync says why on hover and tries again on click.
-                                .when_some(self.sync_error(), |d, error| {
-                                    let theme = *t;
-                                    let tip: SharedString = format!("{}. Click to try again.", error.trim_end_matches('.')).into();
-                                    d.cursor_pointer()
-                                        .tooltip(move |_, cx| cx.new(|_| Tip(theme, tip.clone())).into())
-                                        .on_click(cx.listener(|this, _, _, cx| { this.sync_now(); cx.notify(); }))
-                                })),
-                    )
                     .child(if self.inbox.open_kind() == Some(Kind::Trash) {
                         let controls = div().flex().gap(px(8.));
                         if self.emptying_trash() {
@@ -2397,7 +2428,8 @@ impl MainWindow {
                         .track_scroll(&self.scroll)
                         .flex()
                         .flex_col()
-                        .p(px(LIST_PAD))
+                        .py(px(LIST_PAD))
+                        .px(px(LIST_INSET))
                         .on_scroll_wheel(cx.listener(|this, e, _, cx| this.on_scroll(e, cx)))
                         .children(rows);
                     // A sideways swipe must never scroll the list vertically by its x delta.
@@ -2405,6 +2437,9 @@ impl MainWindow {
                     list
                 },
             )
+            // The modifier chip takes the hint bar's place while it shows.
+            .child(hint_bar(t, &[(&["j", "k"], "select"), (&["e"], "done"), (&["l"], "later"), (&["r"], "reply")])
+                .when(self.hints.visible, |d| d.opacity(0.)))
             .when(self.hints.visible, |d| d.child(self.hint_chip()))
     }
 
@@ -2470,7 +2505,7 @@ impl MainWindow {
             .child(
                 toolbar()
                     .flex_wrap().h_auto().min_h(px(HEADER_H)).py(px(8.))
-                    .px(px(16.))
+                    .pl(px(TOOLBAR_LEAD)).pr(px(PAGE_GUTTER))
                     // Reply, Later, More and Done, in the same order as iOS and Android.
                     .child(polish::shortcut_button(t, "Reply", None, self.hints.visible).on_click(cx.listener(|this, _, window, cx| this.open_compose(true, window, cx))))
                     .when(!trash, |d| d.child(
@@ -2800,8 +2835,6 @@ impl Render for MainWindow {
             (false, true) => ((self.sidebar_w - drawn) / (self.sidebar_w - RAIL_W)).clamp(0., 1.),
             (false, false) => 1.,
         };
-        // How much the full sidebar shows. Rail and hidden keep a title row for the window controls and the sidebar button.
-        let full_part = (1. - rail_part) * if hiding { drawn / content_w } else { 1. };
         let rail_at_rest = slide.is_none() && self.panes.sidebar_rail && !self.panes.sidebar_hidden;
         if self.mailbox_popover && !(rail_at_rest && matches!(self.page, Page::Mail | Page::Drafts)) { self.mailbox_popover = false; }
         self.web_frame(window, cx);
@@ -2809,18 +2842,14 @@ impl Render for MainWindow {
         crate::rich::release(window, cx);
         let welcome = self.welcome();
         self.sidebar_shown_w = if welcome { 0. } else { drawn };
-        // macOS: with the sidebar gone, the panel clears the traffic lights.
-        let panel_top = if welcome { 36. } else { 8. + (rail::TITLE_ROW - 8.) * (1. - full_part) };
-        // How much the rail frame shows, 0 to 1: title row and rail in the sidebar colour, the content an inset panel
-        // with a rounded corner. The full sidebar keeps its straight edge.
-        let frame = if welcome { 0. } else { rail_part * if hiding { drawn / content_w } else { 1. } };
-        let edge = 8. * (1. - frame);
-        let chrome = {
-            let side = if t.dark { gpui::rgb(crate::theme::SIDEBAR_DARK) } else { gpui::rgb(crate::theme::SIDEBAR_LIGHT) };
-            let mix = |a: f32, b: f32| a + (b - a) * frame;
-            gpui::Rgba { r: mix(t.bg.r, side.r), g: mix(t.bg.g, side.g), b: mix(t.bg.b, side.b), a: 1. }
-        };
-        let list_height = (f32::from(window.viewport_size().height) - panel_top - edge - 2. - self.list_header_height()).max(0.);
+        // The page header shares the window controls' row in every sidebar state, so it never moves.
+        // Beside the rail or with no sidebar, it starts after the controls instead (`header_lead`).
+        self.header_lead = if welcome { PAGE_GUTTER } else { (rail::controls_end(self.panes.sidebar_hidden) - drawn).max(PAGE_GUTTER) };
+        // Add Account has no page header: its Back button starts below the controls when they reach into the page.
+        let below_controls = matches!(self.page, Page::AddAccount(_)) && self.header_lead > PAGE_GUTTER;
+        let panel_top = if welcome { 36. } else if below_controls { rail::TITLE_ROW } else { 8. };
+        let edge = 8.;
+        let list_height = (f32::from(window.viewport_size().height) - panel_top - edge - 2. - self.list_header_height() - HINT_H).max(0.);
         let title = match &self.page {
             Page::Mail => self.list_title(),
             Page::Drafts => "Drafts".into(),
@@ -2872,6 +2901,7 @@ impl Render for MainWindow {
                     password: self.new_password.as_ref(),
                     scroll: &self.settings_scroll,
                     agents: &self.agents,
+                    lead: self.header_lead,
                 }, cx)
             }
             // Undo from the empty screen brings the list back. An empty folder keeps its header.
@@ -2987,7 +3017,7 @@ impl Render for MainWindow {
             .when(!welcome && drawn > 0., |d| {
                 // The sidebar keeps its width and slides under a clip, so no row reflows.
                 let frost = if t.dark { gpui::rgb(crate::theme::SIDEBAR_DARK) } else { gpui::rgb(crate::theme::SIDEBAR_LIGHT) };
-                // The rail starts below the title row, as the panel does.
+                // The rail starts below the title row, which holds the window controls.
                 let clip = div().relative().flex_1().min_h(px(0.)).flex().overflow_hidden().child(self.glass.background(frost, rail_part));
                 let clip = if hiding {
                     let content = if wide { self.sidebar(cx) } else { self.rail(viewport_h, cx) };
@@ -2997,12 +3027,13 @@ impl Render for MainWindow {
                         .when(rail_part > 0., |d| d.child(div().absolute().top_0().left_0().h_full().opacity(rail_part).child(self.rail(viewport_h, cx))))
                 };
                 d.child(div().w(px(drawn)).h_full().flex_shrink_0().flex().flex_col()
-                    // The title row above the rail is the frame colour, as beside it; the window itself is transparent.
-                    .child(div().h(px(rail::TITLE_ROW * rail_part)).flex_shrink_0().bg(chrome)).child(clip))
+                    // The title row above the rail is the page colour: the page header continues across it to the
+                    // window controls. The window itself is transparent.
+                    .child(div().h(px(rail::TITLE_ROW * rail_part)).flex_shrink_0().bg(t.bg)).child(clip))
             })
             .child(
-                // The content meets the full sidebar at a straight edge; beside the rail it is an inset panel in the frame.
-                div().flex_1().min_w(px(0.)).h_full().flex().bg(chrome).child(div()
+                // The content meets the sidebar or the rail at a straight edge.
+                div().flex_1().min_w(px(0.)).h_full().flex().bg(t.bg).child(div()
                     .flex_1()
                     .min_w(px(0.))
                     .flex()
@@ -3011,7 +3042,6 @@ impl Render for MainWindow {
                     .mr(px(edge))
                     .when(welcome, |d| d.ml(px(8.)))
                     .bg(t.bg)
-                    .rounded_tl(px(radius::PANEL * frame))
                     .overflow_hidden()
                     .relative()
                     .child(panel)
@@ -3022,6 +3052,8 @@ impl Render for MainWindow {
             .when(!welcome && slide.is_none() && drawn > 0., |d| d.child(self.divider(Divider::Sidebar, self.sidebar_w - 3., cx)))
             // One place in every state, so the way back never moves.
             .when(!welcome, |d| d.child(self.sidebar_button()))
+            // With no sidebar, Search and New message stay on screen beside the sidebar button.
+            .when(!welcome && self.panes.sidebar_hidden && drawn == 0., |d| d.child(self.hidden_row(cx)))
             // A click anywhere outside the rail's popover closes it, and does nothing else.
             .when(self.mailbox_popover, |d| d.child(div().id("mailbox-popover-backdrop").absolute().inset_0().occlude()
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| { this.mailbox_popover = false; cx.notify(); }))))
@@ -4910,9 +4942,12 @@ mod dispatch {
         let (view, cx) = open(cx);
         frame(cx);
         let search = cx.debug_bounds("search").unwrap();
-        // The traffic lights' row is y 11..39 (centre 25); the icon ends at the sidebar's right padding.
+        let new = cx.debug_bounds("new-message").unwrap();
+        // The traffic lights' row is y 11..39 (centre 25); New message ends at the sidebar's right padding, Search beside it.
         let sidebar = view.read_with(cx, |v, _| v.sidebar_w);
-        assert_eq!((f32::from(search.center().y), f32::from(search.right())), (if cfg!(target_os = "macos") { 25. } else { 26. }, sidebar - 12.));
+        let row = if cfg!(target_os = "macos") { 25. } else { 26. };
+        assert_eq!((f32::from(new.center().y), f32::from(new.right())), (row, sidebar - 10.));
+        assert_eq!((f32::from(search.center().y), search.right()), (row, new.left()));
         cx.simulate_click(search.center(), Default::default());
         assert_eq!(view.read_with(cx, |v, cx| v.palette.as_ref().map(|p| p.read(cx).query(cx))).as_deref(), Some(""));
     }

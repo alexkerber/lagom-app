@@ -118,7 +118,8 @@ impl MainWindow {
             this.open_box(None, cx);
             window.focus(&this.focus);
         };
-        div().mb(px(48.)).flex().flex_col().items_start()
+        // 32 to the sections below, so the block reads as the page's top and not as a section of its own.
+        div().mb(px(32.)).flex().flex_col().items_start()
             .child(label(&t, now.format(TODAY_DATE).to_string()))
             .child(div().mt(px(16.)).font_family(font::DISPLAY).font_weight(FontWeight::EXTRA_BOLD).text_size(px(size::HERO))
                 .tracking(crate::theme::face::DISPLAY_TRACKING).line_height(relative(1.05)).child(greeting))
@@ -142,16 +143,16 @@ impl MainWindow {
         let has_calendar = (self.demo && self.live.is_none()) || self.today.calendar_accounts.iter().any(|(_, allowed)| *allowed);
         let schedule = events > 0 || !has_calendar;
         div().flex_1().min_w(px(0.)).flex().flex_col()
-            .child(div().px(px(24.)).pt(px(24.)).child(page_title("Today")))
+            .child(page_header(self.header_lead, page_title("Today"), None).children(self.new_task_button(false, cx)))
             .child(div().id("today-groups").debug_selector(|| "today-groups".into()).flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&self.today.scroll)
                 .child(// A block, not a flex column: inside a column, taffy sized task titles to their shortest sibling and cut them.
-                    div().w_full().px(px(24.)).pt(px(16.)).pb(px(48.))
+                    div().w_full().px(px(PAGE_GUTTER)).pt(px(16.)).pb(px(48.))
                     .child(self.today_top(now, cx))
                     .child(div().flex().gap(px(48.)).when(stacked || !schedule, |d| d.flex_col())
                         .when(schedule, |d| d.child(div().min_w(px(0.)).when(!stacked, |d| d.flex_1()).child(self.agenda_view(cx))))
                         .child(div().min_w(px(0.)).when(!stacked && schedule, |d| d.flex_1()).child(self.home_tasks(cx))))
                     .when(self.panes.today_mail, |d| d.child(self.home_mail(cx)))))
-            .children(self.task_hint(window).map(|hint| div().px(px(48.)).pb(px(16.)).child(hint)))
+            .child(self.task_hint(window))
     }
 }
 
@@ -169,7 +170,8 @@ impl MainWindow {
             .children(self.today.mail.iter().enumerate().map(|(ix, mail)| {
                 let (from, subject, mail) = (mail.from.clone(), mail.subject.clone(), mail.clone());
                 pressable(div().id(("home-mail", ix)), &t, false).debug_selector(move || format!("home-mail-{ix}"))
-                    .flex().items_center().gap(px(10.)).min_h(px(36.)).px(px(4.)).rounded(px(radius::KEY))
+                    // The hover plate reaches past the gutter; the dot sits on it.
+                    .flex().items_center().gap(px(10.)).min_h(px(36.)).px(px(8.)).mx(px(-8.)).rounded(px(radius::KEY))
                     .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(t.accent))
                     .child(div().flex_shrink_0().max_w(px(240.)).one_line().font_weight(FontWeight::SEMIBOLD).text_color(t.ink).child(from))
                     .child(div().flex_1().min_w(px(0.)).one_line().text_color(t.ink2).child(subject))

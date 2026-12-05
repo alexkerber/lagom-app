@@ -403,14 +403,29 @@ impl MainWindow {
         cx.notify();
     }
 
-    pub(super) fn task_hint(&self, window: &Window) -> Option<Div> {
-        (self.today.focused && self.today.selected.is_some() && self.today.editor.is_none() && self.focus.is_focused(window))
-            .then(|| mono(format!("↑ ↓ select · Space complete · {} rename · {} {} reorder", crate::shortcuts::label("enter"), crate::shortcuts::label("alt-up"), crate::shortcuts::label("alt-down")), self.theme.ink2).debug_selector(|| "task-hint".into()))
+    /// Today's and To-do's hint bar: how to start, and what a selected task answers to.
+    pub(super) fn task_hint(&self, window: &Window) -> Div {
+        // While a title is edited the keys type into it: no hints.
+        if self.today.editor.is_some() { return hint_bar(&self.theme, &[]); }
+        if self.today.focused && self.today.selected.is_some() && self.today.editor.is_none() && self.focus.is_focused(window) {
+            hint_bar(&self.theme, &[(&["up", "down"], "select"), (&["space"], "complete"), (&["enter"], "rename"), (&["alt-up", "alt-down"], "reorder")])
+                .debug_selector(|| "task-hint".into())
+        } else {
+            hint_bar(&self.theme, &[(&["t"], "new task"), (&["up", "down"], "select")])
+        }
+    }
+
+    /// The page's create action at the right end of Today's and To-do's header; the inline rows stay a second way in.
+    /// None with no list to add to. Neutral on Today, where Open Inbox is the page's one accent.
+    pub(super) fn new_task_button(&self, accent: bool, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        self.today.default.is_some().then(|| button(&self.theme, "New task", accent.then_some(self.theme.accent))
+            .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx))))
     }
 
     pub(super) fn add_task_row(&self, list: Option<i64>, home: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = self.theme;
-        let row = div().id(("add-task", list.unwrap_or(0) as usize)).min_h(px(36.)).px(px(8.)).flex().items_center().gap(px(10.));
+        // Rows pad 8 inside a hover plate that reaches 8 past the gutter, so their content starts on it.
+        let row = div().id(("add-task", list.unwrap_or(0) as usize)).min_h(px(36.)).px(px(8.)).mx(px(-8.)).flex().items_center().gap(px(10.));
         if let Some(input) = list.and_then(|id| self.task_input(Edit::Add(id))) { return row.child(div().flex_1().child(input)); }
         pressable(row, &t, false).debug_selector(move || if home { "new-task".into() } else { format!("add-task-{}", list.unwrap_or(0)) })
             .rounded(px(radius::CONTROL)).text_color(t.ink2)
@@ -432,7 +447,7 @@ impl MainWindow {
         let (height, subject_missing) = if subject.is_some() { (52., false) } else { (40., true) };
         let row = pressable(div().id(("task", id as usize)), &t, selected).group("task-row")
             .debug_selector(move || format!("task-{id}")).flex().flex_shrink_0().items_center().gap(px(10.))
-            .h(px(height)).px(px(8.)).rounded(px(radius::CONTROL)).when(selected, |d| d.bg(t.sel))
+            .h(px(height)).px(px(8.)).mx(px(-8.)).rounded(px(radius::CONTROL)).when(selected, |d| d.bg(t.sel))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.today.selected = Some(id); this.today.focused = true;
                 if this.today.editor.is_none() { window.focus(&this.focus); } cx.notify();
@@ -588,7 +603,9 @@ impl MainWindow {
         if matches!(self.page, Page::Home) { return self.home_view(window, cx); }
         let t = self.theme;
         // shortcut: Todo lays out every visible task, virtualize when large lists need bounded layout.
-        let mut groups = div().id("today-groups").debug_selector(|| "today-groups".into()).flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&self.today.scroll).flex().flex_col().gap(px(24.));
+        let mut groups = div().id("today-groups").debug_selector(|| "today-groups".into()).flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&self.today.scroll).flex().flex_col().gap(px(24.))
+            // The gutter is inside the scroll view, so row plates reaching past it are not clipped.
+            .px(px(PAGE_GUTTER));
         if self.today.lists.is_empty() {
             groups = groups.items_center().justify_center().gap(px(12.))
                 .child(icon("icons/todo.svg", t.ink2, 32.))
@@ -628,7 +645,8 @@ impl MainWindow {
             if !done.is_empty() {
                 let expanded = self.today.completed.contains(&id);
                 group = group.child(pressable(div().id(("completed", id as usize)), &t, false)
-                    .debug_selector(move || format!("completed-{id}")).flex().items_center().gap(px(8.)).h(px(32.)).text_color(t.ink2)
+                    .debug_selector(move || format!("completed-{id}")).flex().items_center().gap(px(8.)).h(px(32.)).px(px(8.)).mx(px(-8.))
+                    .rounded(px(radius::CONTROL)).text_color(t.ink2)
                     .child(icon(if expanded { "icons/chevron.svg" } else { "icons/chevron-right.svg" }, t.ink2, 16.))
                     .child(format!("Completed ({})", done.len()))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -642,23 +660,23 @@ impl MainWindow {
             }
             groups = groups.child(group);
         }
-        // New list ends the lists, as New task ends each list: no plus in the corner.
+        // New list ends the lists, as New task ends each list.
         groups = groups.child(match self.task_input(Edit::AddList) {
-            Some(input) => div().flex_shrink_0().px(px(8.)).child(input).into_any_element(),
+            Some(input) => div().flex_shrink_0().px(px(8.)).mx(px(-8.)).child(input).into_any_element(),
             None => pressable(div().id("new-list"), &t, false).debug_selector(|| "new-list".into())
-                .flex_shrink_0().min_h(px(36.)).px(px(8.)).flex().items_center().gap(px(10.)).rounded(px(radius::CONTROL)).text_color(t.ink2)
+                .flex_shrink_0().min_h(px(36.)).px(px(8.)).mx(px(-8.)).flex().items_center().gap(px(10.)).rounded(px(radius::CONTROL)).text_color(t.ink2)
                 .child(icon("icons/plus.svg", t.ink2, 16.)).child("New list")
                 .on_click(cx.listener(|this, _, window, cx| this.edit_task(Edit::AddList, window, cx))).into_any_element(),
         });
-        div().relative().flex_1().min_w(px(0.)).p(px(24.)).flex().flex_col().gap(px(16.))
-            .child(page_title("To-do"))
+        div().relative().flex_1().min_w(px(0.)).flex().flex_col().gap(px(16.))
+            .child(page_header(self.header_lead, page_title("To-do"), None).children(self.new_task_button(true, cx)))
                 .when(matches!(self.page, Page::Todo), |d| d.children(self.today.calendar_accounts.iter().filter_map(|(account, _)| {
                     let state = self.today.task_sync.get(&account.id);
                     let text = task_sync_label(self.today.task_access.contains(&account.id), state)?;
                     let id = account.id.clone();
                     let signing_in = self.today.calendar_sync.get(&id) == Some(&crate::sync::SyncState::SigningIn);
                     let allowed = self.today.task_access.contains(&id);
-                    Some(div().flex().items_center().gap(px(8.)).debug_selector({ let id = id.clone(); move || format!("tasks-sync-{id}") })
+                    Some(div().flex().items_center().gap(px(8.)).px(px(PAGE_GUTTER)).debug_selector({ let id = id.clone(); move || format!("tasks-sync-{id}") })
                         .child(icon(if matches!(state, Some(crate::sync::SyncState::Failed(_))) { "icons/cloud-off.svg" } else { "icons/cloud.svg" }, t.ink2, 16.))
                         .child(mono(account.email.clone(), t.ink2))
                         .when(allowed, |d| d.child(mono(text.to_owned(), t.ink2)))
@@ -674,9 +692,8 @@ impl MainWindow {
                                 cx.notify();
                             })))))
                 })))
-
             .child(groups)
-            .children(self.task_hint(window))
+            .child(self.task_hint(window))
             .children(self.task_menu(cx))
     }
 

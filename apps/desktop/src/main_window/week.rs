@@ -327,7 +327,7 @@ impl MainWindow {
         // An open event fills the panel, showing it if hidden; closing restores `week.panel` as it was.
         let show_panel = show_panel || self.week.detail.is_some();
         let allowed = self.demo || self.today.calendar_accounts.iter().any(|(_, allowed)| *allowed) || self.week.days.iter().any(|d| !d.is_empty());
-        let mut page = div().relative()
+        let page = div().relative()
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 let minute = this.grid_minute(event.position.y);
                 if let Some((_, _, to)) = &mut this.week.drag { *to = minute; cx.notify(); }
@@ -338,11 +338,12 @@ impl MainWindow {
                     this.open_new_event(this.week.start + chrono::Duration::days(day as i64), start, end, window, cx);
                 }
             }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| { this.week.drag = None; cx.notify(); })).flex_1().min_w(px(0.)).p(px(24.)).flex().flex_col().gap(px(16.))
-            .child(div().flex().flex_wrap().items_center().gap(px(8.))
-                .child(div().flex_1().flex().items_center().gap(px(6.)).font_family(font::DISPLAY).text_size(px(size::SUBJECT)).font_weight(FontWeight::BOLD)
-                    .min_w(px(170.)).child(div().debug_selector(|| "calendar-title-month".into()).child(self.week.anchor.format("%B").to_string())).child(div().debug_selector(|| "calendar-title-year".into()).text_color(t.ink2).child(self.week.anchor.format("%Y").to_string()))
-                    .when(self.week.view != View::Month, |d| d.child(mono(week_label(start), t.ink2).font_weight(FontWeight::NORMAL).debug_selector(|| "calendar-title-week".into()))))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| { this.week.drag = None; cx.notify(); })).flex_1().min_w(px(0.)).flex().flex_col()
+            // One line at every width: the title gives way to the controls.
+            .child(page_header(self.header_lead, div().min_h(px(30.)).flex().items_center().gap(px(6.)).overflow_hidden().whitespace_nowrap()
+                    .font_family(font::DISPLAY).text_size(px(size::SUBJECT)).font_weight(FontWeight::BOLD)
+                    .child(div().debug_selector(|| "calendar-title-month".into()).child(self.week.anchor.format("%B").to_string())).child(div().debug_selector(|| "calendar-title-year".into()).text_color(t.ink2).child(self.week.anchor.format("%Y").to_string()))
+                    .when(self.week.view != View::Month, |d| d.child(mono(week_label(start), t.ink2).font_weight(FontWeight::NORMAL).debug_selector(|| "calendar-title-week".into()))), None)
                 .child(div().flex().items_center().border_1().border_color(t.line).rounded(px(radius::CONTROL))
                     .child(icon_button(&t, "previous-week", "icons/previous.svg", "Previous period · ←").on_click(cx.listener(|this, _, window, cx| { this.move_week(-1, cx); window.focus(&this.focus); })))
                     .child(button(&t, "Today", None).on_click(cx.listener(|this, _, window, cx| { this.move_week(0, cx); window.focus(&this.focus); })))
@@ -351,16 +352,18 @@ impl MainWindow {
                     .children([(View::Day, "Day"), (View::Week, "Week"), (View::Month, "Month")].into_iter().map(|(view, label)|
                         button(&t, label, None).when(view == self.week.view, |d| d.bg(t.sel))
                             .on_click(cx.listener(move |this, _, window, cx| { this.calendar_date(this.week.anchor, view, cx); window.focus(&this.focus); })))))
-                .child(button(&t, "New event", Some(t.accent)).on_click(cx.listener(|this, _, window, cx| this.new_event_default(window, cx))))
                 .child(icon_button(&t, "calendar-panel-toggle", "icons/calendar-panel.svg", crate::shortcuts::tip("Show or hide the calendar panel", "alt-secondary-p"))
-                    .when(show_panel, |d| d.bg(t.sel)).on_click(cx.listener(|this, _, window, cx| { this.toggle_calendar_panel(cx); window.focus(&this.focus); }))));
-        page = page.child(self.calendar_controls(cx));
+                    .when(show_panel, |d| d.bg(t.sel)).on_click(cx.listener(|this, _, window, cx| { this.toggle_calendar_panel(cx); window.focus(&this.focus); })))
+                // The create action ends the header, as on every page.
+                .child(button(&t, "New event", Some(t.accent)).on_click(cx.listener(|this, _, window, cx| this.new_event_default(window, cx)))));
+        let content = div().flex_1().min_h(px(0.)).px(px(PAGE_GUTTER)).pb(px(16.)).flex().flex_col().gap(px(16.)).child(self.calendar_controls(cx));
+        let hint = hint_bar(&t, &[(&["left", "right"], "navigate"), (&["t"], "today"), (&["n"], "new event")]);
         if !allowed {
             let mut empty = div().flex().flex_1().min_h(px(0.)).gap(px(16.))
                 .child(div().flex_1().flex().flex_col().items_center().justify_center().gap(px(8.))
                     .child(icon("icons/calendar.svg", t.ink2, 32.)).child(mono("Connect a calendar to see your events", t.ink2)));
             if show_panel { empty = empty.child(self.calendar_panel(window, cx)); }
-            return page.child(empty).child(self.new_event_sheet(cx));
+            return page.child(content.child(empty)).child(hint).child(self.new_event_sheet(cx));
         }
         let mut body = div().flex().flex_1().min_h(px(0.)).gap(px(16.));
         let mut calendar = div().flex().flex_col().flex_1().min_w(px(0.)).gap(px(8.));
@@ -471,9 +474,7 @@ impl MainWindow {
         }
         body = body.child(calendar);
         if show_panel { body = body.child(self.calendar_panel(window, cx)); }
-        page = page.child(body).child(mono("← → navigate · T today · N new event", t.ink2));
-        page = page.child(self.new_event_sheet(cx));
-        page
+        page.child(content.child(body)).child(hint).child(self.new_event_sheet(cx))
     }
 
     fn grid_minute(&self, y: Pixels) -> u32 {

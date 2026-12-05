@@ -13,10 +13,10 @@ use gpui::{div, point, prelude::*, px, relative, Animation, AnimationExt, BoxSha
 use lagom_core::account::{Account, Auth};
 use lagom_core::oauth::Provider;
 
-use crate::main_window::{button, icon, icon_button, pressable, MainWindow, OneLine};
+use crate::main_window::{button, icon, icon_button, page_header, page_title, pressable, MainWindow, OneLine, PAGE_GUTTER};
 use crate::text_input::TextInput;
 use crate::motion::spring;
-use crate::theme::{font, radius, size, Theme};
+use crate::theme::{radius, size, Theme};
 
 /// What the Settings page shows.
 pub struct Data<'a> {
@@ -45,6 +45,8 @@ pub struct Data<'a> {
     /// Keyboard shortcuts scrolls it to the end.
     pub scroll: &'a gpui::ScrollHandle,
     pub agents: &'a agents::Agents,
+    /// Where the page header starts (`page_header`).
+    pub lead: f32,
 }
 
 /// A new password on its way to the provider.
@@ -94,27 +96,37 @@ fn plate(t: &Theme) -> Div {
     div().flex().flex_col().rounded(px(radius::PANEL)).bg(t.subtle).border_1().border_color(t.line).overflow_hidden()
 }
 
+/// Each Settings page is a header, as on every page, over a column on the left gutter that scrolls.
 pub fn view(t: &Theme, d: Data, cx: &mut Context<MainWindow>) -> Div {
-    let content = match d.open.and_then(|id| d.accounts.iter().position(|a| a.id == id)) {
-        Some(ix) => account_page(t, &d, ix, cx),
-        None if d.open == Some(agents::AGENTS) => agents::view(t, d.agents, d.accounts, &d.colors, cx),
-        None => main_page(t, &d, cx),
+    let (header, content) = match d.open.and_then(|id| d.accounts.iter().position(|a| a.id == id)) {
+        Some(ix) => (page_header(d.lead, back_title(t, d.accounts[ix].email.clone(), cx), None), account_page(t, &d, ix, cx)),
+        None if d.open == Some(agents::AGENTS) => agents::view(t, d.lead, d.agents, d.accounts, &d.colors, cx),
+        None => (page_header(d.lead, page_title("Settings"), None), main_page(t, &d, cx)),
     };
-    div().flex_1().min_w(px(0.)).flex().child(
-        div()
+    div().flex_1().min_w(px(0.)).flex().flex_col()
+        .child(header)
+        .child(div()
             .id("settings-page")
             .track_scroll(d.scroll)
             .flex_1()
+            .min_h(px(0.))
             .overflow_y_scroll()
             .flex()
-            .justify_center()
             // Content keeps its own height, so a long page scrolls instead of overflowing.
             .items_start()
-            // The top edge of every page, so the title does not jump between pages.
-            .p(px(24.))
-            .rounded(px(radius::PANEL))
-            .child(content),
-    )
+            .px(px(PAGE_GUTTER))
+            .pt(px(16.))
+            .pb(px(24.))
+            .child(content))
+}
+
+/// A sub-page's title on the header line: the way back to Settings, then the page's name.
+pub(crate) fn back_title(t: &Theme, title: impl Into<SharedString>, cx: &mut Context<MainWindow>) -> Div {
+    // The arrow's drawing, not its button, starts on the gutter.
+    div().flex().items_center().gap(px(4.)).ml(px(-6.)).min_w(px(0.))
+        .child(stop(t, icon_button(t, "back", "icons/previous.svg", "Back to Settings · Esc"))
+            .on_click(cx.listener(|this, _, window, cx| this.close_account_settings(window, cx))))
+        .child(page_title(title).min_w(px(0.)).one_line())
 }
 
 fn main_page(t: &Theme, d: &Data, cx: &mut Context<MainWindow>) -> Div {
@@ -177,7 +189,6 @@ fn main_page(t: &Theme, d: &Data, cx: &mut Context<MainWindow>) -> Div {
         .flex()
         .flex_col()
         .gap(px(32.))
-        .child(crate::main_window::page_title("Settings"))
         .child(accounts)
         .child(general)
         .children(lists)
@@ -268,14 +279,12 @@ fn account_page(t: &Theme, d: &Data, ix: usize, cx: &mut Context<MainWindow>) ->
         .flex()
         .flex_col()
         .gap(px(28.))
-        .child(div().flex().items_center().gap(px(4.)).ml(px(-6.))
-            .child(stop(t, icon_button(t, "back", "icons/previous.svg", "Back to Settings · Esc"))
-                .on_click(cx.listener(|this, _, window, cx| this.close_account_settings(window, cx))))
-            .child(div().text_color(t.ink2).child("Settings")))
+        // The address is the header's title (`view`); the avatar, the account's name and its kind open the page.
         .child(div().flex().items_center().gap(px(14.))
             .child(avatar(a, d.colors[ix], 48.))
-            .child(div().min_w(px(0.)).flex().flex_col().gap(px(2.))
-                .child(div().font_family(font::DISPLAY).text_size(px(size::SUBJECT)).font_weight(FontWeight::BOLD).one_line().child(a.email.clone()))
+            .child(div().min_w(px(0.)).flex().flex_col()
+                .when(a.display_name.trim() != a.email && !a.display_name.trim().is_empty(), |d| d.child(
+                    div().font_weight(FontWeight::MEDIUM).one_line().child(a.display_name.trim().to_string())))
                 .child(div().text_size(px(size::SNIPPET)).text_color(t.ink2).child(kind))))
         .child(plate(t).p(px(16.)).gap(px(20.))
             .child(field("Your name", "Shown to the people you write to, and in the sidebar.", d.names.get(&a.id), None))

@@ -580,7 +580,7 @@ mod tests {
             cx.executor().advance_clock(Duration::from_millis(1));
             cx.run_until_parked();
             let hint = cx.debug_bounds("modifier-hint").unwrap();
-            let header = cx.debug_bounds("list-header").unwrap();
+            let header = cx.debug_bounds("page-header").unwrap();
             let pane = cx.debug_bounds("list-pane").unwrap();
             assert!(hint.top() >= header.bottom(), "hint must not cover the list header");
             assert!((hint.center().x - pane.center().x).abs() <= px(1.));
@@ -608,13 +608,13 @@ mod tests {
             for sidebar_hidden in [false, true] {
                 view.update(cx, |v, cx| { v.panes.sidebar_hidden = sidebar_hidden; v.hints.visible = false; cx.notify(); });
                 cx.run_until_parked();
-                let header = cx.debug_bounds("list-header").unwrap();
+                let header = cx.debug_bounds("page-header").unwrap();
                 let row = cx.debug_bounds("row-0").unwrap();
                 view.update(cx, |v, cx| { v.hints.visible = true; cx.notify(); });
                 cx.run_until_parked();
                 let hint = cx.debug_bounds("modifier-hint").unwrap();
                 let pane = cx.debug_bounds("list-pane").unwrap();
-                assert_eq!(cx.debug_bounds("list-header").unwrap(), header);
+                assert_eq!(cx.debug_bounds("page-header").unwrap(), header);
                 assert_eq!(cx.debug_bounds("row-0").unwrap(), row);
                 assert!(hint.top() >= header.bottom());
                 assert!(hint.left() >= pane.left() && hint.right() <= pane.right());

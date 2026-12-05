@@ -15,8 +15,8 @@ use lagom_core::account::Account;
 use lagom_core::agent::{audit::AuditEntry, policy::{Access, Level, Resource, Setting}, protocol::Code, token::AgentRow};
 use lagom_core::store::Store;
 
-use super::{plate, section, stop, toggle_row, REPOSITORY};
-use crate::main_window::{button, icon, page_title, icon_button, mono, pressable, AgentChange, MainWindow, OneLine};
+use super::{back_title, plate, section, stop, toggle_row, REPOSITORY};
+use crate::main_window::{button, icon, page_header, mono, pressable, AgentChange, MainWindow, OneLine};
 use crate::theme::{radius, size, Theme};
 
 /// `Page::Settings(Some(AGENTS))` opens this page. Account IDs are UUIDs, so it cannot clash.
@@ -330,15 +330,14 @@ fn matrix(t: &Theme, a: &Agents, accounts: &[Account], colors: &[Rgba], cx: &mut
 /// Right before each Connect or Create: what the agent gets and where it can send it.
 pub(super) const CONSENT: &str = "This agent can read and act on your mail and calendar within its access levels. It can send what it reads to the AI service it uses.";
 
-/// Every Settings page for AI Agents.
-pub fn view(t: &Theme, a: &Agents, accounts: &[Account], colors: &[Rgba], cx: &mut Context<MainWindow>) -> Div {
+/// Every Settings page for AI Agents: its header, and the content under it.
+pub fn view(t: &Theme, lead: f32, a: &Agents, accounts: &[Account], colors: &[Rgba], cx: &mut Context<MainWindow>) -> (Div, Div) {
     let (enabled, confirm, sidebar) = (a.enabled, a.confirm, a.sidebar);
     let socket_error = a.socket_error.map(Code::message);
     #[cfg(windows)]
     let socket_error = socket_error.or_else(|| (enabled && cx.try_global::<PipeBindFailed>().is_some_and(|s| s.0))
         .then_some("Agent access could not start. lagom could not open its named pipe."));
-    let header = div().flex().items_center().gap(px(8.))
-        .child(page_title("AI Agents").flex_1())
+    let header = page_header(lead, back_title(t, "AI Agents", cx), None)
         .child(stop(t, button(t, "Guide", None))
             .on_click(cx.listener(|_, _, _, cx| cx.open_url(&format!("{REPOSITORY}/blob/main/docs/ai-agents.md")))))
         .child(stop(t, button(t, "Disconnect all", None)).text_color(t.danger)
@@ -464,23 +463,17 @@ pub fn view(t: &Theme, a: &Agents, accounts: &[Account], colors: &[Rgba], cx: &m
             .child(stop(t, toggle_row(t, "Show AI Agents in sidebar", a.sidebar))
                 .on_click(cx.listener(move |this, _, _, cx| this.agent_change(AgentChange::Toggle(Setting::Sidebar, !sidebar), cx)))));
 
-    div()
+    (header, div()
         .w_full()
         .max_w(px(600.))
         .flex()
         .flex_col()
         .gap(px(32.))
-        .child(div().flex().flex_col().gap(px(12.))
-            .child(div().flex().items_center().gap(px(4.)).ml(px(-6.))
-                .child(stop(t, icon_button(t, "back", "icons/previous.svg", "Back to Settings · Esc"))
-                    .on_click(cx.listener(|this, _, window, cx| this.close_account_settings(window, cx))))
-                .child(div().text_color(t.ink2).child("Settings")))
-            .child(header))
         .child(access)
         .child(agents)
         .child(access_matrix)
         .child(options)
-        .child(activity(t, a, accounts, cx))
+        .child(activity(t, a, accounts, cx)))
 }
 
 /// The audit log by agent, newest first, with Disconnect on each connected agent.

@@ -3,11 +3,22 @@
 
 use super::*;
 
-/// Rail and hidden keep this row on top for the window controls and the sidebar button.
+/// The rail starts below this row, which holds the window controls and the sidebar button.
 /// macOS: twice the traffic lights' centre (y 25), so they sit mid-row as in a toolbar.
 pub(super) const TITLE_ROW: f32 = if cfg!(target_os = "macos") { 50. } else { 44. };
 const BUTTON: f32 = 36.;
 const POPOVER_W: f32 = 248.;
+/// The sidebar button's top left. macOS: 8 px after the traffic lights, which span x 18..78, on their centre line.
+const TOGGLE_X: f32 = if cfg!(target_os = "macos") { 86. } else { 12. };
+const TOGGLE_Y: f32 = if cfg!(target_os = "macos") { 11. } else { 12. };
+/// An icon button's side (`icon_button`).
+const ICON: f32 = 28.;
+
+/// Where the window controls end in the top row: the sidebar button, and with no sidebar Search and New message
+/// after it, plus a gap. A page header beside the rail or with no sidebar starts here.
+pub(super) fn controls_end(hidden: bool) -> f32 {
+    TOGGLE_X + ICON + if hidden { 2. * ICON } else { 0. } + 16.
+}
 
 impl MainWindow {
     /// Full, rail or hidden. The sidebar slides from the width it shows now, so a change mid-slide turns smoothly.
@@ -36,10 +47,17 @@ impl MainWindow {
         icon_button(&self.theme, "sidebar-toggle", "icons/sidebar.svg", tip)
             .absolute()
             .occlude()
-            // macOS: 8 px after the traffic lights, which span x 18..78, on their centre line.
-            .left(px(if mac { 86. } else { 12. }))
-            .top(px(if mac { 11. } else { 12. }))
+            .left(px(TOGGLE_X))
+            .top(px(TOGGLE_Y))
             .on_click(move |_, window, cx| if hidden { window.dispatch_action(Box::new(ToggleSidebar), cx) } else { window.dispatch_action(Box::new(ToggleRail), cx) })
+    }
+
+    /// With no sidebar: Search and New message right after the sidebar button, as the full sidebar's title row has them.
+    pub(super) fn hidden_row(&self, cx: &mut Context<Self>) -> Div {
+        div().absolute().occlude().left(px(TOGGLE_X + ICON)).top(px(TOGGLE_Y)).flex()
+            .child(icon_button(&self.theme, "search", "icons/search.svg", crate::shortcuts::tip("Search", "secondary-k"))
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx)))
+            .child(new_message_button(&self.theme, cx))
     }
 
     pub(super) fn rail(&self, viewport_h: f32, cx: &mut Context<Self>) -> Div {
@@ -61,6 +79,8 @@ impl MainWindow {
             .pb(px(10.))
             .child(button("rail-search", "icons/search.svg", crate::shortcuts::tip("Search", "secondary-k"), false)
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx)))
+            .child(button("rail-new-message", "icons/new-message.svg", "New message".into(), false)
+                .on_click(cx.listener(|this, _, window, cx| this.new_message(window, cx))))
             .child(div().h(px(8.)).flex_shrink_0())
             .children(SECTIONS.iter().enumerate().map(|(ix, &(_, path))| {
                 let active = matches!((&self.page, ix), (Page::Home, 0) | (Page::Mail | Page::Drafts, 1) | (Page::Calendar, 2) | (Page::Todo, 3));
@@ -133,6 +153,81 @@ mod tests {
         view.update(cx, |v, cx| { if let Some((_, from, hiding)) = v.sidebar_slide { v.sidebar_slide = Some((Instant::now() - SLIDE, from, hiding)); } cx.notify(); });
         cx.run_until_parked();
         cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); });
+    }
+
+    fn show(view: &Entity<MainWindow>, page: Page, cx: &mut VisualTestContext) {
+        view.update(cx, |v, cx| { v.page = page; cx.notify(); });
+        settle(view, cx);
+    }
+
+    #[gpui::test]
+    fn every_page_has_one_header_with_its_create_action_and_a_hint_bar(cx: &mut TestAppContext) {
+        let (view, cx) = super::super::dispatch::open(cx);
+        cx.simulate_resize(gpui::size(px(1440.), px(900.)));
+        settle(&view, cx);
+        let pages: [(&str, fn() -> Page, Option<&str>); 6] = [("today", || Page::Home, Some("New task")), ("mail", || Page::Mail, None),
+            ("calendar", || Page::Calendar, Some("New event")), ("to-do", || Page::Todo, Some("New task")),
+            ("settings", || Page::Settings(None), None), ("drafts", || Page::Drafts, None)];
+        let mut first: Option<(gpui::Bounds<Pixels>, gpui::Bounds<Pixels>)> = None;
+        for (name, page, create) in pages {
+            show(&view, page(), cx);
+            let header = cx.debug_bounds("page-header").unwrap();
+            let title = cx.debug_bounds("page-title").unwrap();
+            assert_eq!(header.size.height, px(HEADER_H), "{name}");
+            assert_eq!(title.left() - header.left(), px(PAGE_GUTTER), "{name}");
+            // Same top and left edge on every page.
+            let (h, t) = *first.get_or_insert((header, title));
+            assert_eq!((header.top(), title.left()), (h.top(), t.left()), "{name}");
+            // The page's create action ends its header.
+            if let Some(create) = create {
+                let action = cx.debug_bounds(create).unwrap();
+                assert_eq!(action.right(), header.right() - px(PAGE_GUTTER), "{name}");
+                assert!(action.top() >= header.top() && action.bottom() <= header.bottom(), "{name}");
+            }
+            // Keyboard pages end in a hint bar on the gutter.
+            if matches!(page(), Page::Home | Page::Mail | Page::Calendar | Page::Todo) {
+                let hint = cx.debug_bounds("hint-bar").unwrap();
+                assert_eq!(hint.left(), header.left(), "{name}");
+            }
+        }
+        // New message is on screen on every page, beside Search; it opens a new message.
+        show(&view, Page::Home, cx);
+        let new = cx.debug_bounds("new-message").unwrap();
+        assert_eq!(new.left(), cx.debug_bounds("search").unwrap().right());
+        cx.simulate_click(new.center(), Default::default());
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.compose.is_some()));
+    }
+
+    #[gpui::test]
+    fn page_header_keeps_its_row_in_every_sidebar_mode(cx: &mut TestAppContext) {
+        let (view, cx) = super::super::dispatch::open(cx);
+        cx.simulate_resize(gpui::size(px(1440.), px(900.)));
+        settle(&view, cx);
+        let pages: [(&str, fn() -> Page); 3] = [("mail", || Page::Mail), ("calendar", || Page::Calendar), ("to-do", || Page::Todo)];
+        for (page, open) in pages {
+            show(&view, open(), cx);
+            let mut row = None;
+            for (hidden, rail) in [(false, false), (false, true), (true, true), (true, false)] {
+                view.update(cx, |v, cx| { v.panes.sidebar_hidden = hidden; v.panes.sidebar_rail = rail; cx.notify(); });
+                settle(&view, cx);
+                let header = cx.debug_bounds("page-header").unwrap();
+                let title = cx.debug_bounds("page-title").unwrap();
+                // One line at one height and one top in every mode.
+                let (top, height) = *row.get_or_insert((header.top(), header.size.height));
+                assert_eq!((header.top(), header.size.height), (top, height), "{page} hidden {hidden} rail {rail}");
+                // The title starts after the window controls on the same row.
+                let toggle = cx.debug_bounds("sidebar-toggle").unwrap();
+                assert!(toggle.center().y > header.top() - px(8.) && toggle.center().y < header.bottom());
+                assert!(title.left() >= toggle.right(), "{page} hidden {hidden} rail {rail}");
+                if hidden {
+                    // Search stays on screen with no sidebar, beside the sidebar button.
+                    let search = cx.debug_bounds("search").unwrap();
+                    assert_eq!((search.left(), search.top()), (toggle.right(), toggle.top()));
+                    assert!(title.left() >= cx.debug_bounds("new-message").unwrap().right());
+                }
+            }
+        }
     }
 
     #[gpui::test]
