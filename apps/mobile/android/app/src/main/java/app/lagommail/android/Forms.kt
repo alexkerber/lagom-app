@@ -258,8 +258,11 @@ internal val LocalOpenForms = staticCompositionLocalOf { mutableIntStateOf(0) }
                 BarTitle(title, Modifier.weight(1f))
                 HouseButton(action, primary = true, enabled = canAct && !busy, onClick = act)
             }
+            // Settings' reading width, so a tablet keeps each label near its value.
             Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding()
-                .padding(horizontal = 16.dp).padding(bottom = 16.dp), content = content)
+                .padding(horizontal = 16.dp).padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.widthIn(max = 600.dp).fillMaxWidth(), content = content)
+            }
         }
     }
 }

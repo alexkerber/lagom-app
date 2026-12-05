@@ -71,6 +71,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import java.time.LocalDateTime
 import java.time.LocalTime
 import androidx.compose.ui.text.input.KeyboardType
@@ -167,7 +168,7 @@ internal val AppSection.icon: Int get() = when (this) {
         }
         withStyle(SpanStyle(color = ink)) { append(".") }
         append(" ")
-        append(next?.let { "Check your mail at ${clock(it)}." } ?: "That's it for today.")
+        append(next?.let { "Check your mail at ${clock(it).replace(' ', ' ')}." } ?: "That's it for today.")
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         MonoLabel(localDate(LocalDate.now(), "EEEEdMMMM"))
@@ -899,7 +900,7 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
         if (calendars.size > 1 || gone) {
             ChoiceRow("Calendar", calendars.firstOrNull { it.account to it.calendar == chosen }?.label ?: "Choose a calendar",
                 calendars.map { it.label }, !saving) { calendar = calendars[it].let { option -> option.account to option.calendar } }
-        } else calendars.firstOrNull()?.let { FieldRow("Calendar") { Text(it.label, color = lagom.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+        } else calendars.firstOrNull()?.let { FieldRow("Calendar") { Text(it.label, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
         SwitchRow("Add Google Meet", R.drawable.ic_video, meet, !saving) { meet = it }
         FieldRow("Guests") { LineInput(guests, { guests = it }, !saving, "Guests", hint = "Email addresses (optional)",
             keyboard = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false)) }
@@ -946,8 +947,12 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
     var open by remember { mutableStateOf(false) }
     Box {
         PickerRow(label, value, enabled) { open = true }
-        DropdownMenu(open, { open = false }) {
-            options.forEachIndexed { index, option -> DropdownMenuItem(text = { Text(option) }, onClick = { open = false; choose(index) }) }
+        // Under the value, past FieldRow's 80dp label column, with the current choice marked.
+        DropdownMenu(open, { open = false }, offset = DpOffset(80.dp, 0.dp)) {
+            options.forEachIndexed { index, option ->
+                DropdownMenuItem(text = { Text(option) }, onClick = { open = false; choose(index) },
+                    trailingIcon = if (option == value) {{ LagomIcon(R.drawable.ic_done, tint = lagom.ink2, size = 16.dp) }} else null)
+            }
         }
     }
 }
