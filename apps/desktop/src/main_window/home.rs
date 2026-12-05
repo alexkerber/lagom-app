@@ -107,15 +107,16 @@ impl MainWindow {
         let t = self.theme;
         let greeting = match now.hour() { 0..=11 => "Good morning.", 12..=17 => "Good afternoon.", _ => "Good evening." };
         let unread = match self.today.unread { 0 => "Nothing unread".to_owned(), n => format!("{n} unread") };
-        let local = |ts: i64| chrono::DateTime::from_timestamp(ts, 0).map(|d| d.with_timezone(&chrono::Local).naive_local());
-        // An all-day event spans every slot, so only timed events block one.
-        let busy: Vec<_> = self.today.events.iter().filter(|e| !e.event.all_day)
-            .filter_map(|e| Some((local(e.event.start_utc)?, local(e.event.end_utc)?))).collect();
-        let next = match next_check(now.naive_local(), &busy) {
+        let next = match next_check(&now, self.today.events.iter().map(|e| &e.event)) {
             Some(at) => format!("Check your mail at {}.", at.format("%H:%M")),
             None => "That's it for today.".to_owned(),
         };
-        let open = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| { this.open_box(None, cx); window.focus(&this.focus); };
+        let open = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            // The count covers every account, so the Inbox shows every account too.
+            this.inbox.account_filter = None;
+            this.open_box(None, cx);
+            window.focus(&this.focus);
+        };
         div().mb(px(48.)).flex().flex_col().items_start()
             .child(label(&t, now.format(TODAY_DATE).to_string()))
             .child(div().mt(px(16.)).font_family(font::DISPLAY).font_weight(FontWeight::EXTRA_BOLD).text_size(px(size::HERO))
@@ -160,8 +161,13 @@ const TODAY_DATE: &str = "%A, %-d %B";
 /// The times Today suggests for looking at mail: a few fixed checks instead of a constant watch.
 const CHECK_TIMES: [(u32, u32); 3] = [(9, 0), (13, 0), (16, 0)];
 
-/// The next check time today that is later than `now` and not inside a busy `(start, end)` span; `None` after the last one.
-fn next_check(now: chrono::NaiveDateTime, busy: &[(chrono::NaiveDateTime, chrono::NaiveDateTime)]) -> Option<chrono::NaiveTime> {
+/// The next check time today, in `now`'s zone, that is later than `now` and not inside a timed event; `None` after the last one.
+fn next_check<'a, Tz: chrono::TimeZone>(now: &chrono::DateTime<Tz>, events: impl IntoIterator<Item = &'a lagom_core::calendar::Event>) -> Option<chrono::NaiveTime> {
+    let zone = now.timezone();
+    let local = |ts: i64| chrono::DateTime::from_timestamp(ts, 0).map(|d| d.with_timezone(&zone).naive_local());
+    // An all-day event spans every time, so only timed events block one.
+    let busy: Vec<_> = events.into_iter().filter(|e| !e.all_day).filter_map(|e| Some((local(e.start_utc)?, local(e.end_utc)?))).collect();
+    let now = now.naive_local();
     CHECK_TIMES.into_iter().filter_map(|(h, m)| chrono::NaiveTime::from_hms_opt(h, m, 0)).find(|&time| {
         let at = now.date().and_time(time);
         at > now && !busy.iter().any(|&(start, end)| start <= at && at < end)
@@ -493,20 +499,28 @@ mod tests {
 
     #[test]
     fn next_check_skips_past_and_busy_times() {
-        let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 19).unwrap();
-        let at = |h, m| day.and_hms_opt(h, m, 0).unwrap();
+        use chrono::TimeZone;
+        // A zone east of UTC, so a mix-up between UTC and local time moves every event by two hours.
+        let zone = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
+        let at = |d, h, m| zone.with_ymd_and_hms(2026, 11, d, h, m, 0).unwrap();
+        let event = |start: chrono::DateTime<chrono::FixedOffset>, end: chrono::DateTime<chrono::FixedOffset>, all_day| lagom_core::calendar::Event {
+            remote_id: String::new(), title: String::new(), start: String::new(), end: String::new(),
+            start_utc: start.timestamp(), end_utc: end.timestamp(), all_day, location: None, join_url: None, html_link: None,
+        };
         let time = |h| chrono::NaiveTime::from_hms_opt(h, 0, 0);
         // No events: the next time later than now.
-        assert_eq!(next_check(at(7, 30), &[]), time(9));
-        assert_eq!(next_check(at(9, 0), &[]), time(13));
-        assert_eq!(next_check(at(14, 0), &[]), time(16));
-        // 13:00 falls inside a meeting; an event that ends at 16:00 leaves 16:00 free.
-        assert_eq!(next_check(at(10, 0), &[(at(12, 30), at(13, 30))]), time(16));
-        assert_eq!(next_check(at(10, 0), &[(at(12, 30), at(13, 30)), (at(15, 0), at(16, 0))]), time(16));
-        assert_eq!(next_check(at(14, 0), &[(at(16, 0), at(17, 0))]), None);
+        assert_eq!(next_check(&at(19, 7, 30), []), time(9));
+        assert_eq!(next_check(&at(19, 9, 0), []), time(13));
+        assert_eq!(next_check(&at(19, 14, 0), []), time(16));
+        // 13:00 falls inside a meeting; a meeting that ends at 16:00 leaves 16:00 free.
+        assert_eq!(next_check(&at(19, 10, 0), &[event(at(19, 12, 30), at(19, 13, 30), false)]), time(16));
+        assert_eq!(next_check(&at(19, 10, 0), &[event(at(19, 12, 30), at(19, 13, 30), false), event(at(19, 15, 0), at(19, 16, 0), false)]), time(16));
+        assert_eq!(next_check(&at(19, 14, 0), &[event(at(19, 16, 0), at(19, 17, 0), false)]), None);
+        // An all-day event blocks nothing; a meeting from last night blocks 09:00.
+        assert_eq!(next_check(&at(19, 8, 0), &[event(at(19, 0, 0), at(20, 0, 0), true), event(at(18, 23, 0), at(19, 9, 30), false)]), time(13));
         // After the last time.
-        assert_eq!(next_check(at(16, 0), &[]), None);
-        assert_eq!(next_check(at(23, 0), &[]), None);
+        assert_eq!(next_check(&at(19, 16, 0), []), None);
+        assert_eq!(next_check(&at(19, 23, 0), []), None);
     }
 
     #[gpui::test]
@@ -514,9 +528,11 @@ mod tests {
         let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "home", window, cx));
         cx.run_until_parked();
         assert!(cx.debug_bounds("home-mail").is_some());
+        // Today counts every account, so a filter left from the Inbox must not hide part of the count.
+        view.update(cx, |v, _| v.inbox.account_filter = Some(mail::demo_accounts()[0].id.clone()));
         let at = cx.debug_bounds("Open Inbox").unwrap().center();
         cx.simulate_click(at, Default::default());
-        assert!(view.read_with(cx, |v, _| matches!(v.page, Page::Mail) && v.inbox.open.is_none()));
+        assert!(view.read_with(cx, |v, _| matches!(v.page, Page::Mail) && v.inbox.open.is_none() && v.inbox.account_filter.is_none()));
         // A fresh window: a test window keeps the last drawn bounds of a removed element.
         let (view, cx) = cx.add_window_view(|window, cx| {
             let mut v = MainWindow::with_screen(true, "home", window, cx);
