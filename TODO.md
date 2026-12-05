@@ -190,7 +190,8 @@ Defaults in the code until the maintainer decides (Figma "Lagom · Folders", fra
 - [ ] After the desktop pass: the same layout and polish pass on iOS and Android.
 - [x] Mail list: day headings ("Today", "Yesterday", then the date) between rows on desktop.
   - Verified: GPUI tests (headings at day changes, j/k land on mail rows) and demo screenshots on macOS. Not verified: Windows and Linux by hand, live mail.
-- [ ] Calendar: the week number beside the month title, and past days in a quieter colour, on desktop.
+- [x] Calendar: the week number beside the month title, and past days in a quieter colour, on desktop.
+  Verified: unit tests and macOS demo screenshots in light and dark. Not verified: Windows and Linux rendering, and real accounts.
 - [ ] Event panel: guests with their reply (accepted, declined, no reply) and the organizer, plus "Email guests", which opens a new message to all of them, on desktop.
 - [ ] New event: Location and Alert (reminder) fields on desktop. Repeat comes later.
 - [ ] Today: one large greeting, one sentence and one "Open Inbox" action; a suggested time for the next mail check. Needs a design pass against DESIGN_PROMPT.md first.
