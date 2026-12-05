@@ -91,7 +91,7 @@ Values: **yes**, **partial** (the note says what is missing) or **no**.
 - Calendar shows the phone day list on every screen size. The iPad week grid has no Android version yet. Closed in round 3.
 - The mobile core never fetches a calendar, on iOS or Android. Calendar stays empty outside demo data.
   Android says "Google Calendar sync is coming to Android" where iOS says "Google sign-in is coming to iPhone and iPad".
-- Android shows no account colour on events, because the Android mail list has no account colours.
+- Android shows no account colour on events, because the Android mail list has no account colours. Closed: events take their account colour once there are several accounts, as iOS.
 - Todo deletes a task with a swipe to the start or the TalkBack "Delete" action, as iOS. There is no Undo, as on iOS.
 - A rotation while "Add task" is saving keeps the dialog open with its text. A second Add then makes a second task.
 - Nothing here ran on a device or an emulator. JVM tests cover `PlannerModel`, `DateWords` and `openInbox`.
@@ -105,7 +105,7 @@ Values: **yes**, **partial** (the note says what is missing) or **no**.
   but the folder list hides it, as desktop's does.
 - The Android week grid uses the tablet breakpoint of the mail two-pane layout: width not compact and height not
   compact. A phone in landscape keeps the day list, as an iPhone does.
-- The Android week grid has no account colours, as the Android day list. Event details open in a dialog where iPad
+- The Android week grid has no account colours, as the Android day list (closed, as above). Event details open in a dialog where iPad
   uses a popover.
 - Nothing here ran on a device, an emulator or against a real server. The Rust test uses a loopback IMAP fixture.
   JVM tests cover the folder model and the week-grid lane layout; the Swift harness covers the iOS folder model.

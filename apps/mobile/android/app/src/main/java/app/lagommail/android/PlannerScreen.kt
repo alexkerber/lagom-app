@@ -71,6 +71,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import java.time.LocalDateTime
 import java.time.LocalTime
 import androidx.compose.ui.text.input.KeyboardType
@@ -153,26 +154,28 @@ internal val AppSection.icon: Int get() = when (this) {
     Text(text.uppercase(), modifier.semantics { heading(); contentDescription = text }, color = MaterialTheme.colorScheme.onSurfaceVariant,
         fontFamily = LabelFace, fontWeight = FontWeight.Medium, fontSize = 13.sp)
 
-/** The desktop's Today sentence in two tones: the counts are ink and open their page. */
-@Composable private fun TodaySentence(planner: PlannerModel, open: (AppSection) -> Unit, openMail: (Long?) -> Unit) {
+/** The desktop's Today top, `today_top`: the date, a greeting, when to look at mail next and the way into the Inbox.
+ *  The unread count is ink and opens the Inbox; the rest of the sentence is quiet. */
+@Composable private fun TodayTop(planner: PlannerModel, now: Long, openMail: (Long?) -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     val greeting = when (LocalTime.now().hour) { in 0..11 -> "Good morning."; in 12..17 -> "Good afternoon."; else -> "Good evening." }
-    fun count(n: Int, one: String, many: String, none: String) = when (n) { 0 -> none; 1 -> "1 $one"; else -> "$n $many" }
+    val events = planner.today?.events.orEmpty()
+    val next = remember(now, events) { nextMailCheck(now, events) }
+    val unread = planner.unreadCount
     val text = buildAnnotatedString {
-        withStyle(SpanStyle(color = ink)) { append(greeting + "\n") }
-        fun link(label: String, go: () -> Unit) = withLink(LinkAnnotation.Clickable(label, TextLinkStyles(SpanStyle(color = ink))) { go() }) { append(label) }
-        link(count(planner.unreadCount, "unread", "unread", "Nothing unread")) { openMail(null) }
-        append(", ")
-        link(count(planner.today?.events?.size ?: 0, "event", "events", "no events")) { open(AppSection.CALENDAR) }
-        append(" and ")
-        // Only tasks due today or earlier, as desktop `due_today`; Today's list also shows undated and future ones.
-        val due = planner.today?.let { today -> today.tasks.count { task -> task.due?.take(10)?.let { it <= today.day } ?: false } } ?: 0
-        link(count(due, "task due", "tasks due", "nothing due")) { open(AppSection.TODO) }
-        append(".")
+        withLink(LinkAnnotation.Clickable("unread", TextLinkStyles(SpanStyle(color = ink))) { openMail(null) }) {
+            append(if (unread == 0) "Nothing unread" else "$unread unread")
+        }
+        withStyle(SpanStyle(color = ink)) { append(".") }
+        append(" ")
+        append(next?.let { "Check your mail at ${clock(it).replace(' ', ' ')}." } ?: "That's it for today.")
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         MonoLabel(localDate(LocalDate.now(), "EEEEdMMMM"))
-        DisplaySentence(text)
+        DisplaySentence(AnnotatedString(greeting), color = ink)
+        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = DisplayFace, fontWeight = FontWeight.Bold,
+            fontSize = TextSize.subject, lineHeight = TextSize.subject * Leading)
+        HouseButton("Open Inbox", primary = true, modifier = Modifier.padding(top = 4.dp)) { openMail(null) }
     }
 }
 
@@ -209,15 +212,18 @@ private fun openLink(context: android.content.Context, planner: PlannerModel, li
 private fun AgendaItem.webLink(): String? = joinUrl?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) }
 
 /** The calm Today page, as iOS `TodayView`: schedule, what is due, and a short look at unread mail. */
-@Composable internal fun TodayScreen(planner: PlannerModel, model: MailModel, open: (AppSection) -> Unit, openSettings: (() -> Unit)? = null, openMail: (Long?) -> Unit) {
+@Composable internal fun TodayScreen(planner: PlannerModel, model: MailModel, openSettings: (() -> Unit)? = null, openMail: (Long?) -> Unit) {
     var newTask by rememberSaveable { mutableStateOf(false) }
     val now = nowSeconds()
     val words = DateWords()
-    Column(Modifier.fillMaxSize()) {
-        PageTitle(AppSection.TODAY.title) { openSettings?.let { LagomIconButton("Settings", R.drawable.ic_settings, onClick = it) } }
+    Column(Modifier.fillMaxSize().then(if (newTask) Modifier.clearAndSetSemantics {} else Modifier)) {
+        PageTitle(AppSection.TODAY.title) {
+            LagomIconButton("New task", R.drawable.ic_new_task, enabled = planner.lists.isNotEmpty()) { newTask = true }
+            openSettings?.let { LagomIconButton("Settings", R.drawable.ic_settings, onClick = it) }
+        }
         Refreshable(planner, { planner.reload() }, Modifier.weight(1f)) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(32.dp)) {
-                TodaySentence(planner, open, openMail)
+                TodayTop(planner, now, openMail)
                 Column {
                     MonoLabel("Schedule", Modifier.padding(bottom = 8.dp))
                     val events = planner.today?.events.orEmpty()
@@ -235,7 +241,7 @@ private fun AgendaItem.webLink(): String? = joinUrl?.takeIf { it.startsWith("htt
                     val column = timeColumn()
                     events.forEachIndexed { index, event ->
                         if (index == nowIndex) NowLine(now, column)
-                        EventRow(planner, event, now, column)
+                        EventRow(planner, event, now, column, eventAccent(model.accounts, event.account))
                     }
                     if (events.isNotEmpty() && nowIndex == events.size) NowLine(now, column)
                     // Also beside another account's calendar: each Google account allows its own.
@@ -246,7 +252,11 @@ private fun AgendaItem.webLink(): String? = joinUrl?.takeIf { it.startsWith("htt
                     MonoLabel("To-do", Modifier.padding(bottom = 8.dp))
                     val tasks = planner.today?.tasks.orEmpty()
                     if (tasks.isEmpty()) Quiet("Nothing due today.")
-                    tasks.forEach { todo -> TodoRow(todo, words) { planner.perform { planner.toggle(todo, TICK_MILLIS) } } }
+                    tasks.forEach { todo ->
+                        TodoRow(todo, words, openMail = { planner.perform { planner.mail(todo)?.let(openMail) } }) {
+                            planner.perform { planner.toggle(todo, TICK_MILLIS) }
+                        }
+                    }
                     AddRow("New task", enabled = planner.lists.isNotEmpty()) { newTask = true }
                 }
                 Column {
@@ -266,7 +276,13 @@ private fun AgendaItem.webLink(): String? = joinUrl?.takeIf { it.startsWith("htt
             }
         }
     }
-    if (newTask) NewTaskDialog(planner, planner.defaultList, LocalDate.now()) { newTask = false }
+    if (newTask) NewTaskScreen(planner, LocalDate.now()) { newTask = false }
+}
+
+/** iOS `accountAccent`: an event's account colour once there are several accounts, else the accent. */
+@Composable private fun eventAccent(accounts: List<MailAccount>, account: String): Color {
+    val index = accounts.indexOfFirst { it.id == account }
+    return if (accounts.size > 1 && index >= 0) accountAccent(index) else MaterialTheme.colorScheme.primary
 }
 
 /** The current time in gold across the schedule. */
@@ -281,7 +297,7 @@ private fun AgendaItem.webLink(): String? = joinUrl?.takeIf { it.startsWith("htt
 }
 
 /** One schedule line, desktop `agenda_view`: time, a bar, the title, and a meeting link. */
-@Composable private fun EventRow(planner: PlannerModel, event: AgendaItem, now: Long, column: Dp) {
+@Composable private fun EventRow(planner: PlannerModel, event: AgendaItem, now: Long, column: Dp, accent: Color) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val title = event.title.ifEmpty { "(No title)" }
@@ -295,10 +311,10 @@ private fun AgendaItem.webLink(): String? = joinUrl?.takeIf { it.startsWith("htt
         // All day is the sun and a dot, a timed event its time and a bar, as on Mac and iOS.
         if (event.allDay) {
             Box(Modifier.width(column), contentAlignment = Alignment.CenterEnd) { LagomIcon(R.drawable.ic_sun, size = 16.dp) }
-            Box(Modifier.size(5.dp).background(colors.primary, CircleShape))
+            Box(Modifier.size(5.dp).background(accent, CircleShape))
         } else {
             Text(start, Modifier.width(column).clearAndSetSemantics {}, color = colors.onSurfaceVariant, style = timeStyle(), maxLines = 1)
-            Box(Modifier.width(2.dp).height(28.dp).background(colors.primary, RoundedCornerShape(1.dp)))
+            Box(Modifier.width(2.dp).height(28.dp).background(accent, RoundedCornerShape(1.dp)))
         }
         Column(Modifier.weight(1f).clearAndSetSemantics {}) {
             Text(title, color = if (past) colors.onSurfaceVariant else colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -314,7 +330,8 @@ private fun AgendaItem.webLink(): String? = joinUrl?.takeIf { it.startsWith("htt
 
 /** A task, desktop `task_row`: a completion circle, its title, a mail mark, and the due chip. A tap ticks the circle at
  *  once; [toggle] saves and reloads a moment later (TICK_MILLIS), so the tick is seen before the row moves. */
-@Composable private fun TodoRow(todo: Todo, words: DateWords, modifier: Modifier = Modifier, edit: (() -> Unit)? = null, toggle: () -> Job) {
+@Composable private fun TodoRow(todo: Todo, words: DateWords, modifier: Modifier = Modifier, edit: (() -> Unit)? = null,
+    openMail: (() -> Unit)? = null, toggle: () -> Job) {
     val colors = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -336,9 +353,19 @@ private fun AgendaItem.webLink(): String? = joinUrl?.takeIf { it.startsWith("htt
             onClick(if (done) "Mark as not done" else "Mark as done") { tap(); true }
         }, contentAlignment = Alignment.Center) { CheckCircle(done) }
         val titleAction = if (edit == null) Modifier else Modifier.clickable(onClickLabel = "Edit task", onClick = edit)
-        Text(todo.title, Modifier.weight(1f).then(titleAction), color = if (done) colors.onSurfaceVariant else colors.onSurface,
-            textDecoration = if (done) TextDecoration.LineThrough else null)
-        if (todo.fromMail) LagomIcon(R.drawable.ic_linked_mail, size = 16.dp, label = "From mail")
+        val subject = todo.mailSubject?.takeIf { openMail != null }
+        Column(Modifier.weight(1f)) {
+            Text(todo.title, Modifier.fillMaxWidth().then(titleAction), color = if (done) colors.onSurfaceVariant else colors.onSurface,
+                textDecoration = if (done) TextDecoration.LineThrough else null)
+            // As iOS: the source mail's subject under the title opens it.
+            if (subject != null && openMail != null) Row(Modifier.clickable(role = Role.Button, onClick = openMail)
+                .semantics(mergeDescendants = true) { contentDescription = "Open mail: $subject" },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                LagomIcon(R.drawable.ic_mail, size = 14.dp)
+                Text(subject, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (todo.fromMail && subject == null) LagomIcon(R.drawable.ic_linked_mail, size = 16.dp, label = "From mail")
         val due = if (done) null else todo.due?.let(words::due)
         if (due != null) DueChip(due.first, due.second)
     }
@@ -368,10 +395,11 @@ private fun AgendaItem.webLink(): String? = joinUrl?.takeIf { it.startsWith("htt
 /** The inline field's target when it adds a list rather than a task. */
 private const val NEW_LIST = Long.MIN_VALUE
 
-/** Local task lists, as iOS `TodoView` and the desktop's Todo page. Adding happens where the eye is, not in a corner:
- *  "New task" ends each list and turns into a field in place, with due chips above
- *  the keyboard. Enter adds and keeps the field open for the next task; Close or Back keeps what was typed. */
+/** Local task lists, as iOS `TodoView` and the desktop's Todo page. "New task" ends each list and turns into a field
+ *  in place, with due chips above the keyboard. Enter adds and keeps the field open for the next task; Close or Back
+ *  keeps what was typed. The bar's New task, as every page's create action, opens the full-screen form. */
 @Composable internal fun TodoScreen(planner: PlannerModel, model: MailModel) {
+    var newTask by rememberSaveable { mutableStateOf(false) }
     // The list the field is open in, NEW_LIST, or null.
     var adding by rememberSaveable { mutableStateOf<Long?>(null) }
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -433,15 +461,17 @@ private const val NEW_LIST = Long.MIN_VALUE
         } else SwipeTodoRow(planner, todo, words, modifier) { edit(todo) }
     }
     BackHandler(enabled = adding != null || editing != null) { commit() }
-    Column(Modifier.fillMaxSize().imePadding()) {
-        PageTitle(AppSection.TODO.title)
+    Column(Modifier.fillMaxSize().imePadding().then(if (newTask) Modifier.clearAndSetSemantics {} else Modifier)) {
+        PageTitle(AppSection.TODO.title) {
+            LagomIconButton("New task", R.drawable.ic_new_task, enabled = planner.lists.isNotEmpty()) { commit(); newTask = true }
+        }
         // Calendar granted but Google Tasks declined or taken back: as the Mac's To-do, ask here.
         CalendarAccessButtons(planner, model, planner.tasksAccess, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), tasks = true)
         Refreshable(planner, { planner.reloadTodos() }, Modifier.weight(1f)) {
             // The circles' column lines up under the page title; the due chips end on its 16 dp margin.
             LazyColumn(Modifier.fillMaxSize().padding(start = 4.dp, end = 8.dp)) {
                 if (planner.lists.isEmpty() && adding != NEW_LIST) item(key = "empty") {
-                    EmptyState(R.drawable.ic_todo, "No lists yet", Modifier.fillParentMaxSize(), "A list holds what there is to do.") {
+                    EmptyState(R.drawable.ic_todo, "No lists yet.", Modifier.fillParentMaxSize(), "A list holds what there is to do.") {
                         HouseButton("New list", R.drawable.ic_plus) { open(NEW_LIST) }
                     }
                 }
@@ -491,6 +521,7 @@ private const val NEW_LIST = Long.MIN_VALUE
         }
         if (editing != null || (adding != null && adding != NEW_LIST)) DueBar(due, { dueDay = it?.toEpochDay() }, { picking = true }) { commit() }
     }
+    if (newTask) NewTaskScreen(planner, null) { newTask = false }
     if (picking) {
         // The picker counts in UTC midnights.
         val today = LocalDate.now().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
@@ -620,56 +651,36 @@ private const val NEW_LIST = Long.MIN_VALUE
     }
 }
 
-/** iOS `NewTaskView`: a title, the list when there are several, and an optional due date. */
+/** iOS `NewTaskView` as a full-screen form: a title, the list when there are several, and an optional due date. */
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun NewTaskDialog(planner: PlannerModel, startList: Long?, startDue: LocalDate?, close: () -> Unit) {
+@Composable private fun NewTaskScreen(planner: PlannerModel, startDue: LocalDate?, close: () -> Unit) {
     var title by rememberSaveable { mutableStateOf("") }
-    var list by rememberSaveable { mutableStateOf(startList) }
+    var list by rememberSaveable { mutableStateOf(planner.defaultList) }
     // As an epoch day, which saved state can hold.
     var dueDay by rememberSaveable { mutableStateOf(startDue?.toEpochDay()) }
     val due = dueDay?.let(LocalDate::ofEpochDay)
     var saving by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
-    var choosing by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    val canSave = !saving && list != null && title.isNotBlank()
+    val canSave = list != null && title.isNotBlank()
     fun save() {
         val target = list ?: return
-        if (!canSave) return
+        if (!canSave || saving) return
         saving = true
         planner.perform { try { if (planner.add(title, target, due)) close() } finally { saving = false } }
     }
-    AlertDialog(onDismissRequest = { if (!saving) close() }, title = { Text("New task") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(title, { title = it }, label = { Text("Task") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { save() }),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus))
-            if (planner.lists.size > 1) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("List", Modifier.weight(1f))
-                Box {
-                    TextButton(onClick = { choosing = true }, Modifier.heightIn(min = 48.dp)) {
-                        Text(planner.lists.firstOrNull { it.id == list }?.name.orEmpty())
-                    }
-                    DropdownMenu(choosing, { choosing = false }) {
-                        planner.lists.forEach { option ->
-                            DropdownMenuItem(text = { Text(option.name) }, onClick = { choosing = false; list = option.id })
-                        }
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(due != null, role = Role.Switch) { dueDay = if (it) (due ?: LocalDate.now()).toEpochDay() else null },
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("Due date", Modifier.weight(1f))
-                Switch(due != null, onCheckedChange = null)
-            }
-            due?.let { date ->
-                TextButton(onClick = { picking = true }, Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Due, ${localDate(date, "EEEEdMMMMyyyy")}" }) {
-                    Text(localDate(date, "EEEEdMMMMyyyy"))
-                }
-            }
+    FormScreen("New task", "Add task", canSave, saving, close, ::save) {
+        FieldRow("Task") {
+            LineInput(title, { title = it }, !saving, "Task", modifier = Modifier.focusRequester(focus),
+                keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                actions = KeyboardActions(onDone = { save() }))
         }
-    }, confirmButton = { TextButton(enabled = canSave, onClick = ::save) { Text("Add task") } },
-        dismissButton = { TextButton(enabled = !saving, onClick = close) { Text("Cancel") } })
+        if (planner.lists.size > 1) ChoiceRow("List", planner.lists.firstOrNull { it.id == list }?.name.orEmpty(), planner.lists.map { it.name }, planner.lists.indexOfFirst { it.id == list }, !saving) {
+            list = planner.lists[it].id
+        }
+        SwitchRow("Due date", R.drawable.ic_calendar, due != null, !saving) { dueDay = if (it) (due ?: LocalDate.now()).toEpochDay() else null }
+        due?.let { date -> PickerRow("Due", localDate(date, "EEEEdMMMMyyyy"), !saving) { picking = true } }
+    }
     LaunchedEffect(Unit) { focus.requestFocus() }
     if (picking) {
         // The picker counts in UTC midnights.
@@ -744,7 +755,7 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
     var shown by remember { mutableStateOf<AgendaItem?>(null) }
     var creating by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     // 16 dp as Today and To-do, on phones and tablets alike.
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).then(if (creating != null) Modifier.clearAndSetSemantics {} else Modifier)) {
         WeekHeader(planner, if (oneDay) selected else planner.weekStart.plusDays(3),
             newEvent = {
                 planner.eventAnswer = null
@@ -760,19 +771,19 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
         val access = accounts.firstOrNull()
         if (!planner.calendarConnected && planner.week.isEmpty() && device != null) {
             val denied = device == DeviceCalendarAccess.DENIED
-            EmptyState(R.drawable.ic_calendar, if (denied) "Calendar access is off" else "Calendar is not connected", Modifier.fillMaxSize(),
+            EmptyState(R.drawable.ic_calendar, if (denied) "Calendar access is off." else "Calendar is not connected.", Modifier.fillMaxSize(),
                 if (denied) "Allow calendar access in Settings to see your events here." else "lagom reads the calendars on this device. Nothing leaves it.") {
                 DeviceCalendarButton(planner)
             }
         } else if (!planner.calendarConnected && planner.week.isEmpty() && access != null) {
-            EmptyState(R.drawable.ic_calendar, "Calendar is not connected", Modifier.fillMaxSize(),
+            EmptyState(R.drawable.ic_calendar, "Calendar is not connected.", Modifier.fillMaxSize(),
                 if (accounts.size == 1) "Google asks once for access to ${access.email}." else "Google asks once for each account.") {
                 CalendarAccessButtons(planner, model, accounts)
             }
         } else if (!planner.calendarConnected && planner.week.isEmpty() && planner.calendarGranted) {
-            EmptyState(R.drawable.ic_calendar, "Calendar not synced yet", Modifier.fillMaxSize(), "Your calendar shows here after the next sync.")
+            EmptyState(R.drawable.ic_calendar, "Calendar not synced yet.", Modifier.fillMaxSize(), "Your calendar shows here after the next sync.")
         } else if (!planner.calendarConnected && planner.week.isEmpty()) {
-            EmptyState(R.drawable.ic_calendar, "Calendar needs a Google account", Modifier.fillMaxSize(),
+            EmptyState(R.drawable.ic_calendar, "Calendar needs a Google account.", Modifier.fillMaxSize(),
                 "Add a Google account to see your calendar here.")
         } else {
             CalendarAccessButtons(planner, model, accounts, Modifier.padding(top = 8.dp))
@@ -786,57 +797,65 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
             // Many all-day events scroll in a band, as desktop's strip, so the hours stay visible.
             if (allDay.any { it.isNotEmpty() }) Row(Modifier.padding(top = 8.dp).heightIn(max = 110.dp).verticalScroll(rememberScrollState())) {
                 Text("All day", Modifier.width(Gutter), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                allDay.forEach { events ->
+                allDay.forEachIndexed { index, events ->
                     Column(Modifier.weight(1f).padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        events.forEach { event -> WeekEvent(event, compact = true) { shown = event } }
+                        events.forEach { event ->
+                            WeekEvent(event, compact = true, accent = eventAccent(model.accounts, event.account), past = days[index] < LocalDate.now()) { shown = event }
+                        }
                     }
                 }
             }
             Refreshable(planner, { planner.reloadAgenda() }, Modifier.weight(1f).padding(top = 8.dp)) {
-                HourGrid(days, byDay) { shown = it }
+                HourGrid(days, byDay, model.accounts) { shown = it }
             }
         }
     }
-    shown?.let { EventDetails(planner, it) { shown = null } }
-    creating?.let { NewEventDialog(planner, it) { creating = null } }
+    shown?.let { EventDetails(planner, model, it) { shown = null } }
+    creating?.let { NewEventScreen(planner, it) { creating = null } }
 }
 
-/** The selected day's month on phones, the week's Thursday on tablets, and the week buttons. */
+/** The selected day's month on phones, the week's Thursday on tablets, its ISO week under it, and the week buttons. */
 @Composable private fun WeekHeader(planner: PlannerModel, month: LocalDate, newEvent: (() -> Unit)?, onToday: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val (name, year) = DateWords().monthTitle(month)
-            Text(name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleLarge.copy(fontFamily = DisplayFace, fontWeight = FontWeight.Bold))
-            year?.let { Text(it, maxLines = 1, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Column(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val (name, year) = DateWords().monthTitle(month)
+                Text(name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleLarge.copy(fontFamily = DisplayFace, fontWeight = FontWeight.Bold))
+                year?.let { Text(it, maxLines = 1, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            // Desktop's "Week N" in mono; under the month, so a phone's month never gives way to it.
+            Text(weekLabel(month), color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = LabelFace, fontSize = TextSize.small, maxLines = 1)
         }
         LagomIconButton("Previous week", R.drawable.ic_chevron_left) { planner.perform { planner.showWeek(-1) } }
         HouseButton("Today", onClick = onToday)
         LagomIconButton("Next week", R.drawable.ic_chevron_right) { planner.perform { planner.showWeek(1) } }
-        // Round and filled, Material's own icon button, as the iOS bar's glass plus.
-        newEvent?.let { FilledIconButton(onClick = it, Modifier.semantics { contentDescription = "New event" }) {
-            LagomIcon(R.drawable.ic_plus, tint = lagom.accentInk)
-        } }
+        // The create action as every page's: a plain icon at the bar's end.
+        newEvent?.let { LagomIconButton("New event", R.drawable.ic_new_event, onClick = it) }
     }
 }
 
-/** Desktop `new_event_sheet`: the same fields, words and defaults, with the system's date and time pickers. */
+/** Desktop `new_event_sheet` as Material's full-screen form: the same fields, words and defaults, with the system's
+ *  date and time pickers. */
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun NewEventDialog(planner: PlannerModel, day: LocalDate, close: () -> Unit) {
+@Composable private fun NewEventScreen(planner: PlannerModel, day: LocalDate, close: () -> Unit) {
     val defaults = remember(day) { newEventTimes(day, LocalDateTime.now()) }
     var title by rememberSaveable { mutableStateOf("") }
     var start by rememberSaveable { mutableStateOf(defaults.first) }
     var end by rememberSaveable { mutableStateOf(defaults.second) }
     var allDay by rememberSaveable { mutableStateOf(false) }
+    // An index into EventAlerts; Default keeps the calendar's own alerts.
+    var alert by rememberSaveable { mutableStateOf(0) }
+    var location by rememberSaveable { mutableStateOf("") }
     var meet by rememberSaveable { mutableStateOf(false) }
     var guests by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
-    // The (account, calendar) shown when the dialog opened, or the one picked since: Save must not move the event to
+    // The (account, calendar) shown when the form opened, or the one picked since: Save must not move the event to
     // whichever calendar a sync put first.
     var calendar by rememberSaveable { mutableStateOf(planner.eventCalendars.firstOrNull()?.let { it.account to it.calendar }) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
-    // The model's, so a dialog restored after rotation stays busy until the first save answers.
+    // The model's, so a form restored after rotation stays busy until the first save answers.
     val saving = planner.savingEvent
     LaunchedEffect(planner.eventAnswer) {
         val answer = planner.eventAnswer ?: return@LaunchedEffect
@@ -861,38 +880,33 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
             return
         }
         error = null
-        planner.saveEvent(target, eventForm(title, start, end, allDay, guests, description, meet))
+        planner.saveEvent(target, eventForm(title, start, end, allDay, guests, description, meet, location = location, alert = alert))
     }
     val words = { date: LocalDate -> localDate(date, if (date.year == LocalDate.now().year) "EEEdMMM" else "EEEdMMMyyyy") }
     val clockFormat = android.text.format.DateFormat.getTimeFormat(LocalContext.current)
     val time = { at: LocalDateTime -> clockFormat.format(Date.from(at.atZone(ZoneId.systemDefault()).toInstant())) }
-    AlertDialog(onDismissRequest = { if (!saving) close() }, title = { Text("New event") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedTextField(title, { title = it }, label = { Text("Title") }, placeholder = { Text("Event title") }, singleLine = true, enabled = !saving,
-                modifier = Modifier.fillMaxWidth().focusRequester(focus))
-            PickerRow("Date", words(start.toLocalDate()), !saving) { picking = "date" }
-            if (!allDay) PickerRow("Start", time(start), !saving) { picking = "start" }
-            PickerRow(if (allDay) "Last day" else "End date", words(end.toLocalDate()), !saving) { picking = "endDate" }
-            if (!allDay) PickerRow("End", time(end), !saving) { picking = "end" }
-            SwitchRow("All day", R.drawable.ic_all_day, allDay, !saving) { allDay = it }
-            if (calendars.size > 1 || gone) calendars.forEach { option ->
-                val key = option.account to option.calendar
-                Text(option.label, Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
-                    .background(if (key == chosen) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                    .selectable(key == chosen, enabled = !saving, role = Role.RadioButton) { calendar = key }
-                    .wrapContentHeight().padding(horizontal = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            } else calendars.firstOrNull()?.let { Text(it.label, color = lagom.ink2, style = timeStyle()) }
-            SwitchRow("Add Google Meet", R.drawable.ic_camera, meet, !saving) { meet = it }
-            OutlinedTextField(guests, { guests = it }, label = { Text("Guests · email addresses (optional)") }, singleLine = true, enabled = !saving,
-                placeholder = { Text("guest@example.com, guest2@example.com") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(description, { description = it }, label = { Text("Description") }, placeholder = { Text("Description (optional)") },
-                enabled = !saving, minLines = 2, modifier = Modifier.fillMaxWidth())
-            if (planner.demo && meet) Text("Demo: no meeting link or invitations will be created", color = lagom.ink2, style = timeStyle())
-            error?.let { Text(it, color = lagom.danger, style = MaterialTheme.typography.bodySmall) }
-        }
-    }, confirmButton = { TextButton(enabled = !saving, onClick = ::save) { Text(if (saving) "Saving…" else "Save event") } },
-        dismissButton = { TextButton(enabled = !saving, onClick = close) { Text("Cancel") } })
+    FormScreen("New event", if (saving) "Saving…" else "Save", canAct = true, busy = saving, close = close, act = ::save) {
+        // At the top, where it is seen with the keyboard up.
+        error?.let { Text(it, Modifier.padding(vertical = 8.dp), color = lagom.danger, style = MaterialTheme.typography.bodySmall) }
+        FieldRow("Title") { LineInput(title, { title = it }, !saving, "Title", modifier = Modifier.focusRequester(focus),
+            keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)) }
+        PickerRow("Date", words(start.toLocalDate()), !saving) { picking = "date" }
+        if (!allDay) PickerRow("Start", time(start), !saving) { picking = "start" }
+        PickerRow(if (allDay) "Last day" else "End date", words(end.toLocalDate()), !saving) { picking = "endDate" }
+        if (!allDay) PickerRow("End", time(end), !saving) { picking = "end" }
+        SwitchRow("All day", R.drawable.ic_sun, allDay, !saving) { allDay = it }
+        ChoiceRow("Alert", EventAlerts[alert].first, EventAlerts.map { it.first }, alert, !saving) { alert = it }
+        FieldRow("Location") { LineInput(location, { location = it }, !saving, "Location") }
+        if (calendars.size > 1 || gone) {
+            ChoiceRow("Calendar", calendars.firstOrNull { it.account to it.calendar == chosen }?.label ?: "Choose a calendar",
+                calendars.map { it.label }, calendars.indexOfFirst { it.account to it.calendar == chosen }, !saving) { calendar = calendars[it].let { option -> option.account to option.calendar } }
+        } else calendars.firstOrNull()?.let { FieldRow("Calendar") { Text(it.label, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+        SwitchRow("Add Google Meet", R.drawable.ic_video, meet, !saving) { meet = it }
+        FieldRow("Guests") { LineInput(guests, { guests = it }, !saving, "Guests", hint = "Email addresses (optional)",
+            keyboard = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false)) }
+        AreaInput(description, { description = it }, !saving, "Description (optional)")
+        if (planner.demo && meet) Text("Demo: no meeting link or invitations will be created", color = lagom.ink2, style = timeStyle())
+    }
     LaunchedEffect(Unit) { focus.requestFocus() }
     when (val which = picking) {
         "date", "endDate" -> {
@@ -922,16 +936,30 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
     }
 }
 
-/** A quiet label and the value; a tap opens its picker. */
+/** A form line whose value opens its picker, as Compose's From line. */
 @Composable private fun PickerRow(label: String, value: String, enabled: Boolean, open: () -> Unit) =
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), color = lagom.ink2)
-        TextButton(enabled = enabled, onClick = open, modifier = Modifier.semantics { contentDescription = "$label, $value" }) { Text(value) }
-    }
+    FieldRow(label, Modifier.clickable(enabled = enabled, role = Role.Button, onClick = open).semantics(mergeDescendants = true) {
+        contentDescription = "$label, $value"
+    }) { Text(value, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
 
-/** The Mac's toggle row: its icon, the label and a switch; the whole row toggles. */
+/** A form line whose value opens a menu of [options], [selected] (an index, as names can repeat) marked; [choose] gets the picked index. */
+@Composable private fun ChoiceRow(label: String, value: String, options: List<String>, selected: Int, enabled: Boolean, choose: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        PickerRow(label, value, enabled) { open = true }
+        // Under the value, past FieldRow's 80dp label column, with the current choice marked.
+        DropdownMenu(open, { open = false }, offset = DpOffset(80.dp, 0.dp)) {
+            options.forEachIndexed { index, option ->
+                DropdownMenuItem(text = { Text(option) }, onClick = { open = false; choose(index) },
+                    trailingIcon = if (index == selected) {{ LagomIcon(R.drawable.ic_done, tint = lagom.ink2, size = 16.dp) }} else null)
+            }
+        }
+    }
+}
+
+/** The Mac's toggle row: its icon, the label and a switch; the whole row toggles. A hairline under, as the form's lines. */
 @Composable private fun SwitchRow(label: String, icon: Int, on: Boolean, enabled: Boolean, change: (Boolean) -> Unit) =
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change),
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).drawHairline(lagom.line).toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         LagomIcon(icon, tint = lagom.ink2, size = 16.dp)
         Text(label, Modifier.weight(1f))
@@ -954,18 +982,18 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
                 Box(Modifier.size(40.dp).background(if (chosen) colors.primary else Color.Transparent, CircleShape).clearAndSetSemantics {},
                     contentAlignment = Alignment.Center) {
                     Text(day.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                        color = if (chosen) colors.onPrimary else if (day == today) colors.primary else colors.onSurface)
+                        color = if (chosen) colors.onPrimary else if (day == today) colors.primary else if (day < today) colors.onSurfaceVariant else colors.onSurface)
                 }
             }
         }
     }
 }
 
-/** "Mon 9", weekends quieter, today in the accent circle. */
+/** "Mon 9", past days and weekends quieter, today in the accent circle. */
 @Composable private fun WeekDayHead(day: LocalDate, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val today = day == LocalDate.now()
-    val weekend = day.dayOfWeek.value >= 6
+    val weekend = day.dayOfWeek.value >= 6 || day < LocalDate.now()
     Row(modifier.clearAndSetSemantics { contentDescription = localDate(day, "EEEEdMMMM"); heading() },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(localDate(day, "EEE"), color = colors.onSurfaceVariant)
@@ -978,7 +1006,7 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
 }
 
 /** Opens at the first event, the current hour on an empty today, or otherwise 08:00. */
-@Composable private fun HourGrid(days: List<LocalDate>, byDay: Map<String, List<AgendaItem>>, onShow: (AgendaItem) -> Unit) {
+@Composable private fun HourGrid(days: List<LocalDate>, byDay: Map<String, List<AgendaItem>>, accounts: List<MailAccount>, onShow: (AgendaItem) -> Unit) {
     val blocks = days.map { weekBlocks(byDay[it.toString()].orEmpty(), it) }
     val first = blocks.flatten().minOfOrNull { it.start }?.let { maxOf(0, (it / 60).toInt() - 1) }
         ?: if (days.singleOrNull() == LocalDate.now()) LocalTime.now().hour else 8
@@ -1001,13 +1029,14 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
                         style = timeStyle(), textAlign = TextAlign.End, maxLines = 1, softWrap = false)
                 }
             }
-            days.forEachIndexed { i, day -> DayColumn(day, byDay[day.toString()].orEmpty(), blocks[i], Modifier.weight(1f), onShow) }
+            days.forEachIndexed { i, day -> DayColumn(day, byDay[day.toString()].orEmpty(), blocks[i], accounts, Modifier.weight(1f), onShow) }
         }
         NowLine24(days, Modifier.matchParentSize())
     }
 }
 
-@Composable private fun DayColumn(day: LocalDate, events: List<AgendaItem>, blocks: List<WeekBlock>, modifier: Modifier, onShow: (AgendaItem) -> Unit) {
+@Composable private fun DayColumn(day: LocalDate, events: List<AgendaItem>, blocks: List<WeekBlock>, accounts: List<MailAccount>, modifier: Modifier,
+    onShow: (AgendaItem) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val fill = when {
         day == LocalDate.now() -> colors.primary.copy(alpha = 0.06f)
@@ -1020,21 +1049,24 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
         blocks.forEach { block ->
             val width = (maxWidth - 3.dp) / block.lanes
             val minutes = (block.end - block.start).toFloat()
-            WeekEvent(events[block.index], compact = minutes < 45, Modifier
+            val event = events[block.index]
+            WeekEvent(event, compact = minutes < 45, Modifier
                 .offset(x = 3.dp + width * block.lane, y = HourHeight * (block.start / 60).toFloat() + 1.dp)
-                .size(width - 2.dp, HourHeight * (minutes / 60) - 2.dp)) { onShow(events[block.index]) }
+                .size(width - 2.dp, HourHeight * (minutes / 60) - 2.dp), eventAccent(accounts, event.account), past = day < LocalDate.now()) { onShow(event) }
         }
     }
 }
 
-/** An event on the grid, desktop `event_block`: a tint and bar, the title, then the time. A tap shows its details. */
-@Composable private fun WeekEvent(event: AgendaItem, compact: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+/** An event on the grid, desktop `event_block`: a tint and bar in its account's colour, the title, then the time. Past
+ *  days recede, as desktop `day_opacity`. A tap shows its details. */
+@Composable private fun WeekEvent(event: AgendaItem, compact: Boolean, modifier: Modifier = Modifier, accent: Color = MaterialTheme.colorScheme.primary,
+    past: Boolean = false, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val tint = colors.primary
+    val tint = accent
     val title = event.title.ifEmpty { "(No title)" }
     val start = clock(event.startUnix)
     val end = clock(maxOf(event.startUnix, event.endUnix))
-    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(tint.copy(alpha = 0.14f))
+    Box(modifier.fillMaxWidth().graphicsLayer { alpha = if (past) 0.55f else 1f }.clip(RoundedCornerShape(4.dp)).background(tint.copy(alpha = 0.14f))
         .drawBehind { drawRect(tint, size = Size(2.dp.toPx(), size.height)) }
         .clickable(onClickLabel = "Show details", onClick = onClick)
         .semantics {
@@ -1050,19 +1082,42 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
     }
 }
 
-/** iPad's event popover: title, when, where, the calendar and a meeting link. */
-@Composable private fun EventDetails(planner: PlannerModel, event: AgendaItem, close: () -> Unit) {
+/** iPad's event popover with desktop's event panel: title, when, where, the calendar, the guests and their replies,
+ *  Email guests and a meeting link. */
+@Composable private fun EventDetails(planner: PlannerModel, model: MailModel, event: AgendaItem, close: () -> Unit) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val day = Instant.ofEpochSecond(event.startUnix).atZone(ZoneId.systemDefault()).toLocalDate()
     val start = clock(event.startUnix)
     val end = clock(maxOf(event.startUnix, event.endUnix))
+    // Core's list leaves out the event's own account; empty hides Email guests, as desktop.
+    val recipients by produceState(emptyList<String>(), event) {
+        value = try { planner.core?.emailGuests(event).orEmpty() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
+    }
     AlertDialog(onDismissRequest = close, title = { Text(event.title.ifEmpty { "(No title)" }) }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (event.allDay) "All day" else "${localDate(day, "EEEdMMMM")}, $start – $end", color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall)
             event.location?.takeIf { it.isNotEmpty() }?.let { Text(it) }
             Text(event.calendar, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            if (event.guests.isNotEmpty() || event.guestsOmitted) {
+                Row(Modifier.padding(top = 8.dp).semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LagomIcon(R.drawable.ic_guests, size = 16.dp)
+                    Text("Guests")
+                }
+                if (event.guestsOmitted) Text("Too many guests to list.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                event.guests.forEach { guest ->
+                    Column(Modifier.semantics(mergeDescendants = true) {}) {
+                        Text(guest.name ?: guest.email, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(guestLine(guest), color = colors.onSurfaceVariant, fontFamily = LabelFace, fontSize = TextSize.small)
+                    }
+                }
+                if (recipients.isNotEmpty()) HouseButton("Email guests", modifier = Modifier.padding(top = 4.dp)) {
+                    close()
+                    model.perform { model.newMessage(event.account, recipients.joinToString(", "), event.title) }
+                }
+            }
         }
     }, confirmButton = {
         event.webLink()?.let { link -> TextButton(onClick = { openLink(context, planner, link) }, Modifier.heightIn(min = 48.dp)) { Text("Join meeting") } }

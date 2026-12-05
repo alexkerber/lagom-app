@@ -195,7 +195,7 @@ internal fun Mailbox.label(): String = when (this) {
             if (model.showingDrafts) {
                 LazyColumn(Modifier.weight(1f)) {
                     val drafts = model.drafts.filter { model.accountId == null || it.account == model.accountId }
-                    if (drafts.isEmpty()) item(key = "empty") { EmptyState(R.drawable.ic_edit_draft, "No drafts", rowMotion(true).fillParentMaxSize()) }
+                    if (drafts.isEmpty()) item(key = "empty") { EmptyState(R.drawable.ic_edit_draft, "No drafts.", rowMotion(true).fillParentMaxSize()) }
                     items(drafts, key = { it.id }) { draft ->
                         Column(rowMotion(true).fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Edit draft") { model.perform { model.openDraft(draft) } }
                             .padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -324,9 +324,9 @@ internal fun Mailbox.label(): String = when (this) {
 /** motion.md "Inbox reaches zero": the inbox icon, one line and one quiet line, fading in. No confetti. */
 @Composable private fun EmptyInbox(model: MailModel, modifier: Modifier) {
     when {
-        model.unreadOnly && model.searchText.isBlank() && model.rows.isNotEmpty() -> EmptyState(R.drawable.ic_read, "No unread mail", modifier)
-        model.searchText.isNotBlank() -> EmptyState(R.drawable.ic_search, "No results", modifier, "Nothing in your mail matches.")
-        model.folder != null -> EmptyState(R.drawable.ic_inbox, "No mail here", modifier, "Pull to refresh your mail.")
+        model.unreadOnly && model.searchText.isBlank() && model.rows.isNotEmpty() -> EmptyState(R.drawable.ic_read, "No unread mail.", modifier)
+        model.searchText.isNotBlank() -> EmptyState(R.drawable.ic_search, "No results.", modifier, "Nothing in your mail matches.")
+        model.folder != null -> EmptyState(R.drawable.ic_inbox, "No mail here.", modifier, "Pull to refresh your mail.")
         // Later and Done fill from your own actions, not a refresh; each mailbox says what lands there. Same words on iOS.
         else -> when (model.mailbox) {
             Mailbox.INBOX -> EmptyState(R.drawable.ic_inbox, "Nothing left.", modifier, "Not too much. Not too little. Just right.")
@@ -458,15 +458,17 @@ internal class MailDates(
         }
     }
 
-    /** The list's group headers: Today, Yesterday, earlier weekdays of this week, then Earlier. */
+    // One formatted heading per day: the list groups every loaded row on each pass.
+    private val headings = HashMap<java.time.LocalDate, String>()
+
+    /** The list's group headers, desktop `date_group`: Today, Yesterday, then the date, with the year only when it differs. */
     fun group(date: java.time.Instant): String {
         val day = day(date)
         val days = daysAgo(day)
         return when {
             days <= 0L -> "Today"
             days == 1L -> "Yesterday"
-            days < today.dayOfWeek.value -> format(day, "EEEE") // dayOfWeek is 1 on Monday
-            else -> "Earlier"
+            else -> headings.getOrPut(day) { format(day, if (day.year == today.year) "EEEEdMMMM" else "EEEEdMMMMyyyy") }
         }
     }
 }
@@ -645,7 +647,7 @@ private data class Reading(val id: Long, val messages: List<MailMessage>)
         } using null
     }) { shown ->
         if (shown == null) {
-            if (!single) EmptyState(R.drawable.ic_mail, "No message selected")
+            if (!single) EmptyState(R.drawable.ic_mail, "No message selected.")
             return@AnimatedContent
         }
         val back = rememberBackPreview(enabled = shown.id == model.selectedId && model.draft == null && model.accountForm == null) {

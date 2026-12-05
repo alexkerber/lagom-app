@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -214,16 +215,57 @@ private fun ContentResolver.attachment(uri: Uri): SendAttachment {
 }
 
 /** One labelled line, desktop compose `field`: a quiet label, the control, a hairline under. */
-@Composable private fun FieldRow(label: String, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+@Composable internal fun FieldRow(label: String, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Row(modifier.fillMaxWidth().heightIn(min = 52.dp).drawHairline(lagom.line), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.width(80.dp).clearAndSetSemantics {}, color = lagom.ink2, style = MaterialTheme.typography.bodySmall)
         content()
     }
 }
 
-@Composable private fun RowScope.LineInput(value: String, change: (String) -> Unit, enabled: Boolean, label: String, style: TextStyle) =
-    BasicTextField(value, change, Modifier.weight(1f).semantics { contentDescription = label }, enabled = enabled, singleLine = true,
-        textStyle = style.copy(color = lagom.ink), cursorBrush = SolidColor(lagom.accent))
+/** A plain one-line field for a [FieldRow], with a quiet hint while it is empty. */
+@Composable internal fun RowScope.LineInput(value: String, change: (String) -> Unit, enabled: Boolean, label: String,
+    style: TextStyle = MaterialTheme.typography.bodyLarge, modifier: Modifier = Modifier, hint: String? = null,
+    keyboard: KeyboardOptions = KeyboardOptions.Default, actions: KeyboardActions = KeyboardActions.Default) =
+    BasicTextField(value, change, modifier.weight(1f).semantics { contentDescription = label }, enabled = enabled, singleLine = true,
+        textStyle = style.copy(color = lagom.ink), cursorBrush = SolidColor(lagom.accent), keyboardOptions = keyboard, keyboardActions = actions,
+        decorationBox = { inner -> Box { if (value.isEmpty() && hint != null) Text(hint, color = lagom.ink2, style = style, maxLines = 1); inner() } })
+
+/** A many-line field under the rows, as Compose's body: a quiet hint while it is empty. */
+@Composable internal fun AreaInput(value: String, change: (String) -> Unit, enabled: Boolean, hint: String, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+        val style = MaterialTheme.typography.bodyLarge
+        if (value.isEmpty()) Text(hint, Modifier.clearAndSetSemantics {}, color = lagom.ink2, style = style)
+        BasicTextField(value, change, Modifier.fillMaxWidth().heightIn(min = 120.dp).semantics { contentDescription = hint },
+            enabled = enabled, textStyle = style.copy(color = lagom.ink), cursorBrush = SolidColor(lagom.accent))
+    }
+}
+
+/** The full-screen forms on screen; the home's page bar and sidebar step aside while any is. */
+internal val LocalOpenForms = staticCompositionLocalOf { mutableIntStateOf(0) }
+
+/** Material's full-screen dialog, as Compose: Close at the top left, the title, the primary action at the top right,
+ *  then the form's rows. It covers its page, which hides from TalkBack meanwhile. Back closes it too, unless [busy]. */
+@Composable internal fun FormScreen(title: String, action: String, canAct: Boolean, busy: Boolean, close: () -> Unit, act: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit) {
+    val forms = LocalOpenForms.current
+    DisposableEffect(forms) { forms.intValue++; onDispose { forms.intValue-- } }
+    BackHandler { if (!busy) close() }
+    // A Surface takes every touch, so nothing reaches the page underneath.
+    Surface(Modifier.fillMaxSize(), color = lagom.bg) {
+        Column(Modifier.fillMaxSize()) {
+            TopBar(Modifier.statusBarsPadding(), start = 4.dp, end = 12.dp) {
+                LagomIconButton("Close", R.drawable.ic_close, enabled = !busy, onClick = close)
+                BarTitle(title, Modifier.weight(1f))
+                HouseButton(action, primary = true, enabled = canAct && !busy, onClick = act)
+            }
+            // Settings' reading width, so a tablet keeps each label near its value.
+            Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding()
+                .padding(horizontal = 16.dp).padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.widthIn(max = 600.dp).fillMaxWidth(), content = content)
+            }
+        }
+    }
+}
 
 internal fun server(host: String, port: String, username: String, tls: Boolean): MailServer {
     val number = port.toIntOrNull()
@@ -333,8 +375,8 @@ internal class AccountForm(val choosing: Boolean = false, val fromList: Boolean 
 }
 
 /** The desktop's per-account signature: added to new mail, replies and forwards. */
-@Composable internal fun SignatureDialog(model: MailModel, account: MailAccount, close: () -> Unit) {
-    // Saveable, so an edit not yet saved survives rotation; only a fresh dialog loads the stored signature.
+@Composable internal fun SignatureScreen(model: MailModel, account: MailAccount, close: () -> Unit) {
+    // Saveable, so an edit not yet saved survives rotation; only a fresh screen loads the stored signature.
     var text by rememberSaveable(account.id) { mutableStateOf<String?>(null) }
     var saving by remember(account.id) { mutableStateOf(false) }
     LaunchedEffect(account.id) {
@@ -343,23 +385,16 @@ internal class AccountForm(val choosing: Boolean = false, val fromList: Boolean 
         catch (cancelled: CancellationException) { throw cancelled }
         catch (e: Exception) { model.error = e.mailMessage(); close() }
     }
-    AlertDialog(onDismissRequest = { if (!saving) close() }, title = { Text("Signature") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(account.email, style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(text.orEmpty(), { text = it }, enabled = text != null && !saving, minLines = 4,
-                label = { Text("Added to new mail, replies and forwards") }, modifier = Modifier.fillMaxWidth())
+    FormScreen("Signature", "Save", canAct = text != null, busy = saving, close = close, act = {
+        saving = true
+        model.perform {
+            try { requireNotNull(model.core).setSignature(account.id, text.orEmpty()); close() }
+            finally { saving = false }
         }
-    }, confirmButton = {
-        TextButton(enabled = text != null && !saving, modifier = Modifier.heightIn(min = 48.dp), onClick = {
-            saving = true
-            model.perform {
-                try { requireNotNull(model.core).setSignature(account.id, text.orEmpty()); close() }
-                finally { saving = false }
-            }
-        }) { Text("Save") }
-    }, dismissButton = {
-        TextButton(enabled = !saving, modifier = Modifier.heightIn(min = 48.dp), onClick = close) { Text("Cancel") }
-    })
+    }) {
+        FieldRow("Account") { Text(account.email, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        AreaInput(text.orEmpty(), { text = it }, text != null && !saving, "Added to new mail, replies and forwards")
+    }
 }
 
 /** Desktop's "Your name": shown to the people you write to. An empty name falls back to the address. */
