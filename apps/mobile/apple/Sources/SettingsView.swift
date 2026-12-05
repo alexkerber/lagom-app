@@ -3,7 +3,7 @@ import UIKit
 
 /// The Mac's Settings page: Accounts, a row per account
 /// that opens its page (Your name, Signature, Remove account), then General and About. A page in the iPad
-/// sidebar; on a phone a sheet from the mailbox menu's last item. Mobile has no keyboard shortcuts.
+/// sidebar; on a phone a sheet from the mailbox menu's last item. It lists no keys: iPadOS shows them while ⌘ is held.
 struct SettingsView: View {
     let model: MailModel
     /// A phone's sheet, with the sheets' Close at the top left.

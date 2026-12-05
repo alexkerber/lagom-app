@@ -57,7 +57,7 @@ struct TodayView: View {
             // The app bar every page shares, then the day.
             PageTitle(title: "Today") {
                 if let openSettings { BarButton(title: "Settings", icon: "settings", action: openSettings) }
-                BarButton(title: "New task", icon: "plus") { newTask = true }.disabled(planner.lists.isEmpty)
+                BarButton(title: "New task", icon: "plus") { newTask = true }.disabled(planner.lists.isEmpty).keyboardShortcut("t", modifiers: [])
             }
             MonoLabel(text: now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
             Text(greeting)
@@ -437,7 +437,10 @@ struct TodoView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Create at the right end of the header, in the accent as on the Mac; the Duo has it in its column.
             PageTitle(title: "To-do") {
-                if railInset == 0 { BarButton(title: "New task", icon: "plus", primary: true, action: newTask).disabled(planner.lists.isEmpty) }
+                if railInset == 0 {
+                    BarButton(title: "New task", icon: "plus", primary: true, action: newTask).disabled(planner.lists.isEmpty)
+                        .keyboardShortcut("t", modifiers: [])
+                }
             }
                 .pageEdges()
             // Calendar granted but Google Tasks declined or taken back: as the Mac's To-do, ask here.
@@ -1068,12 +1071,12 @@ private struct WeekGrid: View {
                 Button { selected = calendar.startOfDay(for: .now); Task { await planner.showWeek(0) } } label: {
                     Text("Today").lagomFont(.base, .medium).padding(.horizontal, 16).frame(minHeight: 44).contentShape(Capsule())
                 }
-                .buttonStyle(.plain).foregroundStyle(Theme.ink).modifier(RailGlass(shape: Capsule()))
+                .buttonStyle(.plain).foregroundStyle(Theme.ink).modifier(RailGlass(shape: Capsule())).keyboardShortcut("t", modifiers: [])
                 BarButton(title: "Next week", icon: "chevron-right") { Task { await planner.showWeek(1) } }
             }
             // The Mac's accent New event after the week buttons; a phone shows only its plus. On the Duo it is in the column.
             if railInset == 0 && !planner.eventCalendars.isEmpty {
-                BarButton(title: "New event", icon: "plus", primary: true) { newEvent = true }
+                BarButton(title: "New event", icon: "plus", primary: true) { newEvent = true }.keyboardShortcut("n", modifiers: [])
             }
         }
         .frame(minHeight: 44)

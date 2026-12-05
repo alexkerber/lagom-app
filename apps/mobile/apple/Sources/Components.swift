@@ -72,6 +72,20 @@ struct HouseButton: View {
     }
 }
 
+/// A key without a button of its own, such as J and K in the list or ⌘1 for Today. iPadOS lists it under its title
+/// while ⌘ is held. Plain letters reach it only while no text field has focus.
+struct KeyCommand: View {
+    let title: String
+    let key: KeyEquivalent
+    var modifiers: EventModifiers = []
+    let action: () -> Void
+
+    var body: some View {
+        Button(title, action: action).keyboardShortcut(key, modifiers: modifiers)
+            .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+    }
+}
+
 struct IconButton: View {
     let title: String
     let icon: String
@@ -333,9 +347,12 @@ struct SheetScaffold<Content: View, Footer: View>: View {
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { cancelButton.disabled(cancelDisabled) }
+                    // Esc and ⌘Return on an iPad keyboard, as the Mac's sheets.
+                    ToolbarItem(placement: .cancellationAction) { cancelButton.disabled(cancelDisabled).keyboardShortcut(.cancelAction) }
                     if let confirm {
-                        ToolbarItem(placement: .confirmationAction) { confirmButton(confirm).disabled(confirm.disabled) }
+                        ToolbarItem(placement: .confirmationAction) {
+                            confirmButton(confirm).disabled(confirm.disabled).keyboardShortcut(.return, modifiers: .command)
+                        }
                     }
                 }
             }

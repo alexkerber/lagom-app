@@ -130,6 +130,12 @@ struct RootView: View {
             if section == .today { Task { await planner.reloadMail() } }
             if section == .todo { Task { await planner.reloadTodos() } }
         }
+        // The Mac's ⌘1 to ⌘4 on an iPad keyboard.
+        .background {
+            ForEach(Array(AppSection.allCases.filter { $0 != .settings }.enumerated()), id: \.element) { index, page in
+                KeyCommand(title: page.title, key: KeyEquivalent(Character(String(index + 1))), modifiers: .command) { section = page }
+            }
+        }
         // Last, so the sheets above read it too.
         .readsPageMargin()
     }

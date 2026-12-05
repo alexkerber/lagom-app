@@ -249,6 +249,7 @@ struct MailView: View {
             Task { await model.newMessage(account: account) }
         }
         .disabled(model.accounts.isEmpty || model.core == nil || model.preparingCompose)
+        .keyboardShortcut("n", modifiers: .command)
     }
 
     /// The Duo's right column: New message over the list; with a message open, Back, Reply,
@@ -338,7 +339,7 @@ struct MailView: View {
     @ViewBuilder private var headerButtons: some View {
         HStack(spacing: 8) {
             if model.mailbox != .drafts {
-                BarButton(title: "Search", icon: "search") { searching = true; focusOnOpen = true }
+                BarButton(title: "Search", icon: "search") { searching = true; focusOnOpen = true }.keyboardShortcut("f", modifiers: .command)
             }
             if railInset == 0 { composeButton }
         }
@@ -443,6 +444,11 @@ struct MailView: View {
         let words = DateWords()
         return VStack(spacing: 0) {
             header
+                // J and K move through the list, as on the Mac.
+                .background {
+                    KeyCommand(title: "Next message", key: "j") { step(rows, by: 1) }
+                    KeyCommand(title: "Previous message", key: "k") { step(rows, by: -1) }
+                }
             List {
                 Group {
                     if !model.failures.isEmpty {
@@ -548,6 +554,13 @@ struct MailView: View {
         }
     }
 
+    /// Opens the next or previous row; with none open, the first or the last.
+    private func step(_ rows: [MailRow], by offset: Int) {
+        let open = model.selectedID.flatMap { id in rows.firstIndex { $0.id == id || $0.messageIds.contains(id) } }
+        let next = open.map { $0 + offset } ?? (offset > 0 ? 0 : rows.count - 1)
+        if rows.indices.contains(next) { model.selectedID = rows[next].id }
+    }
+
     private var title: String {
         if let folder = model.folder { return folder.name }
         guard model.mailbox == .inbox, let id = model.accountID, let account = model.accounts.first(where: { $0.id == id }) else { return model.mailbox.rawValue }
@@ -616,14 +629,15 @@ extension MailView {
             if !split {
                 BackButton { model.selectedID = nil }
             }
+            // The Mac's single keys on an iPad keyboard: R, L and E.
             HouseButton(title: "Reply", icon: "reply", iconOnly: iconOnly) { Task { await model.prepareCompose(id: id, kind: .reply) } }
-                .disabled(model.preparingCompose)
+                .disabled(model.preparingCompose).keyboardShortcut("r", modifiers: [])
             HouseButton(title: "Later", icon: "later", iconOnly: iconOnly) { act(.later, id: id) }
-                .contextMenu { laterTimes(id: id) }
+                .contextMenu { laterTimes(id: id) }.keyboardShortcut("l", modifiers: [])
             Menu { moreItems(message.row, id: id) } label: { ButtonLabel(title: "More", icon: "more", iconOnly: true) }
                 .menuStyle(.button).menuOrder(.fixed).buttonStyle(HouseButtonStyle())
             Spacer(minLength: 0)
-            HouseButton(title: "Done", icon: "done", primary: true) { act(.done, id: id) }
+            HouseButton(title: "Done", icon: "done", primary: true) { act(.done, id: id) }.keyboardShortcut("e", modifiers: [])
         }
     }
 
