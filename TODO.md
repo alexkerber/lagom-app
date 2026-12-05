@@ -185,6 +185,11 @@ Defaults in the code until the maintainer decides (Figma "Lagom · Folders", fra
 
 ## Product line
 
+- [ ] Mail list: day headings ("Today", "Yesterday", then the date) between rows on desktop.
+- [ ] Calendar: the week number beside the month title, and past days in a quieter colour, on desktop.
+- [ ] Event panel: guests with their reply (accepted, declined, no reply) and the organizer, plus "Email guests", which opens a new message to all of them, on desktop.
+- [ ] New event: Location and Alert (reminder) fields on desktop. Repeat comes later.
+- [ ] Today: one large greeting, one sentence and one "Open Inbox" action; a suggested time for the next mail check. Needs a design pass against DESIGN_PROMPT.md first.
 - [ ] Desktop: a "Run in the background" setting. lagom starts at login and keeps a menu bar icon after the last window closes or Quit, so mail keeps syncing and connected AI agents can still reach it. Quit from the menu bar icon ends it. macOS first (login item through SMAppService, also in the Mac App Store sandbox); Windows and Linux after.
 - [ ] Mobile parity: iOS and Android lag far behind desktop. Parity table and ranked gaps first, then close the daily-mail gaps.
   - [x] undo send and Later choices on iOS and Android — done 2026-11-13.
