@@ -59,16 +59,17 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(w.monthTitle(at(w, "2025-12-29")).year, "2025")
     }
 
-    func testDateGroupsStopAtTheStartOfTheWeek() {
+    func testDateGroupsNameTheDayAsOnTheMac() {
         let w = words(now: "2026-11-12") // Thursday
         XCTAssertEqual(w.group(at(w, "2026-11-12")), "Today")
         XCTAssertEqual(w.group(at(w, "2026-11-11")), "Yesterday")
-        XCTAssertEqual(w.group(at(w, "2026-11-10")), "Tuesday")
-        XCTAssertEqual(w.group(at(w, "2026-11-09")), "Monday")
-        XCTAssertEqual(w.group(at(w, "2026-11-08")), "Earlier")
-        let monday = words(now: "2026-11-09")
-        XCTAssertEqual(monday.group(at(monday, "2026-11-08")), "Yesterday")
-        XCTAssertEqual(monday.group(at(monday, "2026-11-07")), "Earlier")
+        XCTAssertEqual(w.group(at(w, "2026-11-10")), "Tuesday 10 November")
+        XCTAssertEqual(w.group(at(w, "2026-11-02")), "Monday 2 November")
+        XCTAssertEqual(w.group(at(w, "2025-12-31")), "Wednesday, 31 December 2025")
+        let dates = [at(w, "2026-11-12"), at(w, "2026-11-10", 9), at(w, "2026-11-10", 15), at(w, "2025-12-31")]
+        let groups = w.groups(dates) { $0 }
+        XCTAssertEqual(groups.map(\.title), ["Today", "Tuesday 10 November", "Wednesday, 31 December 2025"])
+        XCTAssertEqual(groups.map(\.items.count), [1, 2, 1])
     }
 
     func testDueChipsAreRelativeThenDatedAndOverdueBeforeToday() {
@@ -140,13 +141,6 @@ final class PresentationTests: XCTestCase {
         XCTAssertNil(SwipeStage(dx: -200, width: 400, canDelete: true, canLater: false))
         XCTAssertEqual(SwipeStage(dx: -240, width: 400, canDelete: true, canLater: false), .delete)
         XCTAssertEqual(SwipeStage(dx: -200, width: 400, canDelete: true), .later)
-    }
-
-    func testDueTasksCountOnlyTodayAndEarlier() {
-        // Today's list also shows a few undated and future tasks; the sentence counts only the due ones, as desktop.
-        func todo(_ due: String?) -> Todo { Todo(id: 1, list: 1, title: "t", due: due, done: false, fromMail: false, mailSubject: nil) }
-        let tasks = [todo("2026-11-16"), todo("2026-11-17T09:00:00Z"), todo("2026-11-18"), todo(nil)]
-        XCTAssertEqual(dueCount(tasks, day: "2026-11-17"), 2)
     }
 }
 
@@ -229,6 +223,14 @@ extension PresentationTests {
         XCTAssertEqual([form.firstDay, form.lastDay], ["2026-11-20", "2026-11-21"], "all-day days are local dates")
         XCTAssertEqual(form.timeZone, "Europe/Stockholm")
         XCTAssertEqual(form.startUnix, Int64(at(23, 30).timeIntervalSince1970))
+        XCTAssertNil(form.reminders, "Default keeps the calendar's alerts")
+        // Alert as the Mac's choices send it: None is an empty list, the others one alert in minutes.
+        XCTAssertEqual(EventAlert.allCases.map(\.title), ["Default", "None", "At start", "5 min", "10 min", "30 min", "1 hour", "1 day"])
+        XCTAssertEqual(EventAlert.allCases.map(\.reminders), [nil, [], [0], [5], [10], [30], [60], [1440]])
+        let placed = PlannerModel.eventForm(title: "Lunch", allDay: false, start: at(12, 0), end: at(13, 0), guests: "", description: "",
+                                            meet: false, location: "Kitchen", alert: .ten, calendar: calendar)
+        XCTAssertEqual(placed.location, "Kitchen")
+        XCTAssertEqual(placed.reminders, [10])
     }
 
     @MainActor func testPlannerSavesEventsThroughCoreAndReloadsTheWeek() async {

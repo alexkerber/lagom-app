@@ -35,7 +35,7 @@ enum MailboxChoice: String, CaseIterable, Identifiable {
         case .later: ("Nothing waiting.", "Mail you put off waits here.")
         case .sent: ("Nothing sent.", "Mail you send lands here.")
         case .done: ("Nothing done yet.", "Mail you mark Done lands here.")
-        case .drafts: ("No drafts", nil)
+        case .drafts: ("No drafts.", "Mail you close before you send it waits here.")
         case .trash: ("Trash is empty.", "Deleted mail lands here.")
         }
     }
@@ -450,13 +450,14 @@ final class MailModel: InboxProgress {
         } catch { self.error = error.localizedDescription }
     }
 
-    /// A new message from the account, starting with its signature.
-    func newMessage(account: String) async {
+    /// A new message from the account, starting with its signature; Calendar's "Email guests" fills To and Subject.
+    func newMessage(account: String, to: [String] = [], subject: String = "") async {
         guard let core, composeDraft == nil, !preparingCompose else { return }
         preparingCompose = true
         defer { preparingCompose = false }
         do {
             var draft = ComposeDraft(account: account, email: accounts.first { $0.id == account }?.email ?? "")
+            (draft.to, draft.subject) = (to.joined(separator: ", "), subject)
             draft.body = try await core.newMailBody(accountId: account)
             draft.startBody = draft.body
             guard composeDraft == nil else { return }

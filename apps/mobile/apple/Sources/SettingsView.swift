@@ -3,10 +3,10 @@ import UIKit
 
 /// The Mac's Settings page: Accounts, a row per account
 /// that opens its page (Your name, Signature, Remove account), then General and About. A page in the iPad
-/// sidebar; on a phone a sheet from the mailbox menu's last item. Mobile has no keyboard shortcuts.
+/// sidebar; on a phone a sheet from the mailbox menu's last item. It lists no keys: iPadOS shows them while ⌘ is held.
 struct SettingsView: View {
     let model: MailModel
-    /// A phone's sheet, with Close.
+    /// A phone's sheet, with the sheets' Close at the top left.
     var sheet = false
     /// The account whose page is open; nil shows the list.
     @State private var open: String?
@@ -19,6 +19,11 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        // A phone's sheet closes at the top left, as every sheet.
+        if sheet { SheetScaffold(title: "Settings", cancel: { dismiss() }) { page } } else { page }
+    }
+
+    private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
                 if let index = model.accounts.firstIndex(where: { $0.id == open }) {
@@ -53,7 +58,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var mainPage: some View {
-        PageTitle(title: "Settings") { closeButton }
+        if !sheet { PageTitle(title: "Settings") { EmptyView() } }
         group("Accounts", note: "The email addresses in lagom. Only you see them.") {
             ForEach(Array(model.accounts.enumerated()), id: \.element.id) { index, account in
                 if index > 0 { hairline(inset: 64) }
@@ -92,12 +97,8 @@ struct SettingsView: View {
 
     /// One account, as on the Mac: Your name and Signature, then Remove account.
     @ViewBuilder private func accountPage(_ account: MailAccount, color: Color) -> some View {
-        HStack {
-            BackButton(label: "Back to Settings") { open = nil }
-            Spacer()
-            closeButton
-        }
-        .padding(.bottom, -16)
+        BackButton(label: "Back to Settings") { open = nil }
+            .padding(.bottom, -16)
         HStack(spacing: 16) {
             Avatar(account: account, color: color, side: 48)
             VStack(alignment: .leading, spacing: 2) {
@@ -122,10 +123,6 @@ struct SettingsView: View {
             Text("Removes the account and its saved mail from this \(UIDevice.current.model). Your mail stays with your provider.")
                 .lagomFont(.small).foregroundStyle(Theme.secondary).padding(.top, 8)
         }
-    }
-
-    @ViewBuilder private var closeButton: some View {
-        if sheet { BarButton(title: "Close", icon: "close") { dismiss() } }
     }
 
     /// A titled group: a mono label, an optional line, then its rows in one hairline frame.

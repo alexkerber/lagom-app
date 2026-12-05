@@ -189,11 +189,12 @@ final class PlannerModel {
 
     /// The form core reads: instants for a timed event, the first and last day for an all-day one.
     nonisolated static func eventForm(title: String, allDay: Bool, start: Date, end: Date, guests: String, description: String,
-                                      meet: Bool, calendar: Calendar = .current) -> EventForm {
+                                      meet: Bool, location: String = "", alert: EventAlert = .standard, calendar: Calendar = .current) -> EventForm {
         let words = DateWords(calendar: calendar)
         return EventForm(title: title, allDay: allDay, startUnix: Int64(start.timeIntervalSince1970.rounded(.down)),
                          endUnix: Int64(end.timeIntervalSince1970.rounded(.down)), firstDay: words.coreDay(start), lastDay: words.coreDay(end),
-                         timeZone: calendar.timeZone.identifier, guests: guests, description: description, meet: meet)
+                         timeZone: calendar.timeZone.identifier, guests: guests, description: description, meet: meet,
+                         location: location, reminders: alert.reminders)
     }
 
     nonisolated static func monday(_ date: Date, calendar: Calendar = .current) -> Date {
@@ -248,5 +249,37 @@ final class PlannerModel {
         guard let core, !name.isEmpty else { return }
         do { _ = try await core.addTodoList(name: name) } catch { self.error = error.localizedDescription }
         await reloadTodos()
+    }
+}
+
+/// New event's Alert, desktop `new_event::ALERTS`: Default keeps the calendar's alerts, None turns them off.
+enum EventAlert: CaseIterable, Hashable {
+    case standard, none, atStart, five, ten, thirty, hour, day
+
+    var title: String {
+        switch self {
+        case .standard: "Default"
+        case .none: "None"
+        case .atStart: "At start"
+        case .five: "5 min"
+        case .ten: "10 min"
+        case .thirty: "30 min"
+        case .hour: "1 hour"
+        case .day: "1 day"
+        }
+    }
+
+    /// Minutes before the start, as `EventForm.reminders` takes them.
+    var reminders: [UInt32]? {
+        switch self {
+        case .standard: nil
+        case .none: []
+        case .atStart: [0]
+        case .five: [5]
+        case .ten: [10]
+        case .thirty: [30]
+        case .hour: [60]
+        case .day: [1440]
+        }
     }
 }
