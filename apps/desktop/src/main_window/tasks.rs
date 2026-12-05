@@ -405,6 +405,8 @@ impl MainWindow {
 
     /// Today's and To-do's hint bar: how to start, and what a selected task answers to.
     pub(super) fn task_hint(&self, window: &Window) -> Div {
+        // While a title is edited the keys type into it: no hints.
+        if self.today.editor.is_some() { return hint_bar(&self.theme, &[]); }
         if self.today.focused && self.today.selected.is_some() && self.today.editor.is_none() && self.focus.is_focused(window) {
             hint_bar(&self.theme, &[(&["up", "down"], "select"), (&["space"], "complete"), (&["enter"], "rename"), (&["alt-up", "alt-down"], "reorder")])
                 .debug_selector(|| "task-hint".into())
@@ -414,8 +416,10 @@ impl MainWindow {
     }
 
     /// The page's create action at the right end of Today's and To-do's header; the inline rows stay a second way in.
-    pub(super) fn new_task_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        button(&self.theme, "New task", Some(self.theme.accent)).on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)))
+    /// None with no list to add to.
+    pub(super) fn new_task_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        self.today.default.is_some().then(|| button(&self.theme, "New task", Some(self.theme.accent))
+            .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx))))
     }
 
     pub(super) fn add_task_row(&self, list: Option<i64>, home: bool, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -665,7 +669,7 @@ impl MainWindow {
                 .on_click(cx.listener(|this, _, window, cx| this.edit_task(Edit::AddList, window, cx))).into_any_element(),
         });
         div().relative().flex_1().min_w(px(0.)).flex().flex_col().gap(px(16.))
-            .child(page_header(self.header_lead, page_title("To-do"), None).child(self.new_task_button(cx)))
+            .child(page_header(self.header_lead, page_title("To-do"), None).children(self.new_task_button(cx)))
                 .when(matches!(self.page, Page::Todo), |d| d.children(self.today.calendar_accounts.iter().filter_map(|(account, _)| {
                     let state = self.today.task_sync.get(&account.id);
                     let text = task_sync_label(self.today.task_access.contains(&account.id), state)?;

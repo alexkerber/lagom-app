@@ -378,31 +378,49 @@ impl TextLayout {
                 }
 
                 let mut line_wrapper = cx.text_system().line_wrapper(text_style.font(), font_size);
-                // Layout measures more than once at different widths: truncate a fresh copy each time,
-                // or a second, wider truncation keeps the first one's run lengths and can split a character.
-                let mut runs = runs.clone();
-                let text = if let Some(truncate_width) = truncate_width {
-                    line_wrapper.truncate_line(
-                        text.clone(),
-                        truncate_width,
-                        &truncation_suffix,
-                        &mut runs,
-                    )
-                } else {
-                    text.clone()
+                // A clamped text is truncated to `width * lines`, but wrapping leaves slack at each line end,
+                // so the last line can still overflow. Shrink the budget by that overflow and shape again.
+                let mut budget = truncate_width;
+                let mut tries = 0;
+                let (text, lines) = loop {
+                    // Layout measures more than once at different widths: truncate a fresh copy each time,
+                    // or a second, wider truncation keeps the first one's run lengths and can split a character.
+                    let mut runs = runs.clone();
+                    let text = match budget {
+                        Some(width) => line_wrapper.truncate_line(text.clone(), width, &truncation_suffix, &mut runs),
+                        None => text.clone(),
+                    };
+                    let Some(lines) = window
+                        .text_system()
+                        .shape_text(
+                            text.clone(),
+                            font_size,
+                            &runs,
+                            wrap_width,            // Wrap if we know the width.
+                            text_style.line_clamp, // Limit the number of lines if line_clamp is set.
+                        )
+                        .log_err()
+                    else {
+                        break (text, None);
+                    };
+                    let overflow = match (budget, wrap_width, text_style.line_clamp, lines.last()) {
+                        (Some(_), Some(wrap), Some(max), Some(last)) if max > 1 && text != truncation_suffix => {
+                            let start = last.wrap_boundaries().last().map_or(Pixels::ZERO, |b| {
+                                last.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix].position.x
+                            });
+                            last.unwrapped_layout.width - start - wrap
+                        }
+                        _ => Pixels::ZERO,
+                    };
+                    tries += 1;
+                    if overflow <= Pixels::ZERO || tries == 4 {
+                        break (text, Some(lines));
+                    }
+                    budget = budget.map(|b| b - overflow.ceil());
                 };
                 let len = text.len();
 
-                let Some(lines) = window
-                    .text_system()
-                    .shape_text(
-                        text,
-                        font_size,
-                        &runs,
-                        wrap_width,            // Wrap if we know the width.
-                        text_style.line_clamp, // Limit the number of lines if line_clamp is set.
-                    )
-                    .log_err()
+                let Some(lines) = lines
                 else {
                     element_state.0.borrow_mut().replace(TextLayoutInner {
                         lines: Default::default(),

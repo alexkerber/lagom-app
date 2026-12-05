@@ -1674,7 +1674,14 @@ pub(crate) fn hint_bar(t: &Theme, hints: &[(&[&str], &str)]) -> Div {
 /// It opens the sheet as the palette's New message does; the C key only works on Mail, so the tip names none.
 fn new_message_button(t: &Theme, cx: &mut Context<MainWindow>) -> Stateful<Div> {
     icon_button(t, "new-message", "icons/new-message.svg", "New message")
-        .on_click(cx.listener(|this, _, window, cx| this.open_compose(false, window, cx)))
+        .on_click(cx.listener(|this, _, window, cx| this.new_message(window, cx)))
+}
+
+impl MainWindow {
+    /// The New message buttons. Not over the event editor: closing the sheet would take its focus.
+    pub(super) fn new_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.week.editor.is_none() { self.open_compose(false, window, cx); }
+    }
 }
 
 pub(crate) fn button(t: &Theme, label: &'static str, fill: Option<Rgba>) -> Stateful<Div> {
@@ -1949,8 +1956,9 @@ impl MainWindow {
             // Elsewhere the same row tops the sidebar. The sidebar button floats above it (`sidebar_button`).
             .pt(px(if cfg!(target_os = "macos") { 11. } else { 12. }))
             // No tab stop: Tab would leave Compose's field cycle. ⌘K and the menu are the keyboard route.
-            // No gap: at the narrowest sidebar the two buttons just clear the sidebar button.
-            .child(div().flex().flex_shrink_0().justify_end()
+            // No gap, and 2 pt into the sidebar's padding: at the narrowest sidebar (180) the two buttons then just
+            // clear the sidebar button on macOS (x 114).
+            .child(div().flex().flex_shrink_0().justify_end().mr(px(-2.))
                 .child(icon_button(t, "search", "icons/search.svg", if cfg!(target_os = "macos") { "Search · ⌘K" } else { "Search · Ctrl+K" })
                     // The same action as ⌘K and the menu, so all three open it on the same pages.
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx)))
@@ -2818,9 +2826,11 @@ impl Render for MainWindow {
         self.sidebar_shown_w = if welcome { 0. } else { drawn };
         // The page header shares the window controls' row in every sidebar state, so it never moves.
         // Beside the rail or with no sidebar, it starts after the controls instead (`header_lead`).
-        let panel_top = if welcome { 36. } else { 8. };
-        let edge = 8.;
         self.header_lead = if welcome { PAGE_GUTTER } else { (rail::controls_end(self.panes.sidebar_hidden) - drawn).max(PAGE_GUTTER) };
+        // Add Account has no page header: its Back button starts below the controls when they reach into the page.
+        let below_controls = matches!(self.page, Page::AddAccount(_)) && self.header_lead > PAGE_GUTTER;
+        let panel_top = if welcome { 36. } else if below_controls { rail::TITLE_ROW } else { 8. };
+        let edge = 8.;
         let list_height = (f32::from(window.viewport_size().height) - panel_top - edge - 2. - self.list_header_height() - HINT_H).max(0.);
         let title = match &self.page {
             Page::Mail => self.list_title(),
@@ -4906,7 +4916,7 @@ mod dispatch {
         // The traffic lights' row is y 11..39 (centre 25); New message ends at the sidebar's right padding, Search beside it.
         let sidebar = view.read_with(cx, |v, _| v.sidebar_w);
         let row = if cfg!(target_os = "macos") { 25. } else { 26. };
-        assert_eq!((f32::from(new.center().y), f32::from(new.right())), (row, sidebar - 12.));
+        assert_eq!((f32::from(new.center().y), f32::from(new.right())), (row, sidebar - 10.));
         assert_eq!((f32::from(search.center().y), search.right()), (row, new.left()));
         cx.simulate_click(search.center(), Default::default());
         assert_eq!(view.read_with(cx, |v, cx| v.palette.as_ref().map(|p| p.read(cx).query(cx))).as_deref(), Some(""));

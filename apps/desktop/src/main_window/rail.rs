@@ -84,7 +84,7 @@ impl MainWindow {
             .child(button("rail-search", "icons/search.svg", SEARCH_TIP, false)
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx)))
             .child(button("rail-new-message", "icons/new-message.svg", "New message", false)
-                .on_click(cx.listener(|this, _, window, cx| this.open_compose(false, window, cx))))
+                .on_click(cx.listener(|this, _, window, cx| this.new_message(window, cx))))
             .child(div().h(px(8.)).flex_shrink_0())
             .children(SECTIONS.iter().enumerate().map(|(ix, &(_, path))| {
                 let active = matches!((&self.page, ix), (Page::Home, 0) | (Page::Mail | Page::Drafts, 1) | (Page::Calendar, 2) | (Page::Todo, 3));
