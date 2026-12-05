@@ -150,7 +150,7 @@ impl MainWindow {
 /// Today's Mail section lists this many unread messages, as on iOS and Android.
 const TODAY_MAIL: usize = 3;
 /// Today's date line: "Thursday, 19 November", as iOS writes it.
-const TODAY_DATE: &str = "%A, %-d %B";
+const TODAY_DATE: &str = crate::mail::DAY_DATE;
 
 impl MainWindow {
     /// Today's short look at unread mail, as on iOS and Android: a dot, the sender and the subject; a row opens it.
@@ -190,7 +190,7 @@ impl MainWindow {
 /// A section title on Today: small Geist Mono capitals, like the site's labels.
 pub(super) fn heading(t: &Theme, text: &'static str) -> Div { label(t, text.to_owned()) }
 
-fn label(t: &Theme, text: String) -> Div {
+pub(super) fn label(t: &Theme, text: String) -> Div {
     div().font_family(font::MONO).font_weight(FontWeight::MEDIUM).text_size(px(12.)).text_color(t.ink2).child(text.to_uppercase())
 }
 

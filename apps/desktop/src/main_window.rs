@@ -2154,7 +2154,7 @@ impl MainWindow {
             if let Some((_, label)) = self.inbox.date_headers.iter().find(|h| h.0 == i) {
                 // shortcut: headers scroll with virtual rows; add sticky positioning when the virtualizer supports it directly.
                 rows.push(div().h(px(polish::GROUP_H)).flex_shrink_0().flex().items_center().px(px(10.))
-                    .text_size(px(size::SMALL)).text_color(t.ink2).child(label.clone())
+                    .child(home::label(&t, label.clone()))
                     .debug_selector(move || format!("date-group-{i}")).into_any_element());
             }
             rows.extend(ghosts_at(i));
