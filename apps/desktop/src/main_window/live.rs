@@ -1316,13 +1316,9 @@ impl MainWindow {
 
     /// "synced 10:12": the list footer has no room for the account name, the sidebar shows it.
     pub(super) fn sync_state(&self) -> Option<SharedString> {
-        self.sync_text(None)
-    }
-
-    pub(super) fn sync_text(&self, remaining: Option<u64>) -> Option<SharedString> {
         let live = self.live.as_ref()?;
         let account = live.account()?;
-        Some(live.shown_sync(&account.id).unwrap_or(SyncState::Syncing).status(remaining).text.into())
+        Some(live.shown_sync(&account.id).unwrap_or(SyncState::Syncing).status(None).text.into())
     }
 
     /// Why the current account did not sync, if it did not.
@@ -4622,7 +4618,7 @@ mod tests {
             } else {
                 view.update_in(cx, |_, w, _| w.activate_window());
                 cx.run_until_parked();
-                let label = if action == "approve" { "Send" } else { "Deny and revoke" };
+                let label = if action == "approve" { "Send" } else { "Deny and disconnect" };
                 let at = cx.debug_bounds(label).unwrap().center();
                 {
                     cx.simulate_click(at, Default::default());

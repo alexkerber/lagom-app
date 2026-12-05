@@ -52,6 +52,7 @@ pub(crate) const LIST: &[Group] = &[
         ("Complete task", &["space"]),
         ("New event", &["n"]),
         ("Previous and next week", &["left", "right"]),
+        ("Show or hide the calendar panel", &["alt-secondary-p"]),
     ]),
     ("Everywhere", &[
         ("Search", &["secondary-k"]),
@@ -127,7 +128,8 @@ mod tests {
             ("Show sidebar", "alt-secondary-s", "Show sidebar · ⌥⌘S", "Show sidebar · Ctrl+Alt+S"),
             ("Delete", "backspace", "Delete · ⌫", "Delete · Backspace"),
             ("Task actions", "alt-enter", "Task actions · ⌥↵", "Task actions · Alt+Enter"),
-            ("Today", "secondary-1", "Today · ⌘1", "Today · Ctrl+1")] {
+            ("Today", "secondary-1", "Today · ⌘1", "Today · Ctrl+1"),
+            ("Calendar panel", "alt-secondary-p", "Calendar panel · ⌥⌘P", "Calendar panel · Ctrl+Alt+P")] {
             assert_eq!((tip_for(name, chord, true).as_ref(), tip_for(name, chord, false).as_ref()), (mac, other), "{chord}");
         }
     }
