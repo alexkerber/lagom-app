@@ -172,13 +172,13 @@ impl MainWindow {
         #[cfg(test)]
         let summary = summary.debug_selector(move || format!("{} messages selected", members.len()));
         div().flex_1().min_w(px(0.)).h_full().flex().flex_col()
+            // The reading toolbar's slots: Reply stays as an empty slot, so Later and More do not move.
             .child(toolbar().flex_wrap().h_auto().min_h(px(HEADER_H)).py(px(8.)).pl(px(TOOLBAR_LEAD)).pr(px(PAGE_GUTTER))
+                .child(polish::shortcut_button(t, "Reply", None, self.hints.visible).invisible())
                 .when(!trash, |d| d
-                    .child(polish::shortcut_button(t, "Later", None, self.hints.visible).on_click(cx.listener(|this, _, _, cx| this.act(Move::Later, cx))))
-                    .child(button(t, "Delete", None).on_click(cx.listener(|this, _, _, cx| this.act(Move::Delete, cx)))))
-                .child(polish::shortcut_button(t, "Move", None, self.hints.visible).on_click(cx.listener(|this, _, window, cx| this.open_palette("move ", window, cx))))
-                .child(polish::shortcut_button(t, if seen { "Mark read" } else { "Mark unread" }, None, self.hints.visible)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_read(cx))))
+                    .child(polish::shortcut_button(t, "Later", None, self.hints.visible).on_click(cx.listener(|this, _, _, cx| this.act(Move::Later, cx)))))
+                .child(polish::toolbar_menu(t, self.message_menu == Some(polish::TOOLBAR_MENU), trash, seen, true,
+                    cx.listener(|this, action: &polish::MessageAction, window, cx| this.toolbar_action(*action, window, cx))))
                 .child(div().flex_1())
                 .child(polish::shortcut_button(t, if trash { "Move to Inbox" } else { "Done" }, Some(t.accent), self.hints.visible)
                     .on_click(cx.listener(move |this, _, _, cx| this.act(if trash { Move::Inbox } else { Move::Done }, cx)))))
@@ -432,12 +432,23 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("3 messages selected").is_some());
         let done = cx.debug_bounds("Done").unwrap();
-        for button in ["Done", "Later", "Delete", "Move", "Mark read"] {
+        for button in ["Done", "Later", "More"] {
             let bounds = cx.debug_bounds(button).unwrap();
             let summary = cx.debug_bounds("3 messages selected").unwrap();
             assert!(bounds.left() >= summary.left() && bounds.right() <= summary.right());
             assert!(bounds.top() < done.top() || bounds.right() <= done.right(), "Done must sit last");
         }
+        // Later and More keep the slots they have for one message; Delete, Move and Mark read are in More.
+        cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); });
+        let (reply, later, more) = (cx.debug_bounds("Reply").unwrap(), cx.debug_bounds("Later").unwrap(), cx.debug_bounds("More").unwrap());
+        assert!(reply.right() <= later.left() && later.right() <= more.left());
+        for removed in ["Delete", "Move", "Mark read"] { assert!(cx.debug_bounds(removed).is_none(), "{removed} belongs in More"); }
+        cx.simulate_click(more.center(), Default::default());
+        assert!(view.read_with(cx, |v, _| v.message_menu == Some(polish::TOOLBAR_MENU)));
+        cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); });
+        for item in ["Move", "Delete", "Mark read"] { assert!(cx.debug_bounds(format!("menu-{item}").leak()).is_some()); }
+        assert!(cx.debug_bounds("menu-Forward").is_none(), "Forward writes to one message");
+        cx.simulate_click(more.center(), Default::default());
         let before = view.read_with(cx, |v, _| v.inbox.items.len());
         let at = cx.debug_bounds("Done").unwrap().center();
         cx.simulate_click(at, Default::default());

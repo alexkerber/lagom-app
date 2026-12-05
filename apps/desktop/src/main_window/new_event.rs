@@ -238,14 +238,18 @@ impl MainWindow {
                 }))
                 .child(editor.fields[index].clone()));
         let mut sheet = div().id("new-event-sheet").debug_selector(|| "new-event-sheet".into())
-            .key_context("NewEvent").relative().occlude().w(px(400.)).max_h(relative(0.95)).overflow_y_scroll().p(px(20.))
+            .key_context("NewEvent").relative().occlude().w(px(SHEET_W)).max_h(relative(0.9)).overflow_y_scroll().p(px(20.))
             .rounded(px(radius::PANEL)).border_1().border_color(t.line).bg(t.raised).shadow_lg()
             .flex().flex_col().gap(px(12.))
             .on_action(|_: &crate::text_input::FocusNext, window, _| window.focus_next())
             .on_action(|_: &crate::text_input::FocusPrev, window, _| window.focus_prev())
             .capture_action(cx.listener(|this, _: &crate::text_input::Enter, window, cx| { this.save_new_event(window, cx); cx.stop_propagation(); }))
             .capture_action(cx.listener(|this, _: &crate::text_input::Escape, window, cx| { this.cancel_new_event(window, cx); cx.stop_propagation(); }))
-            .child(div().font_family(font::DISPLAY).text_size(px(size::TITLE)).font_weight(FontWeight::BOLD).child("New event"))
+            // Close at the left, as on every sheet; the drawing, not its button, starts on the padding.
+            .child(div().flex().items_center().gap(px(4.)).ml(px(-6.))
+                .child(icon_button(&t, "new-event-close", "icons/close.svg", "Close · Esc")
+                    .on_click(cx.listener(|this, _, window, cx| this.cancel_new_event(window, cx))))
+                .child(sheet_title("New event")))
             .child(field(TITLE, "Title", cx))
             .child(div().flex().gap(px(8.)).child(field(DATE, "Date", cx)).child(field(END_DATE, if editor.all_day { "Last day" } else { "End date" }, cx)))
             .when(!editor.all_day, |d| d.child(div().flex().gap(px(8.)).child(field(START, "Start · ↑ ↓ 15 min", cx)).child(field(END, "End · ↑ ↓ 15 min", cx))))
@@ -321,7 +325,7 @@ impl MainWindow {
                         if event.keystroke.key == "space" { this.save_new_event(window, cx); cx.stop_propagation(); }
                     })).on_click(cx.listener(|this, _, window, cx| this.save_new_event(window, cx)))));
         if pending { sheet = sheet.child(div().absolute().inset_0().occlude()); }
-        div().absolute().inset_0().flex().items_center().justify_center().occlude()
+        sheet_layer().occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(sheet.with_animation("new-event-arrive", Animation::new(crate::theme::motion::COMPOSE), |d, v|
                 d.mt(px(crate::motion::travel(12.) * (1. - spring(v)))).opacity(ease_out_quint()(v))))

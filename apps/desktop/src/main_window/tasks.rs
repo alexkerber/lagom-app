@@ -607,14 +607,13 @@ impl MainWindow {
             // The gutter is inside the scroll view, so row plates reaching past it are not clipped.
             .px(px(PAGE_GUTTER));
         if self.today.lists.is_empty() {
-            groups = groups.items_center().justify_center().gap(px(12.))
-                .child(icon("icons/todo.svg", t.ink2, 32.))
-                .child(div().debug_selector(|| "No lists yet".into()).text_color(t.ink2).child("No lists yet"));
+            groups = groups.items_center().justify_center()
+                .child(empty_state(&t, "icons/todo.svg", "No lists yet.", Some("Start one with New list.")).flex_none().pb(px(0.)).debug_selector(|| "No lists yet".into()));
         }
+        // Above the lists, which keep their New task rows and done tasks.
         if !self.today.lists.is_empty() && self.today.lists.iter().all(|list| open_count(&self.today.tasks, list.id) == 0) {
-            groups = groups.child(div().debug_selector(|| "todo-clear".into()).py(px(48.)).text_center()
-                .font_family(font::DISPLAY).font_weight(FontWeight::BOLD).text_size(px(size::HERO)).tracking(crate::theme::face::DISPLAY_TRACKING)
-                .line_height(relative(1.05)).child("Nothing to do. A clear day."));
+            groups = groups.child(empty_state(&t, "icons/complete-task.svg", "Nothing to do.", Some("A clear day.")).flex_none().pt(px(32.)).pb(px(16.))
+                .debug_selector(|| "todo-clear".into()));
         }
         for (ix, list) in self.today.lists.iter().enumerate() {
             let id = list.id;
@@ -1175,10 +1174,11 @@ mod tests {
         let empty = cx.debug_bounds("No lists yet").expect("empty state");
         let icon = cx.debug_bounds("icon-icons/todo.svg").unwrap();
         assert_eq!(icon.size, gpui::size(px(32.), px(32.)));
-        assert!(icon.bottom() <= empty.top());
+        assert!(icon.top() >= empty.top() && icon.bottom() <= empty.bottom());
         let groups = cx.debug_bounds("today-groups").unwrap();
         assert!((empty.center().x - groups.center().x).abs() < px(1.));
-        assert!((empty.center().y - groups.center().y).abs() < px(30.));
+        // The New list row sits under it, so the pair, not the empty state alone, is centred.
+        assert!((empty.center().y - groups.center().y).abs() < px(40.));
         let at = cx.debug_bounds("new-list").unwrap().center();
         cx.simulate_click(at, Default::default());
         view.read_with(cx, |v, _| assert!(matches!(v.today.editor, Some((Edit::AddList, _)))));

@@ -360,8 +360,7 @@ impl MainWindow {
         let hint = hint_bar(&t, &[(&["left", "right"], "navigate"), (&["t"], "today"), (&["n"], "new event")]);
         if !allowed {
             let mut empty = div().flex().flex_1().min_h(px(0.)).gap(px(16.))
-                .child(div().flex_1().flex().flex_col().items_center().justify_center().gap(px(8.))
-                    .child(icon("icons/calendar.svg", t.ink2, 32.)).child(mono("Connect a calendar to see your events", t.ink2)));
+                .child(empty_state(&t, "icons/calendar.svg", "No calendar yet.", Some("Connect a calendar to see your events.")));
             if show_panel { empty = empty.child(self.calendar_panel(window, cx)); }
             return page.child(content.child(empty)).child(hint).child(self.new_event_sheet(cx));
         }

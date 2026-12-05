@@ -187,7 +187,7 @@ impl Render for MessageWindow {
                     .child(button(&t, "Reply", None).on_click(cx.listener(|this, _, _, cx| this.reply(cx))))
                     .when(!in_trash, |d| d
                         .child(button(&t, "Later", None).on_click(cx.listener(|this, _, _, cx| this.act(Move::Later, cx)))))
-                    .child(polish::toolbar_menu(&t, self.more, in_trash, unread,
+                    .child(polish::toolbar_menu(&t, self.more, in_trash, unread, false,
                         cx.listener(|this, action: &polish::MessageAction, _, cx| this.more_action(*action, cx))))
                     .when((web || m.rich.is_some()) && self.web.has_remote && !m.remote, |d| {
                         d.child(button(&t, "Load remote images", None).on_click(cx.listener(move |this, _, _, cx| {

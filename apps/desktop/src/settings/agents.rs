@@ -332,7 +332,7 @@ pub(super) const CONSENT: &str = "This agent can read and act on your mail and c
 
 /// Every Settings page for AI Agents: its header, and the content under it.
 pub fn view(t: &Theme, lead: f32, a: &Agents, accounts: &[Account], colors: &[Rgba], cx: &mut Context<MainWindow>) -> (Div, Div) {
-    let (enabled, confirm, sidebar) = (a.enabled, a.confirm, a.sidebar);
+    let (enabled, confirm) = (a.enabled, a.confirm);
     let socket_error = a.socket_error.map(Code::message);
     #[cfg(windows)]
     let socket_error = socket_error.or_else(|| (enabled && cx.try_global::<PipeBindFailed>().is_some_and(|s| s.0))
@@ -458,10 +458,7 @@ pub fn view(t: &Theme, lead: f32, a: &Agents, accounts: &[Account], colors: &[Rg
     let options = plate(t).px(px(14.)).py(px(6.))
         .child(stop(t, toggle_row(t, "Confirmation pop-ups", a.confirm))
             .on_click(cx.listener(move |this, _, _, cx| this.agent_change(AgentChange::Toggle(Setting::Confirm, !confirm), cx))))
-        .child(note(t, "Ask before an agent sends mail or changes an event.").pb(px(8.)))
-        .child(div().border_t_1().border_color(t.line).pt(px(4.))
-            .child(stop(t, toggle_row(t, "Show AI Agents in sidebar", a.sidebar))
-                .on_click(cx.listener(move |this, _, _, cx| this.agent_change(AgentChange::Toggle(Setting::Sidebar, !sidebar), cx)))));
+        .child(note(t, "Ask before an agent sends mail or changes an event.").pb(px(8.)));
 
     (header, div()
         .w_full()
@@ -494,6 +491,8 @@ fn activity(t: &Theme, a: &Agents, accounts: &[Account], cx: &mut Context<MainWi
     for (agent, rows) in groups {
         let row = agent.and_then(|id| a.agent(id));
         let name = match (agent, row) {
+            // A remote agent is often named after its host: say the name once.
+            (_, Some(r)) if r.host.is_empty() || r.host == r.name => r.name.clone(),
             (_, Some(r)) => format!("{} · {}", r.name, r.host),
             (Some(_), None) => "Removed agent".into(),
             (None, None) => "Unknown key".into(),
@@ -563,7 +562,12 @@ fn command_label(command: &str) -> &str {
 /// An audit result for display. The stored codes keep "revoked"; a withdrawn send can also come
 /// from a lowered level or a changed grant, so it reads "access changed".
 fn result_label(result: &str) -> String {
-    let result = if result == "revoked" { "access changed" } else { result };
+    let result = match result {
+        "revoked" => "access changed",
+        // The agent asked for mail or events outside its access; it was told "not found".
+        "not_found:outside_scope" => "refused, no access",
+        other => other,
+    };
     result.replace("unknown_or_revoked", "unknown_or_disconnected").replace('_', " ").replace(':', " · ")
 }
 
@@ -572,6 +576,7 @@ fn activity_results_say_disconnected_not_revoked() {
     assert_eq!(result_label("revoked"), "access changed");
     assert_eq!(result_label("unauthorized:unknown_or_revoked"), "unauthorized · unknown or disconnected");
     assert_eq!(result_label("not_found"), "not found");
+    assert_eq!(result_label("not_found:outside_scope"), "refused, no access");
 }
 
 #[test]
