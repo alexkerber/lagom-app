@@ -18,7 +18,7 @@ impl NewEvent {
         };
         event(RemoteEvent {
             id, status: String::new(), summary: Some(self.title.trim().into()), start: Some(time(&self.start)), end: Some(time(&self.end)),
-            location: self.location.clone(), hangout_link: None, html_link: None, conference_data: None, attendees: vec![],
+            location: self.location.clone(), hangout_link: None, html_link: None, conference_data: None, attendees: vec![], organizer: None,
         }).map_err(|_| Error::Invalid("enter a valid start and later end"))
     }
 
@@ -46,7 +46,7 @@ impl NewEvent {
             body["attendees"] = self.attendees.iter().map(|email| json!({ "email": email })).collect();
         }
         if let Some(minutes) = &self.reminders {
-            if minutes.iter().any(|m| *m > 40_320) { return Err(Error::Invalid("alerts can be at most four weeks before")); }
+            if minutes.len() > 5 || minutes.iter().any(|m| *m > 40_320) { return Err(Error::Invalid("use at most five alerts, each up to four weeks before")); }
             body["reminders"] = json!({ "useDefault": false,
                 "overrides": minutes.iter().map(|m| json!({ "method": "popup", "minutes": m })).collect::<Vec<_>>() });
         }

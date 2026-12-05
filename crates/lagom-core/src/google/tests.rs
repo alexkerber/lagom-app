@@ -73,7 +73,7 @@ async fn fetch_pages_refresh_once_expand_recurrences_and_parse_join_links() {
     assert!(requests[1].contains("Bearer fresh"));
     assert!(requests[2].contains("pageToken=calendar-page-2"));
     assert!(requests[3].contains("calendars/fixture%2Fcalendar@example.test/events?"));
-    for key in ["singleEvents=true", "showDeleted=false", "timeZone=UTC", "timeMin=", "timeMax=", "maxResults=50", "fields=nextPageToken", "htmlLink", "responseStatus", "organizer", "resource"] { assert!(requests[3].contains(key), "{key}"); }
+    for key in ["singleEvents=true", "showDeleted=false", "timeZone=UTC", "timeMin=", "timeMax=", "maxResults=50", "fields=nextPageToken", "htmlLink", "responseStatus", "organizer", "resource", "maxAttendees=100"] { assert!(requests[3].contains(key), "{key}"); }
     assert!(requests[4].contains("pageToken=event-page-2"));
 }
 
@@ -291,8 +291,25 @@ async fn insert_sends_location_and_popup_alerts_or_turns_alerts_off() {
         assert_eq!(body["location"], "Fixture room");
         assert_eq!(body["reminders"], serde_json::json!({"useDefault": false, "overrides": overrides}));
     }
-    let draft = crate::calendar::NewEvent { reminders: Some(vec![40_321]), ..draft() };
-    assert!(matches!(draft.body(), Err(Error::Invalid(_))), "Google allows alerts up to four weeks before");
+    for (reminders, valid) in [(vec![40_320; 5], true), (vec![40_321], false), (vec![10; 6], false)] {
+        let draft = crate::calendar::NewEvent { reminders: Some(reminders), ..draft() };
+        assert_eq!(draft.body().is_ok(), valid, "Google allows five alerts, each up to four weeks before");
+    }
+}
+
+#[test]
+fn organizer_outside_the_attendees_is_listed_first_without_a_reply() {
+    let guests = |json: &str| event(serde_json::from_str(json).unwrap()).unwrap().guests;
+    let time = r#""start":{"date":"2026-11-09"},"end":{"date":"2026-11-10"}"#;
+    let group = guests(&format!(r#"{{"id":"a",{time},"organizer":{{"email":"team@group.calendar.google.com","displayName":"Team"}},
+        "attendees":[{{"email":"guest@example.test","responseStatus":"accepted"}}]}}"#));
+    assert_eq!((group[0].email.as_str(), group[0].name.as_deref(), group[0].reply.as_str(), group[0].organizer),
+        ("team@group.calendar.google.com", Some("Team"), "", true));
+    assert_eq!(group.len(), 2);
+    let flagged = guests(&format!(r#"{{"id":"b",{time},"organizer":{{"email":"Host@example.test"}},
+        "attendees":[{{"email":"guest@example.test","responseStatus":"accepted"}},{{"email":"host@example.test","responseStatus":"tentative"}}]}}"#));
+    assert_eq!(flagged.iter().map(|g| g.organizer).collect::<Vec<_>>(), [false, true]);
+    assert!(guests(&format!(r#"{{"id":"c",{time},"organizer":{{"email":"solo@example.test"}}}}"#)).is_empty(), "an event without guests lists none");
 }
 
 #[tokio::test]
@@ -437,6 +454,7 @@ async fn conditional_event_changes_cache_only_confirmed_writes() {
     let id = "created";
     let snapshot = change::fetch_event_with(&base, calendar, id, change_token).await.unwrap();
     assert_eq!(snapshot.attendees, ["old@example.test"]);
+    assert_eq!(snapshot.event.guests.iter().map(|g| g.email.as_str()).collect::<Vec<_>>(), ["old@example.test"], "a read event lists the same guests");
     assert_eq!(snapshot.description.as_deref(), Some("Notes"));
     assert_eq!(snapshot.etag, r#""old""#);
 

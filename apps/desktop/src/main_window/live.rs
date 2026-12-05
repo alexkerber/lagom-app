@@ -3327,6 +3327,31 @@ mod tests {
     }
 
     #[gpui::test]
+    fn email_guests_writes_from_the_event_account_not_the_selected_one(cx: &mut TestAppContext) {
+        let (view, cx, _rx) = window(cx);
+        view.update_in(cx, |v, window, cx| {
+            let live = v.live.as_mut().unwrap();
+            let config = live.accounts[0].imap.clone();
+            let other = Account::new("other@example.com".into(), config.clone(), config).unwrap();
+            live.store.save_account(&other).unwrap();
+            live.accounts = live.store.accounts().unwrap();
+            live.current = live.accounts.iter().position(|a| a.email == "me@lagom.test").unwrap();
+            let guest = |email: &str, reply: &str, organizer| lagom_core::calendar::Guest { email: email.into(), name: None, reply: reply.into(), organizer };
+            v.week.detail = Some(lagom_core::calendar::AgendaEvent { account: other.id.clone(), calendar: "Work".into(), calendar_id: "primary".into(), event: lagom_core::calendar::Event {
+                remote_id: "fixture".into(), title: "Fixture review".into(), start: "2026-11-09".into(), end: "2026-11-10".into(),
+                start_utc: 0, end_utc: 86400, all_day: true, location: None, join_url: None, html_link: None,
+                guests: vec![guest("team@group.calendar.google.com", "", true), guest("Other@Example.com", "accepted", false),
+                    guest("me@lagom.test", "declined", false), guest("guest@example.test", "needsAction", false)],
+            } });
+            v.email_guests(window, cx);
+            let compose = v.compose.as_ref().expect("compose opens").read(cx);
+            assert_eq!(compose.account_id(), Some(other.id.as_str()));
+            // Only the event account's own address and the non-attending organizer are left out.
+            assert_eq!(compose.outgoing(cx).to, ["me@lagom.test", "guest@example.test"]);
+        });
+    }
+
+    #[gpui::test]
     fn signature_settings_and_reply_all_use_the_message_account(cx: &mut TestAppContext) {
         let (view, cx, _rx) = window(cx);
         cx.update(|window, _| window.activate_window());

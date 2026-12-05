@@ -694,6 +694,8 @@ mod tests {
         for index in 0..guests.len() {
             assert!(list.contains(&cx.debug_bounds(format!("event-guest-{index}").leak()).unwrap().center()));
         }
+        // With only the own address left there is no one to write to; the panel then hides the action.
+        assert!(panel::guest_addresses(&guests[..1], Some("you@home.example")).is_empty());
         // The demo writes as you@home.example, the organizer; the address match ignores case.
         view.update(cx, |v, _| v.week.detail.as_mut().unwrap().event.guests[0].email = "You@Home.example".into());
         let at = cx.debug_bounds("Email guests").unwrap().center();
