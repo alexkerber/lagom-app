@@ -5,7 +5,7 @@ fn calendar() -> Calendar {
 }
 fn event(id: &str, start: &str, end: &str, all_day: bool) -> Event {
     let stamp = |s: &str| mail_parser::DateTime::parse_rfc3339(&if all_day { format!("{s}T00:00:00Z") } else { s.into() }).unwrap().to_timestamp();
-    Event { remote_id: id.into(), title: id.into(), start: start.into(), end: end.into(), start_utc: stamp(start), end_utc: stamp(end), all_day, location: None, join_url: None, html_link: None, guests: vec![] }
+    Event { remote_id: id.into(), title: id.into(), start: start.into(), end: end.into(), start_utc: stamp(start), end_utc: stamp(end), all_day, location: None, join_url: None, html_link: None, guests: vec![], guests_omitted: false }
 }
 fn setup() -> (tempfile::TempDir, Store, Account) {
     let dir = tempfile::tempdir().unwrap();
@@ -41,7 +41,7 @@ fn calendar_migrates_v9_without_changing_mail_or_tasks() {
     store.set_account_scopes(&account.id, crate::oauth::GOOGLE_CALENDAR_SCOPES).unwrap();
     store.save_account(&account).unwrap();
     assert!(crate::oauth::calendar_allowed(&store.account_scopes(&account.id).unwrap()));
-    assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 26);
+    assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 27);
 }
 
 #[test]
@@ -204,7 +204,7 @@ fn v11_cache_upgrade_preserves_events_without_inventing_coverage() {
     assert_eq!(cached[0].event.title, "Kept");
     assert!(cached[0].event.html_link.is_none());
     assert!(crate::oauth::calendar_allowed(&store.account_scopes("fixture").unwrap()));
-    assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 26);
+    assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 27);
 }
 
 #[test]
@@ -225,4 +225,53 @@ fn event_deletion_is_scoped_to_account_and_calendar_and_preserves_coverage() {
     assert!(rows.iter().any(|e| e.account == other.id && e.calendar_id == "primary"));
     assert_eq!(store.calendar_window(&account.id).unwrap(), Some((1, 2)));
     assert_eq!(store.calendar_window(&other.id).unwrap(), Some((1, 2)));
+}
+
+#[test]
+fn cut_guest_lists_survive_the_cache() {
+    let (_dir, store, account) = setup();
+    let mut cut = event("cut", "2026-11-09T09:00:00Z", "2026-11-09T10:00:00Z", false);
+    cut.guests_omitted = true;
+    store.replace_calendar_window(&account.id, i64::MIN, i64::MAX, &[(calendar(), vec![cut])]).unwrap();
+    let rows = store.today_events("2026-11-09", 0, i64::MAX).unwrap();
+    assert!(rows[0].event.guests_omitted && rows[0].event.guests.is_empty());
+}
+
+#[test]
+fn guest_recipients_leave_out_the_own_address_and_non_attending_organizers() {
+    let guest = |email: &str, reply: &str, organizer| Guest { email: email.into(), name: None, reply: reply.into(), organizer };
+    let guests = [guest("You@Home.example", "accepted", true), guest("mia@family.example", "declined", false),
+        guest("not an address", "accepted", false), guest("group@calendar.example", "", true), guest("sam@work.example", "needsAction", false)];
+    // The own address matches without case; an organizer with no reply is a group calendar, not a guest.
+    assert_eq!(guest_recipients(&guests, Some("you@home.example")), ["mia@family.example", "sam@work.example"]);
+    assert_eq!(guest_recipients(&guests, None), ["You@Home.example", "mia@family.example", "sam@work.example"]);
+    // With only the own address left there is no one to write to.
+    assert!(guest_recipients(&guests[..1], Some("you@home.example")).is_empty());
+    assert!(guest_recipients(&[], None).is_empty());
+}
+
+#[test]
+fn next_check_skips_past_and_busy_times() {
+    use chrono::TimeZone;
+    // A zone east of UTC, so a mix-up between UTC and local time moves every event by two hours.
+    let zone = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
+    let at = |d, h, m| zone.with_ymd_and_hms(2026, 11, d, h, m, 0).unwrap();
+    let event = |start: chrono::DateTime<chrono::FixedOffset>, end: chrono::DateTime<chrono::FixedOffset>, all_day| Event {
+        remote_id: String::new(), title: String::new(), start: String::new(), end: String::new(),
+        start_utc: start.timestamp(), end_utc: end.timestamp(), all_day, location: None, join_url: None, html_link: None, guests: vec![], guests_omitted: false,
+    };
+    let time = |h| chrono::NaiveTime::from_hms_opt(h, 0, 0);
+    // No events: the next time later than now.
+    assert_eq!(next_check(&at(19, 7, 30), []), time(9));
+    assert_eq!(next_check(&at(19, 9, 0), []), time(13));
+    assert_eq!(next_check(&at(19, 14, 0), []), time(16));
+    // 13:00 falls inside a meeting; a meeting that ends at 16:00 leaves 16:00 free.
+    assert_eq!(next_check(&at(19, 10, 0), &[event(at(19, 12, 30), at(19, 13, 30), false)]), time(16));
+    assert_eq!(next_check(&at(19, 10, 0), &[event(at(19, 12, 30), at(19, 13, 30), false), event(at(19, 15, 0), at(19, 16, 0), false)]), time(16));
+    assert_eq!(next_check(&at(19, 14, 0), &[event(at(19, 16, 0), at(19, 17, 0), false)]), None);
+    // An all-day event blocks nothing; a meeting from last night blocks 09:00.
+    assert_eq!(next_check(&at(19, 8, 0), &[event(at(19, 0, 0), at(20, 0, 0), true), event(at(18, 23, 0), at(19, 9, 30), false)]), time(13));
+    // After the last time.
+    assert_eq!(next_check(&at(19, 16, 0), []), None);
+    assert_eq!(next_check(&at(19, 23, 0), []), None);
 }

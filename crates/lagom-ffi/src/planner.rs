@@ -24,6 +24,24 @@ pub struct AgendaItem {
     /// The local day (`YYYY-MM-DD`) this row is listed under; multi-day events repeat per day.
     pub day: String, pub account: String, pub calendar: String, pub title: String,
     pub start_unix: i64, pub end_unix: i64, pub all_day: bool, pub location: Option<String>, pub join_url: Option<String>,
+    /// Invited people with their replies; rooms are left out. Empty for device calendar events.
+    #[uniffi(default = [])] pub guests: Vec<EventGuest>,
+    /// Google cut the guest list (more than 250 attendees), so `guests` is empty rather than partial.
+    #[uniffi(default = false)] pub guests_omitted: bool,
+}
+/// A guest as the Mac's event panel lists it.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct EventGuest {
+    pub email: String, pub name: Option<String>,
+    /// Google's `responseStatus`: accepted, declined, tentative or needsAction. Empty for an organizer who does not attend.
+    pub reply: String,
+    pub organizer: bool,
+}
+impl From<lagom_core::calendar::Guest> for EventGuest {
+    fn from(g: lagom_core::calendar::Guest) -> Self { Self { email: g.email, name: g.name, reply: g.reply, organizer: g.organizer } }
+}
+impl From<EventGuest> for lagom_core::calendar::Guest {
+    fn from(g: EventGuest) -> Self { Self { email: g.email, name: g.name, reply: g.reply, organizer: g.organizer } }
 }
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct TodaySummary {
@@ -50,6 +68,11 @@ pub struct EventForm {
     pub guests: String,
     pub description: String,
     pub meet: bool,
+    /// Room or address; blank sends none.
+    #[uniffi(default = None)] pub location: Option<String>,
+    /// Popup alerts in minutes before the start, as the Mac's Alert choice: nil keeps the calendar's default,
+    /// an empty list turns alerts off, one value sets one alert. Core allows at most five, each up to four weeks.
+    #[uniffi(default = None)] pub reminders: Option<Vec<u32>>,
 }
 
 /// Desktop `event_draft`, with the Mac's words for each mistake.
@@ -69,10 +92,10 @@ fn new_event(form: EventForm) -> lagom_core::Result<NewEvent> {
         .map(|guest| lagom_core::contacts::recipient_address(guest).ok_or(Invalid("Enter valid guest email addresses")))
         .collect::<lagom_core::Result<Vec<_>>>()?;
     let draft = NewEvent {
-        location: None,
+        location: form.location.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Into::into),
         title: form.title.trim().into(), start, end, all_day: form.all_day,
         time_zone: if form.all_day { String::new() } else { form.time_zone },
-        description: (!form.description.trim().is_empty()).then_some(form.description), attendees, meet: form.meet, reminders: None,
+        description: (!form.description.trim().is_empty()).then_some(form.description), attendees, meet: form.meet, reminders: form.reminders,
     };
     draft.event("validation".into())?;
     Ok(draft)
@@ -119,7 +142,8 @@ fn account_exists(s: &Store, id: &str) -> bool { s.accounts().map_or(true, |all|
 
 fn item(day: &str, e: AgendaEvent) -> AgendaItem {
     AgendaItem { day: day.into(), account: e.account, calendar: e.calendar, title: e.event.title, start_unix: e.event.start_utc,
-        end_unix: e.event.end_utc, all_day: e.event.all_day, location: e.event.location, join_url: e.event.join_url }
+        end_unix: e.event.end_utc, all_day: e.event.all_day, location: e.event.location, join_url: e.event.join_url,
+        guests: e.event.guests.into_iter().map(Into::into).collect(), guests_omitted: e.event.guests_omitted }
 }
 /// The first instant of a local date; midnight can be skipped by a time zone transition.
 fn day_start(date: NaiveDate) -> i64 {
@@ -269,12 +293,32 @@ impl LagomCore {
             s.insert_calendar_event(&a.id, "primary", &draft.event(format!("demo-created-{}", milliseconds()))?)
         }).await
     }
+    /// The Mac's "Email guests" recipients: every valid guest except the address of the event's account. Empty hides the action.
+    pub async fn email_guests(&self, event: AgendaItem) -> Result<Vec<String>> {
+        self.run(move |s| {
+            let own = s.accounts()?.into_iter().find(|a| a.id == event.account).map(|a| a.email);
+            let guests: Vec<lagom_core::calendar::Guest> = event.guests.into_iter().map(Into::into).collect();
+            Ok(lagom_core::calendar::guest_recipients(&guests, own.as_deref()))
+        }).await
+    }
     pub async fn mail_counts(&self) -> Result<Vec<MailCounts>> {
         self.run(|s| {
             let now = now();
             s.accounts()?.into_iter().map(|a| { let c = s.counts(&a.id, now)?; Ok(MailCounts { account: a.id, inbox: c.inbox, later: c.later }) }).collect()
         }).await
     }
+}
+
+/// Today's next suggested mail check, as on the Mac: the first of 09:00, 13:00 and 16:00 local time that is later than
+/// `now_unix` and not inside a timed event of `events`. The instant of that time, or nil after the last one.
+#[uniffi::export]
+pub fn next_mail_check(now_unix: i64, events: Vec<AgendaItem>) -> Option<i64> {
+    let now = Local.timestamp_opt(now_unix, 0).single()?;
+    let events: Vec<_> = events.into_iter().map(|e| lagom_core::calendar::Event { remote_id: String::new(), title: String::new(),
+        start: String::new(), end: String::new(), start_utc: e.start_unix, end_utc: e.end_unix, all_day: e.all_day,
+        location: None, join_url: None, html_link: None, guests: vec![], guests_omitted: false }).collect();
+    let time = lagom_core::calendar::next_check(&now, &events)?;
+    Local.from_local_datetime(&now.date_naive().and_time(time)).earliest().map(|t| t.timestamp())
 }
 
 /// Fills an empty store with fixed sample mail, tasks and events, for screenshots and for the review account.
@@ -361,7 +405,7 @@ fn seed(data_dir: String, without_calendar: Option<Option<String>>) -> Result<()
     }
     let event = |id: &str, title: &str, start: i64, minutes: i64, join: Option<&str>| lagom_core::calendar::Event {
         remote_id: id.into(), title: title.into(), start: String::new(), end: String::new(), start_utc: start, end_utc: start + minutes * 60,
-        all_day: false, location: None, join_url: join.map(Into::into), html_link: None, guests: vec![] };
+        all_day: false, location: None, join_url: join.map(Into::into), html_link: None, guests: vec![], guests_omitted: false };
     let mut planning = event("planning", "Planning day", at(0, 0, 0), 24 * 60, None);
     (planning.all_day, planning.start, planning.end) = (true, today.to_string(), (today + chrono::Duration::days(1)).to_string());
     let events = vec![planning, event("plan", "Plan the day", at(0, 9, 0), 30, None),
@@ -531,7 +575,8 @@ mod tests {
 
     fn form(title: &str, start: i64, minutes: i64) -> EventForm {
         EventForm { title: title.into(), all_day: false, start_unix: start, end_unix: start + minutes * 60, first_day: String::new(),
-            last_day: String::new(), time_zone: "Europe/Stockholm".into(), guests: String::new(), description: String::new(), meet: false }
+            last_day: String::new(), time_zone: "Europe/Stockholm".into(), guests: String::new(), description: String::new(), meet: false,
+            location: None, reminders: None }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -570,6 +615,15 @@ mod tests {
         days.last_day = "2026-11-22".into();
         let draft = new_event(days).unwrap();
         assert_eq!((draft.start.as_str(), draft.end.as_str(), draft.time_zone.as_str()), ("2026-11-20", "2026-11-23", ""), "Google ends all-day events the day after");
+        // Location and Alert as the Mac sends them: a blank location is none, the alert list goes to core as given.
+        assert_eq!((draft.location, draft.reminders), (None, None), "Default keeps the calendar's alerts");
+        let mut placed = form("Lunch", nine, 60);
+        (placed.location, placed.reminders) = (Some("  Kitchen table ".into()), Some(vec![10]));
+        let draft = new_event(placed.clone()).unwrap();
+        assert_eq!((draft.location.as_deref(), draft.reminders), (Some("Kitchen table"), Some(vec![10])));
+        (placed.location, placed.reminders) = (Some("   ".into()), Some(vec![]));
+        let draft = new_event(placed).unwrap();
+        assert_eq!((draft.location, draft.reminders), (None, Some(vec![])), "None turns alerts off");
 
         // Google's copy lands in the cache, so the week shows it before the next sync.
         let draft = new_event(form("Lunch with Maja", nine, 60)).unwrap();
@@ -622,6 +676,53 @@ mod tests {
         core.add_demo_event(form("Coffee with Johan", day_start(today) + 16 * 3600, 30)).await.unwrap();
         assert!(core.agenda(today.to_string(), 1).await.unwrap().iter().any(|e| e.title == "Coffee with Johan"));
         assert!(core.add_demo_event(form("", day_start(today), 30)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn agenda_lists_guests_and_email_guests_leaves_out_the_own_address() {
+        let (_dir, core) = open();
+        let today = Local::now().date_naive();
+        let nine = day_start(today) + 9 * 3600;
+        let id = {
+            let s = core.stores.local.lock().unwrap();
+            let (imap, smtp) = lagom_core::presets::servers("you@gmail.com").unwrap();
+            let account = Account::new("you@gmail.com".into(), imap, smtp).unwrap();
+            s.save_account(&account).unwrap();
+            let guest = |email: &str, reply: &str, organizer| lagom_core::calendar::Guest { email: email.into(), name: None, reply: reply.into(), organizer };
+            let event = |id: &str, guests, guests_omitted| lagom_core::calendar::Event { remote_id: id.into(), title: id.into(), start: String::new(), end: String::new(),
+                start_utc: nine, end_utc: nine + 3600, all_day: false, location: None, join_url: None, html_link: None, guests, guests_omitted };
+            let calendar = lagom_core::calendar::Calendar { remote_id: "primary".into(), name: "Personal".into(), color: None, shown: true, writable: true };
+            s.replace_calendar_window(&account.id, nine - 86_400, nine + 86_400, &[(calendar, vec![
+                event("review", vec![guest("You@Gmail.com", "accepted", true), guest("maja@lind.example", "tentative", false)], false),
+                event("all-hands", vec![], true)])]).unwrap();
+            account.id
+        };
+        let agenda = core.agenda(today.to_string(), 1).await.unwrap();
+        let review = agenda.iter().find(|e| e.title == "review").unwrap().clone();
+        assert_eq!(review.guests, [EventGuest { email: "You@Gmail.com".into(), name: None, reply: "accepted".into(), organizer: true },
+            EventGuest { email: "maja@lind.example".into(), name: None, reply: "tentative".into(), organizer: false }]);
+        assert!(!review.guests_omitted);
+        let cut = agenda.iter().find(|e| e.title == "all-hands").unwrap();
+        assert!(cut.guests.is_empty() && cut.guests_omitted, "a cut list says so");
+        assert_eq!(core.email_guests(review.clone()).await.unwrap(), ["maja@lind.example"]);
+        let mut alone = review.clone();
+        alone.guests.truncate(1);
+        assert!(core.email_guests(alone).await.unwrap().is_empty(), "only the own address: no one to write to");
+        assert_eq!(review.account, id);
+    }
+
+    #[test]
+    fn next_mail_check_skips_times_inside_meetings() {
+        let today = Local::now().date_naive();
+        let at = |h: i64| day_start(today) + h * 3600;
+        let item = |start, end, all_day| AgendaItem { day: today.to_string(), account: String::new(), calendar: String::new(), title: String::new(),
+            start_unix: start, end_unix: end, all_day, location: None, join_url: None, guests: vec![], guests_omitted: false };
+        // Hour offsets from midnight match the wall clock unless a time zone transition falls before the check time.
+        let check = |hour: u32| Local.from_local_datetime(&today.and_hms_opt(hour, 0, 0).unwrap()).earliest().map(|t| t.timestamp());
+        assert_eq!(next_mail_check(at(7), vec![]), check(9));
+        assert_eq!(next_mail_check(at(10), vec![item(check(13).unwrap() - 1800, check(13).unwrap() + 1800, false)]), check(16));
+        assert_eq!(next_mail_check(at(8), vec![item(at(0), at(24), true)]), check(9), "an all-day event blocks nothing");
+        assert_eq!(next_mail_check(check(16).unwrap(), vec![]), None);
     }
 
     #[tokio::test]

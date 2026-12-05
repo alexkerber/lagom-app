@@ -23,6 +23,8 @@ pub struct Event {
     pub join_url: Option<String>,
     pub html_link: Option<String>,
     pub guests: Vec<Guest>,
+    /// Google cut the guest list (Google's `attendeesOmitted`); `guests` is then empty.
+    pub guests_omitted: bool,
 }
 
 /// An invited person and their reply as Google reports it.
@@ -83,11 +85,11 @@ impl Store {
         if event.remote_id.is_empty() || event.end_utc <= event.start_utc {
             return Err(Error::Invalid("invalid calendar event"));
         }
-        self.db.execute("INSERT INTO events(calendar,remote_id,title,start,end,start_utc,end_utc,all_day,location,join_url,html_link,guests) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+        self.db.execute("INSERT INTO events(calendar,remote_id,title,start,end,start_utc,end_utc,all_day,location,join_url,html_link,guests,guests_omitted) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
             ON CONFLICT(calendar,remote_id) DO UPDATE SET title=excluded.title,start=excluded.start,end=excluded.end,
-            start_utc=excluded.start_utc,end_utc=excluded.end_utc,all_day=excluded.all_day,location=excluded.location,join_url=excluded.join_url,html_link=excluded.html_link,guests=excluded.guests",
+            start_utc=excluded.start_utc,end_utc=excluded.end_utc,all_day=excluded.all_day,location=excluded.location,join_url=excluded.join_url,html_link=excluded.html_link,guests=excluded.guests,guests_omitted=excluded.guests_omitted",
             params![calendar, event.remote_id, event.title, event.start, event.end, event.start_utc, event.end_utc, event.all_day, event.location, event.join_url, event.html_link,
-                serde_json::to_string(&event.guests).map_err(|_| Error::Invalid("invalid calendar guests"))?])?;
+                serde_json::to_string(&event.guests).map_err(|_| Error::Invalid("invalid calendar guests"))?, event.guests_omitted])?;
         Ok(())
     }
     pub fn account_scopes(&self, account: &str) -> Result<String> {
@@ -147,7 +149,7 @@ impl Store {
 
     /// Timed events overlap the local day's UTC bounds; all-day dates stay date-only.
     pub fn today_events(&self, day: &str, start: i64, end: i64) -> Result<Vec<AgendaEvent>> {
-        let mut query = self.db.prepare("SELECT c.account,c.name,e.remote_id,e.title,e.start,e.end,e.start_utc,e.end_utc,e.all_day,e.location,e.join_url,e.html_link,c.remote_id,e.guests
+        let mut query = self.db.prepare("SELECT c.account,c.name,e.remote_id,e.title,e.start,e.end,e.start_utc,e.end_utc,e.all_day,e.location,e.join_url,e.html_link,c.remote_id,e.guests,e.guests_omitted
             FROM events e JOIN calendars c ON c.id=e.calendar WHERE c.shown=1 AND
             ((e.all_day=1 AND e.start<=?1 AND e.end>?1) OR (e.all_day=0 AND e.start_utc<?3 AND e.end_utc>?2))
             ORDER BY e.all_day DESC,e.start_utc,c.account,c.name,e.remote_id")?;
@@ -162,8 +164,31 @@ pub(crate) fn agenda_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AgendaEvent>
             remote_id: r.get(2)?, title: r.get(3)?, start: r.get(4)?, end: r.get(5)?,
             start_utc: r.get(6)?, end_utc: r.get(7)?, all_day: r.get(8)?, location: r.get(9)?, join_url: r.get(10)?, html_link: r.get(11)?,
             // A row that does not parse shows no guests rather than hiding the event.
-            guests: serde_json::from_str(&r.get::<_, String>(13)?).unwrap_or_default(),
+            guests: serde_json::from_str(&r.get::<_, String>(13)?).unwrap_or_default(), guests_omitted: r.get(14)?,
         },
+    })
+}
+
+/// Who "Email guests" writes to: every valid guest address except the account's own, which Google lists among the guests too.
+/// An organizer with no reply does not attend, and can be a group calendar that takes no mail.
+pub fn guest_recipients(guests: &[Guest], own: Option<&str>) -> Vec<String> {
+    guests.iter().filter(|g| !(g.organizer && g.reply.is_empty())).map(|g| g.email.clone())
+        .filter(|email| crate::contacts::valid_recipient(email) && !own.is_some_and(|own| own.eq_ignore_ascii_case(email))).collect()
+}
+
+/// The times Today suggests for looking at mail: a few fixed checks instead of a constant watch.
+pub const CHECK_TIMES: [(u32, u32); 3] = [(9, 0), (13, 0), (16, 0)];
+
+/// The next check time today, in `now`'s zone, that is later than `now` and not inside a timed event; `None` after the last one.
+pub fn next_check<'a, Tz: chrono::TimeZone>(now: &chrono::DateTime<Tz>, events: impl IntoIterator<Item = &'a Event>) -> Option<chrono::NaiveTime> {
+    let zone = now.timezone();
+    let local = |ts: i64| chrono::DateTime::from_timestamp(ts, 0).map(|d| d.with_timezone(&zone).naive_local());
+    // An all-day event spans every time, so only timed events block one.
+    let busy: Vec<_> = events.into_iter().filter(|e| !e.all_day).filter_map(|e| Some((local(e.start_utc)?, local(e.end_utc)?))).collect();
+    let now = now.naive_local();
+    CHECK_TIMES.into_iter().filter_map(|(h, m)| chrono::NaiveTime::from_hms_opt(h, m, 0)).find(|&time| {
+        let at = now.date().and_time(time);
+        at > now && !busy.iter().any(|&(start, end)| start <= at && at < end)
     })
 }
 
