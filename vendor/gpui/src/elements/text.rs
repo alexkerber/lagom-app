@@ -417,9 +417,11 @@ impl TextLayout {
                         break (text, Some(lines));
                     }
                     // From the shaped width, not the old budget: a text shorter than the budget would not truncate.
-                    // Shaping adds letter spacing that `truncate_line` does not measure, so shrink by at least 4%.
+                    // Shaping adds letter spacing that `truncate_line` does not measure, so the minimum step
+                    // grows each try (4%, 8%, ...): five retries cut about half, enough for any sane spacing.
                     let used = lines.iter().fold(Pixels::ZERO, |w, l| w + l.unwrapped_layout.width);
-                    budget = budget.map(|b| b.min(used) - overflow.ceil().max(used * 0.04));
+                    let step = used * (0.04 * tries as f32);
+                    budget = budget.map(|b| b.min(used) - overflow.ceil().max(step));
                 };
                 let len = text.len();
 
