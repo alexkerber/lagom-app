@@ -2736,7 +2736,7 @@ mod tests {
             store.replace_calendar_window(&account.id, start - 7 * 86400, start + 60 * 86400,
                 &[(lagom_core::calendar::Calendar { remote_id: "primary".into(), name: "Fixture".into(), color: None, shown: true, writable: false },
                     vec![lagom_core::calendar::Event { remote_id: "cached".into(), title: "Cached event".into(), start: day.to_string(), end: day.succ_opt().unwrap().to_string(),
-                        start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None }])]).unwrap();
+                        start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None, guests: vec![] }])]).unwrap();
             store.set_account_scopes(&account.id, "").unwrap();
             v.on_events(vec![Event::CalendarSync(account.id.clone(), SyncState::Failed("Calendar permission revoked".into())), Event::Changed], window, cx);
             v.show_section(2, window, cx);
@@ -4000,10 +4000,10 @@ mod tests {
                 remote_id: "primary".into(), name: "Fixture calendar".into(), color: None, shown: true, writable: true,
             }, vec![lagom_core::calendar::Event {
                 remote_id: "fixture".into(), title: "Fixture event".into(), start: day.to_string(), end: day.succ_opt().unwrap().to_string(),
-                start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None,
+                start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None, guests: vec![],
             }, lagom_core::calendar::Event {
                 remote_id: "fixture-next".into(), title: "Next fixture event".into(), start: day.to_string(), end: day.succ_opt().unwrap().to_string(),
-                start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None,
+                start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None, guests: vec![],
             }])]).unwrap();
             v.on_events(vec![Event::CalendarSync(account.id, SyncState::Synced(0)), Event::Changed], window, cx);
             assert_eq!(v.today.events.len(), 2);

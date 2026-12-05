@@ -4,7 +4,7 @@ use change::{event_url, write_event};
 mod create;
 pub use create::{create_event_checked, create_event, create_with, fetch_created, fetch_created_with, CreatedEvent};
 
-use crate::{account::Account, calendar::{Calendar, Event}, oauth, store::Store, Error, Result};
+use crate::{account::Account, calendar::{Calendar, Event, Guest}, oauth, store::Store, Error, Result};
 use serde::Deserialize;
 use std::{collections::HashSet, future::Future, time::Duration};
 use url::Url;
@@ -75,6 +75,17 @@ struct RemoteEvent {
     hangout_link: Option<String>,
     html_link: Option<String>,
     conference_data: Option<Conference>,
+    #[serde(default)]
+    attendees: Vec<RemoteAttendee>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteAttendee {
+    #[serde(default)] email: String,
+    display_name: Option<String>,
+    #[serde(default)] response_status: String,
+    #[serde(default)] organizer: bool,
+    #[serde(default)] resource: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -112,7 +123,7 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
         // shortcut: no RRULE, add when CalDAV lands.
         url.query_pairs_mut().extend_pairs([
             ("singleEvents", "true"), ("showDeleted", "false"), ("maxResults", "50"), ("timeZone", "UTC"),
-            ("fields", "nextPageToken,items(id,status,summary,start,end,location,hangoutLink,htmlLink,conferenceData/entryPoints(entryPointType,uri))"),
+            ("fields", "nextPageToken,items(id,status,summary,start,end,location,hangoutLink,htmlLink,conferenceData/entryPoints(entryPointType,uri),attendees(email,displayName,responseStatus,organizer,resource))"),
             ("timeMin", &mail_parser::DateTime::from_timestamp(start).to_rfc3339()),
             ("timeMax", &mail_parser::DateTime::from_timestamp(end).to_rfc3339()),
         ]);
@@ -194,8 +205,12 @@ fn event(remote: RemoteEvent) -> Result<Event> {
     }
     let join_url = remote.hangout_link.filter(|s| safe_join_url(s)).or_else(|| remote.conference_data.and_then(|c|
         c.entry_points.into_iter().find(|e| e.entry_point_type == "video" && safe_join_url(&e.uri)).map(|e| e.uri)));
+    // Rooms and other resources are not people to show or email.
+    let guests = remote.attendees.into_iter().filter(|a| !a.resource && !a.email.is_empty()).map(|a| Guest {
+        email: a.email, name: a.display_name.filter(|s| !s.trim().is_empty()), reply: a.response_status, organizer: a.organizer,
+    }).collect();
     Ok(Event { remote_id: remote.id, title: remote.summary.filter(|s| !s.is_empty()).unwrap_or_else(|| "Untitled event".into()),
-        start, end, start_utc, end_utc, all_day, location: remote.location, join_url, html_link: remote.html_link.filter(|s| safe_calendar_url(s)) })
+        start, end, start_utc, end_utc, all_day, location: remote.location, join_url, html_link: remote.html_link.filter(|s| safe_calendar_url(s)), guests })
 }
 
 fn event_time(time: EventTime) -> Result<(String, i64, bool)> {

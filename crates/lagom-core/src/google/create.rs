@@ -18,7 +18,7 @@ impl NewEvent {
         };
         event(RemoteEvent {
             id, status: String::new(), summary: Some(self.title.trim().into()), start: Some(time(&self.start)), end: Some(time(&self.end)),
-            location: self.location.clone(), hangout_link: None, html_link: None, conference_data: None,
+            location: self.location.clone(), hangout_link: None, html_link: None, conference_data: None, attendees: vec![],
         }).map_err(|_| Error::Invalid("enter a valid start and later end"))
     }
 
@@ -44,6 +44,11 @@ impl NewEvent {
         if let Some(description) = &self.description { body["description"] = json!(description); }
         if !self.attendees.is_empty() {
             body["attendees"] = self.attendees.iter().map(|email| json!({ "email": email })).collect();
+        }
+        if let Some(minutes) = &self.reminders {
+            if minutes.iter().any(|m| *m > 40_320) { return Err(Error::Invalid("alerts can be at most four weeks before")); }
+            body["reminders"] = json!({ "useDefault": false,
+                "overrides": minutes.iter().map(|m| json!({ "method": "popup", "minutes": m })).collect::<Vec<_>>() });
         }
         if self.meet {
             body["conferenceData"] = json!({ "createRequest": {

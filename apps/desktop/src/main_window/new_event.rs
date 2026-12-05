@@ -3,11 +3,12 @@ use chrono::{Datelike, NaiveDate, NaiveTime, TimeZone, Timelike};
 use lagom_core::{calendar::{AgendaEvent, NewEvent}, oauth};
 
 pub(super) struct Editor {
-    fields: [Entity<TextInput>; 7],
+    fields: [Entity<TextInput>; 8],
     calendars: Vec<(String, String, String)>,
     calendar: usize,
     all_day: bool,
     meet: bool,
+    alert: usize,
     error: Option<String>,
     pending: Option<u64>,
 }
@@ -19,6 +20,14 @@ const END_DATE: usize = 3;
 const END: usize = 4;
 const GUESTS: usize = 5;
 const DESCRIPTION: usize = 6;
+const LOCATION: usize = 7;
+
+/// Alert choices in minutes before the start. The first keeps the calendar's default, the second turns alerts off.
+const ALERTS: [(&str, u32); 8] = [("Default", 0), ("None", 0), ("At start", 0), ("5 min", 5), ("10 min", 10), ("30 min", 30), ("1 hour", 60), ("1 day", 1440)];
+
+fn alert_minutes(alert: usize) -> Option<Vec<u32>> {
+    match alert { 0 => None, 1 => Some(vec![]), _ => Some(vec![ALERTS[alert].1]) }
+}
 
 pub(super) fn snap_minute(minute: f32) -> u32 { ((minute.clamp(0., 1440.) / 15.).floor() as u32) * 15 }
 pub(super) fn drag_interval(from: u32, to: u32) -> (u32, u32) {
@@ -101,13 +110,13 @@ impl MainWindow {
         let at = |minutes: u32| day.and_hms_opt(0, 0, 0).unwrap() + chrono::Duration::minutes(minutes as i64);
         let year = chrono::Local::now().year();
         let values = [String::new(), date_label(day, year), at(start).format("%H:%M").to_string(), date_label(at(end).date(), year),
-            at(end).format("%H:%M").to_string(), self.calendar_guests(cx).join(", "), String::new()];
-        let placeholders = ["Event title", "Mon 9 Nov", "09:00", "Mon 9 Nov", "10:00", "guest@example.com, guest2@example.com", "Description (optional)"];
+            at(end).format("%H:%M").to_string(), self.calendar_guests(cx).join(", "), String::new(), String::new()];
+        let placeholders = ["Event title", "Mon 9 Nov", "09:00", "Mon 9 Nov", "10:00", "guest@example.com, guest2@example.com", "Description (optional)", "Room or address (optional)"];
         let fields = std::array::from_fn(|i| cx.new(|cx| TextInput::new(window, cx).bordered().placeholder(placeholders[i]).with_text(&values[i])));
         let current = self.live.as_ref().and_then(|l| l.account());
         let calendar = current.and_then(|account| calendars.iter().position(|c| c.0 == account.id)).unwrap_or(0);
         self.week.detail = None;
-        self.week.editor = Some(Editor { fields, calendars, calendar, all_day: false, meet: false, error: None, pending: None });
+        self.week.editor = Some(Editor { fields, calendars, calendar, all_day: false, meet: false, alert: 0, error: None, pending: None });
         window.focus(&self.week.editor.as_ref().unwrap().fields[TITLE].focus_handle(cx));
         cx.notify();
     }
@@ -127,12 +136,12 @@ impl MainWindow {
             iana_time_zone::get_timezone().map_err(|_| "Could not read the local time zone")?
         };
         let draft = NewEvent {
-            location: None,
+            location: Some(text(LOCATION).trim()).filter(|s| !s.is_empty()).map(Into::into),
             title: text(TITLE).trim().into(), start, end, time_zone, all_day: editor.all_day,
             description: (!text(DESCRIPTION).trim().is_empty()).then(|| text(DESCRIPTION).to_owned()),
             attendees: lagom_core::contacts::split_recipients(text(GUESTS)).iter()
                 .map(|guest| lagom_core::contacts::recipient_address(guest).ok_or("Enter valid guest email addresses".to_owned()))
-                .collect::<Result<Vec<_>, _>>()?, meet: editor.meet,
+                .collect::<Result<Vec<_>, _>>()?, meet: editor.meet, reminders: alert_minutes(editor.alert),
         };
         draft.event("validation".into()).map_err(|e| e.to_string())?;
         Ok(draft)
@@ -249,7 +258,25 @@ impl MainWindow {
                     }
                 })).on_click(cx.listener(|this, _, _, cx| {
                 if let Some(editor) = this.week.editor.as_mut().filter(|e| e.pending.is_none()) { editor.all_day = !editor.all_day; cx.notify(); }
-            })));
+            })))
+            // The same pressable rows as the calendar choice, in one wrapping line and one tab stop: ← → change it.
+            .child(div().flex().flex_col().gap(px(4.)).child(mono("Alert · ← →", t.ink2))
+                .child(div().id("event-alerts").debug_selector(|| "event-alerts".into()).flex().flex_wrap().gap(px(4.)).p(px(1.))
+                    .focusable().tab_stop(true).focus(|s| s.border_1().border_color(t.accent).p_0()).rounded(px(radius::CONTROL))
+                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                        let step = match event.keystroke.key.as_str() { "right" => 1, "left" => ALERTS.len() - 1, _ => return };
+                        if let Some(editor) = this.week.editor.as_mut().filter(|e| e.pending.is_none()) { editor.alert = (editor.alert + step) % ALERTS.len(); cx.notify(); }
+                        cx.stop_propagation();
+                    }))
+                    .children(ALERTS.iter().enumerate().map(|(index, (label, _))| {
+                        pressable(div().id(("event-alert", index)), &t, index == editor.alert).px(px(8.)).py(px(4.)).rounded(px(radius::CONTROL))
+                            .debug_selector(move || format!("event-alert-{index}"))
+                            .when(index == editor.alert, |d| d.bg(t.sel)).child(*label)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(editor) = this.week.editor.as_mut().filter(|e| e.pending.is_none()) { editor.alert = index; cx.notify(); }
+                            }))
+                    }))))
+            .child(field(LOCATION, "Location", cx));
         if editor.calendars.len() > 1 {
             sheet = sheet.child(div().id("event-calendars").max_h(px(96.)).overflow_y_scroll().flex().flex_col().gap(px(4.))
                 .children(editor.calendars.iter().enumerate().map(|(index, (_, _, label))| {

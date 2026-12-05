@@ -150,6 +150,7 @@ fn account_scoped_reads_over_the_socket_are_pure_and_audited() {
                         all_day: false,
                         location: None,
                         html_link: None,
+                        guests: vec![],
                         join_url: None,
                     }],
                 )],
@@ -1171,6 +1172,7 @@ fn calendar_writes_confirm_existing_guests_and_reject_stale_responses() {
         description: None,
         attendees: vec![],
         meet: false,
+        reminders: None,
     }
     .event("existing".into())
     .unwrap();

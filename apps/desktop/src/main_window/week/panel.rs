@@ -86,6 +86,20 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Every guest of the open event except the user's own address, for a new message.
+    fn email_guests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(entry) = &self.week.detail else { return };
+        let own = match &self.live {
+            Some(live) => live.accounts.iter().find(|a| a.id == entry.account).map(|a| a.email.clone()),
+            // The demo writes from its first account, as a new message does.
+            None => mail::demo_accounts().first().map(|a| a.email.clone()),
+        };
+        let to = guest_addresses(&entry.event.guests, own.as_deref());
+        if to.is_empty() { return; }
+        let link = lagom_core::compose::Mailto { to, subject: entry.event.title.clone(), ..Default::default() };
+        self.compose_mailto(link, window, cx);
+    }
+
     /// An open event in the side panel, Spark-style: only the fields the event has.
     // shortcut: read-only; editing an event here comes in a later step.
     fn event_panel(&self, entry: &AgendaEvent, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -109,6 +123,12 @@ impl MainWindow {
                 section().child(div().flex().items_center().gap(px(8.))
                     .child(button(&t, "Join", Some(t.accent)).on_click(move |_, _, cx| cx.open_url(&url)))
                     .child(mono(host, t.ink2)))))
+            .when(!event.guests.is_empty(), |d| d.child(section().debug_selector(|| "event-guests".into())
+                .child(div().flex().items_center().gap(px(6.)).child(icon("icons/guests.svg", t.ink2, 16.)).child("Guests"))
+                .children(event.guests.iter().enumerate().map(|(index, guest)| div().debug_selector(move || format!("event-guest-{index}")).flex().flex_col()
+                    .child(div().flex().flex_col().child(calendar_title(gpui::StyledText::new(guest.name.clone().unwrap_or_else(|| guest.email.clone())))))
+                    .child(mono(guest_line(guest), t.ink2))))
+                .child(div().flex().child(button(&t, "Email guests", None).border_1().border_color(t.line).on_click(cx.listener(|this, _, window, cx| this.email_guests(window, cx)))))))
     }
 
     pub(super) fn calendar_panel(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -233,4 +253,16 @@ impl MainWindow {
         }
         month
     }
+}
+
+/// "Organizer · Accepted": the reply as Google reports it, in words.
+pub(super) fn guest_line(guest: &lagom_core::calendar::Guest) -> String {
+    let reply = match guest.reply.as_str() { "accepted" => "Accepted", "declined" => "Declined", "tentative" => "Maybe", _ => "No reply" };
+    if guest.organizer { format!("Organizer · {reply}") } else { reply.into() }
+}
+
+/// Valid guest addresses without the user's own, which Google lists among the guests too.
+fn guest_addresses(guests: &[lagom_core::calendar::Guest], own: Option<&str>) -> Vec<String> {
+    guests.iter().map(|g| g.email.clone())
+        .filter(|email| valid_recipient(email) && !own.is_some_and(|own| own.eq_ignore_ascii_case(email))).collect()
 }

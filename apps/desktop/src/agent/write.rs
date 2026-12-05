@@ -368,6 +368,7 @@ fn event_snapshot(store: &Store, r: &Request, account: &Account) -> Result<Snaps
                 .transpose()
                 .map_err(|_| Code::InvalidRequest)?
                 .unwrap_or(false),
+            reminders: None,
         };
         recipients(&mut [&mut draft.attendees])?;
         check_subject(&draft.title)?;
