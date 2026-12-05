@@ -279,10 +279,13 @@ fn account_page(t: &Theme, d: &Data, ix: usize, cx: &mut Context<MainWindow>) ->
         .flex()
         .flex_col()
         .gap(px(28.))
-        // The address is the header's title (`view`); the avatar and the account kind open the page.
+        // The address is the header's title (`view`); the avatar, the account's name and its kind open the page.
         .child(div().flex().items_center().gap(px(14.))
             .child(avatar(a, d.colors[ix], 48.))
-            .child(div().min_w(px(0.)).text_size(px(size::SNIPPET)).text_color(t.ink2).child(kind)))
+            .child(div().min_w(px(0.)).flex().flex_col()
+                .when(a.display_name.trim() != a.email && !a.display_name.trim().is_empty(), |d| d.child(
+                    div().font_weight(FontWeight::MEDIUM).one_line().child(a.display_name.trim().to_string())))
+                .child(div().text_size(px(size::SNIPPET)).text_color(t.ink2).child(kind))))
         .child(plate(t).p(px(16.)).gap(px(20.))
             .child(field("Your name", "Shown to the people you write to, and in the sidebar.", d.names.get(&a.id), None))
             .child(field("Signature", "Added to new mail, replies and forwards.", d.signatures.get(&a.id), Some(88.))
