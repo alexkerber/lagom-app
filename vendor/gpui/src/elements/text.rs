@@ -416,7 +416,9 @@ impl TextLayout {
                     if overflow <= Pixels::ZERO || tries == 4 {
                         break (text, Some(lines));
                     }
-                    budget = budget.map(|b| b - overflow.ceil());
+                    // From the shaped width, not the old budget: a text shorter than the budget would not truncate.
+                    let used = lines.iter().fold(Pixels::ZERO, |w, l| w + l.unwrapped_layout.width);
+                    budget = budget.map(|b| b.min(used) - overflow.ceil());
                 };
                 let len = text.len();
 

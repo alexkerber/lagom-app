@@ -1680,7 +1680,7 @@ fn new_message_button(t: &Theme, cx: &mut Context<MainWindow>) -> Stateful<Div> 
 impl MainWindow {
     /// The New message buttons. Not over the event editor: closing the sheet would take its focus.
     pub(super) fn new_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.week.editor.is_none() { self.open_compose(false, window, cx); }
+        if !(matches!(self.page, Page::Calendar) && self.week.editor.is_some()) { self.open_compose(false, window, cx); }
     }
 }
 
