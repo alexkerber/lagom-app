@@ -13,12 +13,19 @@ impl NewEvent {
                 return Err(Error::Invalid("enter valid guest email addresses"));
             }
         }
+        if self.reminders.as_ref().is_some_and(|m| m.len() > 5 || m.iter().any(|m| *m > 40_320)) {
+            return Err(Error::Invalid("use at most five alerts, each up to four weeks before"));
+        }
         let time = |value: &String| EventTime {
             date: self.all_day.then(|| value.clone()), date_time: (!self.all_day).then(|| value.clone()),
         };
         event(RemoteEvent {
             id, status: String::new(), summary: Some(self.title.trim().into()), start: Some(time(&self.start)), end: Some(time(&self.end)),
-            location: self.location.clone(), hangout_link: None, html_link: None, conference_data: None, attendees: vec![], attendees_omitted: false, organizer: None,
+            location: self.location.clone(), hangout_link: None, html_link: None, conference_data: None,
+            // The invited guests without replies yet, so a locally made event lists them as Google's copy does.
+            attendees: self.attendees.iter().map(|email| RemoteAttendee { email: email.clone(), display_name: None,
+                response_status: String::new(), organizer: false, resource: false }).collect(),
+            attendees_omitted: false, organizer: None,
         }).map_err(|_| Error::Invalid("enter a valid start and later end"))
     }
 
@@ -46,7 +53,6 @@ impl NewEvent {
             body["attendees"] = self.attendees.iter().map(|email| json!({ "email": email })).collect();
         }
         if let Some(minutes) = &self.reminders {
-            if minutes.len() > 5 || minutes.iter().any(|m| *m > 40_320) { return Err(Error::Invalid("use at most five alerts, each up to four weeks before")); }
             body["reminders"] = json!({ "useDefault": false,
                 "overrides": minutes.iter().map(|m| json!({ "method": "popup", "minutes": m })).collect::<Vec<_>>() });
         }

@@ -1,4 +1,5 @@
 use super::*;
+use lagom_core::calendar::next_check;
 
 impl Page {
     pub(super) fn restore(page: StartPage) -> Self {
@@ -158,22 +159,6 @@ impl MainWindow {
 const TODAY_MAIL: usize = 3;
 /// Today's date line: "Thursday, 19 November", as iOS writes it.
 const TODAY_DATE: &str = crate::mail::DAY_DATE;
-/// The times Today suggests for looking at mail: a few fixed checks instead of a constant watch.
-const CHECK_TIMES: [(u32, u32); 3] = [(9, 0), (13, 0), (16, 0)];
-
-/// The next check time today, in `now`'s zone, that is later than `now` and not inside a timed event; `None` after the last one.
-fn next_check<'a, Tz: chrono::TimeZone>(now: &chrono::DateTime<Tz>, events: impl IntoIterator<Item = &'a lagom_core::calendar::Event>) -> Option<chrono::NaiveTime> {
-    let zone = now.timezone();
-    let local = |ts: i64| chrono::DateTime::from_timestamp(ts, 0).map(|d| d.with_timezone(&zone).naive_local());
-    // An all-day event spans every time, so only timed events block one.
-    let busy: Vec<_> = events.into_iter().filter(|e| !e.all_day).filter_map(|e| Some((local(e.start_utc)?, local(e.end_utc)?))).collect();
-    let now = now.naive_local();
-    CHECK_TIMES.into_iter().filter_map(|(h, m)| chrono::NaiveTime::from_hms_opt(h, m, 0)).find(|&time| {
-        let at = now.date().and_time(time);
-        at > now && !busy.iter().any(|&(start, end)| start <= at && at < end)
-    })
-}
-
 impl MainWindow {
     /// Today's short look at unread mail, as on iOS and Android: a dot, the sender and the subject; a row opens it.
     fn home_mail(&self, cx: &mut Context<Self>) -> Div {
@@ -495,32 +480,6 @@ mod tests {
             assert!(matches!(v.page, Page::Mail) && v.inbox.open.is_none());
             assert_eq!(v.inbox.current().map(|id| v.inbox.mail[id].subject.clone()), Some(first));
         });
-    }
-
-    #[test]
-    fn next_check_skips_past_and_busy_times() {
-        use chrono::TimeZone;
-        // A zone east of UTC, so a mix-up between UTC and local time moves every event by two hours.
-        let zone = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
-        let at = |d, h, m| zone.with_ymd_and_hms(2026, 11, d, h, m, 0).unwrap();
-        let event = |start: chrono::DateTime<chrono::FixedOffset>, end: chrono::DateTime<chrono::FixedOffset>, all_day| lagom_core::calendar::Event {
-            remote_id: String::new(), title: String::new(), start: String::new(), end: String::new(),
-            start_utc: start.timestamp(), end_utc: end.timestamp(), all_day, location: None, join_url: None, html_link: None, guests: vec![],
-        };
-        let time = |h| chrono::NaiveTime::from_hms_opt(h, 0, 0);
-        // No events: the next time later than now.
-        assert_eq!(next_check(&at(19, 7, 30), []), time(9));
-        assert_eq!(next_check(&at(19, 9, 0), []), time(13));
-        assert_eq!(next_check(&at(19, 14, 0), []), time(16));
-        // 13:00 falls inside a meeting; a meeting that ends at 16:00 leaves 16:00 free.
-        assert_eq!(next_check(&at(19, 10, 0), &[event(at(19, 12, 30), at(19, 13, 30), false)]), time(16));
-        assert_eq!(next_check(&at(19, 10, 0), &[event(at(19, 12, 30), at(19, 13, 30), false), event(at(19, 15, 0), at(19, 16, 0), false)]), time(16));
-        assert_eq!(next_check(&at(19, 14, 0), &[event(at(19, 16, 0), at(19, 17, 0), false)]), None);
-        // An all-day event blocks nothing; a meeting from last night blocks 09:00.
-        assert_eq!(next_check(&at(19, 8, 0), &[event(at(19, 0, 0), at(20, 0, 0), true), event(at(18, 23, 0), at(19, 9, 30), false)]), time(13));
-        // After the last time.
-        assert_eq!(next_check(&at(19, 16, 0), []), None);
-        assert_eq!(next_check(&at(19, 23, 0), []), None);
     }
 
     #[gpui::test]
