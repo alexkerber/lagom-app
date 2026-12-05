@@ -185,7 +185,8 @@ Defaults in the code until the maintainer decides (Figma "Lagom · Folders", fra
 
 ## Product line
 
-- [ ] Mail list: day headings ("Today", "Yesterday", then the date) between rows on desktop.
+- [x] Mail list: day headings ("Today", "Yesterday", then the date) between rows on desktop.
+  - Verified: GPUI tests (headings at day changes, j/k land on mail rows) and demo screenshots on macOS. Not verified: Windows and Linux by hand, live mail.
 - [ ] Calendar: the week number beside the month title, and past days in a quieter colour, on desktop.
 - [ ] Event panel: guests with their reply (accepted, declined, no reply) and the organizer, plus "Email guests", which opens a new message to all of them, on desktop.
 - [ ] New event: Location and Alert (reminder) fields on desktop. Repeat comes later.

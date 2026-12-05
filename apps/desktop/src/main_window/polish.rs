@@ -646,6 +646,34 @@ mod tests {
         assert!(include_str!("../../../../scripts/smoke.sh").contains("inbox unified"));
     }
 
+    #[gpui::test]
+    fn day_headings_name_each_day_and_keyboard_lands_on_mail(cx: &mut TestAppContext) {
+        let (view, cx) = super::super::dispatch::open(cx);
+        let today = chrono::Local::now().date_naive();
+        let older = today - chrono::Days::new(10);
+        let noon = |day: chrono::NaiveDate, ix: usize| day.and_hms_opt(12, 0, 0).unwrap().and_local_timezone(chrono::Local).unwrap().timestamp() - ix as i64;
+        view.update(cx, |v, cx| {
+            for id in 0..v.inbox.mail.len() {
+                v.inbox.mail[id].date = noon([today, today, today - chrono::Days::new(1), today - chrono::Days::new(1)].get(id).copied().unwrap_or(older), id);
+            }
+            v.inbox.regroup();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let headers = view.read_with(cx, |v, _| v.inbox.date_headers.clone());
+        assert_eq!(headers, [(0, "Today".into()), (2, "Yesterday".into()), (4, mail::date_group(noon(older, 0), today))]);
+        assert!(!headers[2].1.contains("Earlier") && headers[2].1.contains(&older.format("%-d %B").to_string()));
+        for (ix, _) in &headers {
+            let heading = cx.debug_bounds(format!("date-group-{ix}").leak()).unwrap();
+            assert!(heading.bottom() <= cx.debug_bounds(format!("row-{ix}").leak()).unwrap().top());
+        }
+        // Down and up step over the headings: each key moves one mail row and the row index stays the mail's.
+        cx.simulate_keystrokes("j j j j");
+        assert_eq!(view.read_with(cx, |v, _| (v.inbox.selected, v.inbox.current())), (4, Some(4)));
+        cx.simulate_keystrokes("k k");
+        assert_eq!(view.read_with(cx, |v, _| (v.inbox.selected, v.inbox.current())), (2, Some(2)));
+    }
+
     #[test]
     fn date_header_layout_includes_headers_without_selectable_rows() {
         let layout = RowLayout { len: 4, headers: vec![0, 2], changes: vec![] };
