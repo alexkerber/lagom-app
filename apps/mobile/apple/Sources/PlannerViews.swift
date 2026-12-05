@@ -803,10 +803,21 @@ struct NewEventView: View {
                     toggle("All day", icon: "sun", $allDay)
                     // Alert and Location after All day, in the Mac's order.
                     FieldRow(label: "Alert", labelWidth: 84) {
-                        Picker("Alert", selection: $alert) {
-                            ForEach(EventAlert.allCases, id: \.self) { Text($0.title).tag($0) }
+                        // A Menu label, as Compose's From, so the value lines up with the text fields.
+                        Menu {
+                            Picker("Alert", selection: $alert) {
+                                ForEach(EventAlert.allCases, id: \.self) { Text($0.title).tag($0) }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(alert.title).lineLimit(1)
+                                Icon("chevron", size: 14).foregroundStyle(Theme.secondary)
+                            }
+                            .foregroundStyle(Theme.ink)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                         }
-                        .labelsHidden().tint(Theme.ink)
+                        .accessibilityLabel("Alert")
+                        .accessibilityValue(alert.title)
                     }
                     FieldRow(label: "Location", labelWidth: 84) {
                         TextField("Location (optional)", text: $location).textContentType(.fullStreetAddress).accessibilityLabel("Location")
