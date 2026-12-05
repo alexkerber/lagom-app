@@ -660,6 +660,8 @@ mod tests {
             cx.notify();
         });
         cx.run_until_parked();
+        // Regrouping reads the clock again; a run that crosses midnight checks nothing.
+        if chrono::Local::now().date_naive() != today { return; }
         let headers = view.read_with(cx, |v, _| v.inbox.date_headers.clone());
         assert_eq!(headers, [(0, "Today".into()), (2, "Yesterday".into()), (4, mail::date_group(noon(older, 0), today))]);
         assert!(!headers[2].1.contains("Earlier") && headers[2].1.contains(&older.format("%-d %B").to_string()));
