@@ -275,3 +275,39 @@ fn next_check_skips_past_and_busy_times() {
     assert_eq!(next_check(&at(19, 16, 0), []), None);
     assert_eq!(next_check(&at(19, 23, 0), []), None);
 }
+
+/// UTC+2 until 06:30 UTC on 19 Nov 2026, then UTC+3: local 08:30 to 09:30 does not exist that day.
+#[derive(Clone, Copy, Debug)]
+struct Jump;
+impl chrono::TimeZone for Jump {
+    type Offset = chrono::FixedOffset;
+    fn from_offset(_: &chrono::FixedOffset) -> Self { Jump }
+    fn offset_from_local_date(&self, _: &chrono::NaiveDate) -> chrono::LocalResult<chrono::FixedOffset> { chrono::LocalResult::None }
+    fn offset_from_local_datetime(&self, local: &chrono::NaiveDateTime) -> chrono::LocalResult<chrono::FixedOffset> {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 19).unwrap();
+        if *local < day.and_hms_opt(8, 30, 0).unwrap() { chrono::LocalResult::Single(Self::offset(2)) }
+        else if *local >= day.and_hms_opt(9, 30, 0).unwrap() { chrono::LocalResult::Single(Self::offset(3)) }
+        else { chrono::LocalResult::None }
+    }
+    fn offset_from_utc_date(&self, _: &chrono::NaiveDate) -> chrono::FixedOffset { Self::offset(2) }
+    fn offset_from_utc_datetime(&self, utc: &chrono::NaiveDateTime) -> chrono::FixedOffset {
+        Self::offset(if *utc < chrono::NaiveDate::from_ymd_opt(2026, 11, 19).unwrap().and_hms_opt(6, 30, 0).unwrap() { 2 } else { 3 })
+    }
+}
+impl Jump {
+    fn offset(hours: i32) -> chrono::FixedOffset { chrono::FixedOffset::east_opt(hours * 3600).unwrap() }
+}
+
+#[test]
+fn next_check_skips_a_time_a_clock_change_leaves_out() {
+    use chrono::TimeZone;
+    let at = |h, m| Jump.with_ymd_and_hms(2026, 11, 19, h, m, 0).single().unwrap();
+    let time = |h| chrono::NaiveTime::from_hms_opt(h, 0, 0);
+    // 09:00 never happens that day, so 08:00 waits for 13:00, not for the hour after the jump.
+    assert_eq!(next_check(&at(8, 0), []), time(13));
+    // Busy times compare as instants: a meeting across the jump still blocks 13:00 only when it covers it.
+    let meeting = Event { remote_id: String::new(), title: String::new(), start: String::new(), end: String::new(),
+        start_utc: at(12, 30).timestamp(), end_utc: at(13, 30).timestamp(), all_day: false, location: None, join_url: None, html_link: None,
+        guests: vec![], guests_omitted: false };
+    assert_eq!(next_check(&at(8, 0), [&meeting]), time(16));
+}
