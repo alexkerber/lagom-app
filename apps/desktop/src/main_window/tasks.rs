@@ -405,7 +405,7 @@ impl MainWindow {
 
     pub(super) fn task_hint(&self, window: &Window) -> Option<Div> {
         (self.today.focused && self.today.selected.is_some() && self.today.editor.is_none() && self.focus.is_focused(window))
-            .then(|| mono("↑ ↓ select · Space complete · Enter rename · ⌥↑ ⌥↓ reorder", self.theme.ink2).debug_selector(|| "task-hint".into()))
+            .then(|| mono(format!("↑ ↓ select · Space complete · {} rename · {} {} reorder", crate::shortcuts::label("enter"), crate::shortcuts::label("alt-up"), crate::shortcuts::label("alt-down")), self.theme.ink2).debug_selector(|| "task-hint".into()))
     }
 
     pub(super) fn add_task_row(&self, list: Option<i64>, home: bool, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -461,7 +461,7 @@ impl MainWindow {
                 .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.open_task_mail(id, cx); }))))
             .when_some(task.due.as_deref().and_then(|due| due_label(due, &self.today.day, *DATE_LOCALE)),
                 |d, (label, overdue)| d.child(due_chip(label, overdue, &t)))
-            .when(matches!(self.page, Page::Todo), |d| d.child(icon_button(&t, "task-menu", "icons/more.svg", "Task actions · ⌥Enter")
+            .when(matches!(self.page, Page::Todo), |d| d.child(icon_button(&t, "task-menu", "icons/more.svg", crate::shortcuts::tip("Task actions", "alt-enter"))
                 .debug_selector(move || format!("task-menu-{id}")).opacity(if selected { 1. } else { 0.2 }).group_hover("task-row", |s| s.opacity(1.))
                 .on_click(cx.listener(move |this, _, window, cx| { cx.stop_propagation(); this.open_task_menu(TaskMenu::Task(id), window, cx); }))));
         if leaving {

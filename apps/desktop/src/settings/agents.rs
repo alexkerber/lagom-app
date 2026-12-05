@@ -416,11 +416,11 @@ pub fn view(t: &Theme, a: &Agents, accounts: &[Account], colors: &[Rgba], cx: &m
                 .children(files.iter().map(|f| mono(f.clone(), t.ink).one_line()))
                 .child(div().text_size(px(size::SNIPPET)).text_color(t.ink).line_height(relative(1.4)).child(CONSENT))
                 .child(div().flex().gap(px(8.)).pt(px(4.))
+                    .child(stop(t, button(t, "Cancel", None))
+                        .on_click(cx.listener(|this, _, _, cx| this.agent_change(AgentChange::Cancel, cx))))
                     .child(stop(t, button(t, "Connect", Some(t.accent)).id(SharedString::from(format!("confirm-connect-{yes}")))
                         .debug_selector(move || format!("confirm-connect-{no}")))
-                        .on_click(cx.listener(move |this, _, _, cx| this.agent_change(AgentChange::Connect(yes.clone(), listed.clone()), cx))))
-                    .child(stop(t, button(t, "Cancel", None))
-                        .on_click(cx.listener(|this, _, _, cx| this.agent_change(AgentChange::Cancel, cx))))));
+                        .on_click(cx.listener(move |this, _, _, cx| this.agent_change(AgentChange::Connect(yes.clone(), listed.clone()), cx))))));
         }
         list = list.child(block);
     }
@@ -445,7 +445,7 @@ pub fn view(t: &Theme, a: &Agents, accounts: &[Account], colors: &[Rgba], cx: &m
             .on_click(cx.listener(move |this, _, _, cx| this.agent_change(AgentChange::Select(id.clone()), cx))));
     }
     // A higher level is consent too, so the transfer disclosure stands right above these controls.
-    let levels_note = "Read: search and read. Triage: also archive, move and mark. Send: also send mail and change events. An agent can send what it reads to the AI service it uses.";
+    let levels_note = "Read: search and read. Triage: also Done, Later, move and mark. Send: also send mail and change events. An agent can send what it reads to the AI service it uses.";
     let narrowing = match selected {
         Some(agent) => format!("Only for {}. It never gets more than All agents allows; higher levels are dimmed.", agent.name),
         None => "For every agent. Select an agent to give it less.".into(),

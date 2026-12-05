@@ -87,7 +87,7 @@ impl MainWindow {
     }
 
     pub(super) fn update_hints(&mut self, over: bool, modifiers: gpui::Modifiers, cx: &mut Context<Self>) {
-        let held = over && (modifiers.platform || modifiers.shift) && matches!(self.page, Page::Mail)
+        let held = over && (modifiers.secondary() || modifiers.shift) && matches!(self.page, Page::Mail)
             && self.palette.is_none() && self.compose.is_none();
         let changed = self.hints.over != over || self.hints.modifiers != modifiers;
         self.hints.over = over;
@@ -106,8 +106,8 @@ impl MainWindow {
     }
 
     pub(super) fn hint_chip(&self) -> Div {
-        let keys = match (self.hints.modifiers.platform, self.hints.modifiers.shift) {
-            (true, true) => "⌘ Shift", (true, false) => "⌘", _ => "Shift",
+        let keys = match (self.hints.modifiers.secondary(), self.hints.modifiers.shift) {
+            (true, true) => format!("{} Shift", crate::shortcuts::secondary()), (true, false) => crate::shortcuts::secondary().into(), _ => "Shift".into(),
         };
         div().absolute().bottom(px(12.)).left_0().right_0().flex().justify_center()
             .child(div().px(px(8.)).py(px(4.)).rounded_full()
@@ -169,6 +169,11 @@ pub(super) fn mailbox_style(row: Stateful<Div>, t: &Theme, selected: bool) -> St
             .hover(move |s| s.bg(hover).text_color(accent)).active(move |s| s.bg(press)))
 }
 
+/// The modifiers a web view reports: `command` is the platform's secondary key (⌘ or Ctrl).
+pub(super) fn web_modifiers(command: bool, shift: bool) -> gpui::Modifiers {
+    gpui::Modifiers { shift, ..if command { gpui::Modifiers::secondary_key() } else { gpui::Modifiers::default() } }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum MessageAction { Menu, Close, ReplyAll, Forward, Unread, Move, Copy, Delete }
 
@@ -179,9 +184,10 @@ pub(super) const TOOLBAR_MENU: usize = usize::MAX;
 pub(super) fn reading_menu(t: &Theme, id: usize, open: bool,
     action: impl Fn(&MessageAction, &mut Window, &mut App) + 'static) -> Div {
     let trigger = icon_button(t, "message-menu", "icons/more.svg", "Message actions").debug_selector(move || format!("message-menu-{id}"));
-    menu(t, trigger, open, false, &[("Reply all", "Reply all · Shift+R", MessageAction::ReplyAll), ("Forward", "Forward · F", MessageAction::Forward),
-        ("Mark unread", "Mark unread · Shift+U", MessageAction::Unread), ("Move", "Move · M", MessageAction::Move),
-        ("Copy address", "Copy address", MessageAction::Copy)], action)
+    menu(t, trigger, open, false, &[("Reply all", Some("shift-r"), MessageAction::ReplyAll), ("Forward", Some("f"), MessageAction::Forward),
+        // Shift+U toggles the selection; this item always marks this one message unread.
+        ("Mark unread", None, MessageAction::Unread), ("Move", Some("m"), MessageAction::Move),
+        ("Copy address", None, MessageAction::Copy)], action)
 }
 
 /// The reading toolbar's More: the actions beside Reply, Later and Done, in the same order as iOS and Android.
@@ -190,15 +196,14 @@ pub(super) fn toolbar_menu(t: &Theme, open: bool, trash: bool, unread: bool,
     menu(t, icon_button(t, "More", "icons/more.svg", "More"), open, true, &toolbar_items(trash, unread), action)
 }
 
-fn toolbar_items(trash: bool, unread: bool) -> Vec<(&'static str, &'static str, MessageAction)> {
-    let delete = if cfg!(target_os = "macos") { "Delete · ⌫" } else { "Delete · Backspace" };
-    let read = if unread { ("Mark read", "Mark read · Shift+U", MessageAction::Unread) } else { ("Mark unread", "Mark unread · Shift+U", MessageAction::Unread) };
-    [("Reply all", "Reply all · Shift+R", MessageAction::ReplyAll), ("Forward", "Forward · F", MessageAction::Forward),
-        ("Move", "Move · M", MessageAction::Move), ("Delete", delete, MessageAction::Delete), read]
+fn toolbar_items(trash: bool, unread: bool) -> Vec<(&'static str, Option<&'static str>, MessageAction)> {
+    let read = (if unread { "Mark read" } else { "Mark unread" }, Some("shift-u"), MessageAction::Unread);
+    [("Reply all", Some("shift-r"), MessageAction::ReplyAll), ("Forward", Some("f"), MessageAction::Forward),
+        ("Move", Some("m"), MessageAction::Move), ("Delete", Some("backspace"), MessageAction::Delete), read]
         .into_iter().filter(|item| !(trash && item.0 == "Delete")).collect()
 }
 
-fn menu(t: &Theme, trigger: Stateful<Div>, open: bool, left: bool, items: &[(&'static str, &'static str, MessageAction)],
+fn menu(t: &Theme, trigger: Stateful<Div>, open: bool, left: bool, items: &[(&'static str, Option<&'static str>, MessageAction)],
     action: impl Fn(&MessageAction, &mut Window, &mut App) + 'static) -> Div {
     let theme = *t;
     let action = Rc::new(action);
@@ -208,12 +213,12 @@ fn menu(t: &Theme, trigger: Stateful<Div>, open: bool, left: bool, items: &[(&'s
         .when(open, |d| d.child(gpui::deferred(div().absolute().when(left, |d| d.left_0()).when(!left, |d| d.right_0()).top(px(32.)).w(px(180.)).p(px(4.))
             .bg(t.raised).border_1().border_color(t.line).rounded(px(radius::CONTROL)).flex().flex_col()
             .occlude()
-            .children(items.iter().map(|&(label, tip, run)| {
+            .children(items.iter().map(|&(label, chord, run)| {
                     let action = action.clone();
                     pressable(div().id(label).group(label), t, false).debug_selector(move || format!("menu-{label}"))
                         .h(px(28.)).px(px(8.)).flex().items_center().gap(px(8.)).rounded(px(radius::KEY))
                         .child(icon(action_icon(label).unwrap(), t.ink2, 16.).group_hover(label, |s| s.text_color(theme.ink)))
-                        .child(label).tooltip(move |_, cx| cx.new(|_| Tip(theme, tip.into())).into())
+                        .child(label).tooltip(move |_, cx| cx.new(|_| Tip(theme, chord.map_or(label.into(), |c| crate::shortcuts::tip(label, c)))).into())
                         .on_click(move |_, window, cx| action(&run, window, cx))
                 }))).priority(1)))
 }
@@ -252,7 +257,8 @@ pub(crate) fn action_icon(label: &str) -> Option<&'static str> {
 
 pub(super) fn shortcut_button(t: &Theme, label: &'static str, fill: Option<Rgba>, hints: bool) -> Stateful<Div> {
     let shortcut = match label { "Reply" => Some(0), "Forward" => Some(0), "Later" => Some(0), "Done" => Some(3),
-        "Move" | "Move to Inbox" => Some(0), "Mark unread" => Some(5), _ => None };
+        // Move to Inbox has no letter of its own: M opens the move palette.
+        "Move" => Some(0), "Mark unread" => Some(5), _ => None };
     button_label(t, label, fill, if hints { shortcut } else { None })
 }
 
@@ -564,8 +570,8 @@ mod tests {
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         assert!(cx.debug_bounds("modifier-hint").is_none());
-        for modifiers in [gpui::Modifiers { platform: true, ..Default::default() },
-            gpui::Modifiers { shift: true, ..Default::default() }, gpui::Modifiers { platform: true, shift: true, ..Default::default() }] {
+        for modifiers in [gpui::Modifiers::secondary_key(),
+            gpui::Modifiers { shift: true, ..Default::default() }, gpui::Modifiers { shift: true, ..gpui::Modifiers::secondary_key() }] {
             view.update(cx, |v, cx| v.update_hints(true, modifiers, cx));
             cx.run_until_parked();
             cx.executor().advance_clock(Duration::from_millis(399));

@@ -88,7 +88,7 @@ const COMMANDS: &[Command] = &[
     Command { section: "Actions", label: "Delete", hint: Hint::Key("backspace"), action: Action::Run(Run::Delete) },
     Command { section: "Actions", label: "Reply all", hint: Hint::Key("shift-r"), action: Action::Run(Run::ReplyAll) },
     Command { section: "Actions", label: "Forward", hint: Hint::Key("f"), action: Action::Run(Run::Forward) },
-    Command { section: "Actions", label: "Mark as unread / read", hint: Hint::Key("shift-u"), action: Action::Run(Run::ToggleRead) },
+    Command { section: "Actions", label: "Mark read or unread", hint: Hint::Key("shift-u"), action: Action::Run(Run::ToggleRead) },
     Command { section: "Actions", label: "Reply", hint: Hint::Key("r"), action: Action::Run(Run::Reply) },
     Command { section: "Actions", label: "New message", hint: Hint::Key("c"), action: Action::Run(Run::Compose) },
     Command { section: "Mail", label: "Insert file…", hint: Hint::Note("Markdown"), action: Action::Run(Run::InsertFile) },
@@ -374,8 +374,8 @@ impl Render for CommandPalette {
                     .children(match item.hint {
                         Some(Hint::Key(key)) => Some(key_cap(&t, crate::shortcuts::label(key), selected)),
                         Some(Hint::Note(note)) => Some(mono(*note, t.ink2)),
-                        // Folder targets show ↵ on the selected row only.
-                        None => selected.then(|| key_cap(&t, "↵", true)),
+                        // Folder targets show the Enter key on the selected row only.
+                        None => selected.then(|| key_cap(&t, crate::shortcuts::label("enter"), true)),
                     }),
             );
         }
@@ -410,7 +410,7 @@ impl Render for CommandPalette {
             .border_t_1()
             .border_color(t.line)
             .bg(t.subtle)
-            .child(mono(if moving { "↑ ↓ move · ↵ move to · esc close" } else { "↑ ↓ move · ↵ run · esc close" }, t.ink2))
+            .child(mono(format!("↑ ↓ move · {} {} · esc close", crate::shortcuts::label("enter"), if moving { "move to" } else { "run" }), t.ink2))
             .child(mono(
                 match matches.len() {
                     1 => "1 result".to_string(),
