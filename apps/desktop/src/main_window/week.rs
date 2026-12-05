@@ -221,7 +221,7 @@ impl MainWindow {
                     self.week.days[i].extend(created);
                 }
                 let start = monday(today);
-                self.week.windows = vec![Some((agenda::day_start(start, &chrono::Local), agenda::day_start(start + chrono::Duration::weeks(1), &chrono::Local)))];
+                self.week.windows = vec![Some((agenda::day_start(start.min(today.pred_opt().unwrap()), &chrono::Local), agenda::day_start(start + chrono::Duration::weeks(1), &chrono::Local)))];
             }
             return;
         };
@@ -555,12 +555,12 @@ mod tests {
         view.update(cx, |v, cx| {
             assert!(v.live.is_none());
             assert_eq!(v.week.days[day], v.today.events);
-            assert_eq!(v.week.days.iter().map(Vec::len).sum::<usize>(), if day > 0 { 7 } else { 4 }, "today plus three past events the day before");
+            assert_eq!(v.week.days.iter().map(Vec::len).sum::<usize>(), v.today.events.len() + if day > 0 { 3 } else { 0 }, "today plus three past events the day before");
             v.move_week(1, cx);
             assert!(v.week.days.iter().all(Vec::is_empty));
             v.move_week(-1, cx);
             assert_eq!(v.week.days[day], v.today.events);
-            assert_eq!(v.week.days.iter().map(Vec::len).sum::<usize>(), if day > 0 { 7 } else { 4 }, "today plus three past events the day before");
+            assert_eq!(v.week.days.iter().map(Vec::len).sum::<usize>(), v.today.events.len() + if day > 0 { 3 } else { 0 }, "today plus three past events the day before");
         });
     }
 
