@@ -32,11 +32,6 @@ func accountKind(_ account: MailAccount) -> String {
     return [name, account.kind].filter { !$0.isEmpty }.joined(separator: " · ")
 }
 
-/// Tasks due today or earlier, as desktop `due_today`: the first ten characters of `due` are its date.
-func dueCount(_ tasks: [Todo], day: String) -> Int {
-    tasks.filter { todo in todo.due.map { String($0.prefix(10)) <= day } ?? false }.count
-}
-
 /// What the window shows: nothing until the store has its accounts, the intro without an account,
 /// the notifications step once after one, then the app.
 enum LaunchStage: Equatable {
@@ -96,15 +91,12 @@ struct DateWords {
         }
     }
 
-    /// The list's group headers: Today, Yesterday, earlier weekdays of this week, then Earlier.
+    /// The list's group headers, desktop `mail::date_group`: Today, Yesterday, then the date, with the year only when it differs.
     func group(_ date: Date) -> String {
-        let days = days(from: date)
-        let weekday = (calendar.component(.weekday, from: now) + 5) % 7 // days since Monday
-        switch days {
-        case ...0: return "Today"
-        case 1: return "Yesterday"
-        case _ where days <= weekday: return format(date, "EEEE")
-        default: return "Earlier"
+        switch days(from: date) {
+        case ...0: "Today"
+        case 1: "Yesterday"
+        default: format(date, calendar.component(.year, from: date) == calendar.component(.year, from: now) ? "EEEEdMMMM" : "EEEEdMMMMy")
         }
     }
 

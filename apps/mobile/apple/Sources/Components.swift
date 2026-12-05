@@ -178,7 +178,7 @@ struct CalmProgress: View {
     }
 }
 
-/// A list's date group, "Today", "Yesterday", "Earlier".
+/// A list's date group: "Today", "Yesterday", "Wednesday 2 December".
 struct GroupHeader: View {
     let title: String
 

@@ -5,7 +5,6 @@ struct TodayView: View {
     let planner: PlannerModel
     let model: MailModel
     let openMail: (Int64?) -> Void
-    let open: (AppSection) -> Void
     /// A phone's way to Settings beside the title; the iPad has its sidebar row.
     var openSettings: (() -> Void)? = nil
     @Environment(\.horizontalSizeClass) private var width
@@ -32,7 +31,8 @@ struct TodayView: View {
         .sheet(isPresented: $newTask) { NewTaskView(planner: planner, list: planner.defaultList, due: Date()).duoRail() }
     }
 
-    /// The desktop's Today sentence in two tones: the counts are ink and open their page.
+    /// The desktop's Today top (`home::today_top`): the day, a greeting, when to look at mail next and the way into
+    /// the Inbox. The unread count is ink and opens the Inbox; the rest of the line is ink2.
     private var sentence: some View {
         let now = Date.now
         let greeting = switch Calendar.current.component(.hour, from: now) {
@@ -40,38 +40,41 @@ struct TodayView: View {
         case 12..<18: "Good afternoon."
         default: "Good evening."
         }
-        func count(_ n: Int, _ one: String, _ many: String, _ none: String) -> String { n == 0 ? none : n == 1 ? "1 \(one)" : "\(n) \(many)" }
-        func part(_ text: String, _ link: String? = nil) -> AttributedString {
-            var part = AttributedString(text)
-            // A link run keeps its own colour: ink for the counts, the words between them ink2.
-            part.foregroundColor = link == nil ? Theme.secondary : Theme.ink
-            if let link { part.link = URL(string: "lagom-today:\(link)") }
-            return part
-        }
-        var line = AttributedString(greeting + "\n")
+        let next = nextMailCheck(nowUnix: Int64(now.timeIntervalSince1970), events: planner.today?.events ?? [])
+            .map { "Check your mail at \(Date(timeIntervalSince1970: TimeInterval($0)).formatted(.dateTime.hour().minute()))." }
+            ?? "That's it for today."
+        var line = AttributedString(planner.unreadCount == 0 ? "Nothing unread" : "\(planner.unreadCount) unread")
+        line.link = URL(string: "lagom-today:mail")
         line.foregroundColor = Theme.ink
-        line += part(count(planner.unreadCount, "unread", "unread", "Nothing unread"), "mail") + part(", ")
-        line += part(count(planner.today?.events.count ?? 0, "event", "events", "no events"), "calendar") + part(" and ")
-        line += part(count(dueCount(planner.today?.tasks ?? [], day: planner.today?.day ?? ""), "task due", "tasks due", "nothing due"), "todo") + part(".")
+        var rest = AttributedString(". ")
+        rest.foregroundColor = Theme.ink
+        var check = AttributedString(next)
+        check.foregroundColor = Theme.secondary
+        line += rest + check
+        let hero: CGFloat = width == .regular ? 48 : 34
+        let size: CGFloat = width == .regular ? 28 : 22
         return VStack(alignment: .leading, spacing: 12) {
             // The app bar every page shares, then the day.
             PageTitle(title: "Today") {
                 if let openSettings { BarButton(title: "Settings", icon: "settings", action: openSettings) }
+                BarButton(title: "New task", icon: "plus") { newTask = true }.disabled(planner.lists.isEmpty)
             }
             MonoLabel(text: now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+            Text(greeting)
+                .font(.custom(Theme.Face.display, size: hero, relativeTo: .largeTitle))
+                .tracking(hero * typeScale * Theme.Face.displayTracking)
+                .foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
             Text(line)
-                .font(.custom(Theme.Face.display, size: width == .regular ? 48 : 34, relativeTo: .largeTitle))
-                .tracking((width == .regular ? 48 : 34) * typeScale * Theme.Face.displayTracking)
-                .lineSpacing(-2).tint(Theme.ink).accessibilityAddTraits(.isHeader)
+                .font(.custom(Theme.Face.display, size: size, relativeTo: .title))
+                .tracking(size * typeScale * Theme.Face.displayTracking)
+                .tint(Theme.ink)
                 .environment(\.openURL, OpenURLAction { url in
-                    switch url.absoluteString {
-                    case "lagom-today:mail": openMail(nil)
-                    case "lagom-today:calendar": open(.calendar)
-                    case "lagom-today:todo": open(.todo)
-                    default: return .systemAction
-                    }
+                    guard url.absoluteString == "lagom-today:mail" else { return .systemAction }
+                    openMail(nil)
                     return .handled
                 })
+            // The page's only call to action, as on the Mac.
+            HouseButton(title: "Open Inbox", icon: "inbox", primary: true) { openMail(nil) }.padding(.top, 4)
         }
     }
 
@@ -412,8 +415,8 @@ private enum AddField: Hashable {
     }
 }
 
-/// Local task lists, as on the desktop's To-do page. Adding happens where the eye is, not in a corner:
-/// "New task" ends each list and turns into a field in place, with due chips
+/// Local task lists, as on the desktop's To-do page. Adding happens where the eye is: the header's New task opens
+/// the default list's field, and "New task" ends each list and turns into a field in place, with due chips
 /// above the keyboard. Return adds and keeps the field open for the next task; leaving the field keeps its text.
 struct TodoView: View {
     let planner: PlannerModel
@@ -427,13 +430,15 @@ struct TodoView: View {
     @State private var due: Date?
     @State private var picking = false
     @FocusState private var focus: AddField?
-    @Environment(\.horizontalSizeClass) private var width
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .largeTitle) private var typeScale: CGFloat = 1
+    @Environment(\.railInset) private var railInset
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PageTitle(title: "To-do") { EmptyView() }
+            // Create at the right end of the header, in the accent as on the Mac; the Duo has it in its column.
+            PageTitle(title: "To-do") {
+                if railInset == 0 { BarButton(title: "New task", icon: "plus", primary: true, action: newTask).disabled(planner.lists.isEmpty) }
+            }
                 .pageEdges()
             // Calendar granted but Google Tasks declined or taken back: as the Mac's To-do, ask here.
             if !planner.tasksAccess.isEmpty {
@@ -456,7 +461,7 @@ struct TodoView: View {
             .animation(Motion.move(reduceMotion), value: planner.todos)
             .overlay {
                 if planner.lists.isEmpty && adding != .list {
-                    EmptyState(icon: "todo", title: "No lists yet", detail: "A list holds what there is to do.") {
+                    EmptyState(icon: "todo", title: "No lists yet.", detail: "Start one with New list.") {
                         HouseButton(title: "New list", icon: "plus") { open(.list) }
                     }
                 }
@@ -474,6 +479,13 @@ struct TodoView: View {
             Task { @MainActor in if focus == nil, !picking, adding == old { commit() } }
         }
         .onChange(of: picking) { _, now in if !now, let adding { focus = adding } }
+        .railColumn(top: { RailButton(title: "New task", icon: "plus", primary: true, action: newTask).disabled(planner.lists.isEmpty) },
+                    bottom: { EmptyView() })
+    }
+
+    /// The header's New task: the default list's field, in place.
+    private func newTask() {
+        if let list = planner.defaultList { open(.task(list)) }
     }
 
     private func section(_ list: TodoList, index: Int) -> some View {
@@ -506,18 +518,9 @@ struct TodoView: View {
         .plainRow()
     }
 
-    /// The clear day in lagom's voice, as the desktop: the lists and their New task lines stay below.
+    /// The clear day as the desktop's empty state: the lists and their New task lines stay below.
     private var clearDay: some View {
-        let size: CGFloat = width == .regular ? 48 : 34
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("Nothing to do.\nA clear day.")
-                .font(.custom(Theme.Face.display, size: size, relativeTo: .largeTitle))
-                .tracking(size * typeScale * Theme.Face.displayTracking).lineSpacing(-2)
-                .foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-            Text("Add a task below when something comes up.").lagomFont(.snippet).foregroundStyle(Theme.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 24).padding(.bottom, 8)
+        EmptyState(icon: "done", title: "Nothing to do.", detail: "A clear day.")
     }
 
     @ViewBuilder private var newList: some View {
@@ -760,6 +763,8 @@ struct NewEventView: View {
     @State private var choice: EventCalendar?
     @State private var guests = ""
     @State private var details = ""
+    @State private var location = ""
+    @State private var alert = EventAlert.standard
     @State private var error: String?
     @State private var saving = false
     @Environment(\.dismiss) private var dismiss
@@ -787,6 +792,16 @@ struct NewEventView: View {
                     FieldRow(label: allDay ? "Last day" : "End date", labelWidth: 84) { picker(allDay ? "Last day" : "End date", $end, .date) }
                     if !allDay { FieldRow(label: "End", labelWidth: 84) { picker("End", $end, .hourAndMinute) } }
                     toggle("All day", icon: "sun", $allDay)
+                    // Alert and Location after All day, in the Mac's order.
+                    FieldRow(label: "Alert", labelWidth: 84) {
+                        Picker("Alert", selection: $alert) {
+                            ForEach(EventAlert.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .labelsHidden().tint(Theme.ink)
+                    }
+                    FieldRow(label: "Location", labelWidth: 84) {
+                        TextField("Location (optional)", text: $location).textContentType(.fullStreetAddress).accessibilityLabel("Location")
+                    }
                     // A calendar that left the list (a sync) asks for a choice instead of picking another one.
                     let current = target
                     if calendars.count > 1 || current == nil {
@@ -867,7 +882,8 @@ struct NewEventView: View {
         }
         saving = true
         error = nil
-        let form = PlannerModel.eventForm(title: title, allDay: allDay, start: start, end: end, guests: guests, description: details, meet: meet)
+        let form = PlannerModel.eventForm(title: title, allDay: allDay, start: start, end: end, guests: guests, description: details, meet: meet,
+                                          location: location, alert: alert)
         Task {
             error = await planner.createEvent(form, in: target)
             saving = false
@@ -880,11 +896,13 @@ struct NewEventView: View {
 struct CalendarView: View {
     let planner: PlannerModel
     let model: MailModel
+    /// Shows Mail, where "Email guests" opens its new message.
+    let openMail: () -> Void
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         // A landscape Pro Max is regular width too; only iPad gets the whole week.
-        WeekGrid(planner: planner, model: model, oneDay: !(width == .regular && UIDevice.current.userInterfaceIdiom == .pad))
+        WeekGrid(planner: planner, model: model, openMail: openMail, oneDay: !(width == .regular && UIDevice.current.userInterfaceIdiom == .pad))
     }
 }
 
@@ -892,6 +910,7 @@ struct CalendarView: View {
 private struct WeekGrid: View {
     let planner: PlannerModel
     let model: MailModel
+    let openMail: () -> Void
     let oneDay: Bool
     @State private var selected = Calendar.current.startOfDay(for: .now)
     @Environment(\.railInset) private var railInset
@@ -908,29 +927,30 @@ private struct WeekGrid: View {
         let days = oneDay ? [selected] : week
         let byDay = Dictionary(grouping: planner.week, by: \.day)
         let words = DateWords()
+        let today = calendar.startOfDay(for: .now)
         VStack(alignment: .leading, spacing: 8) {
             header
             if oneDay { strip(week) }
             // Without Google sign-in no Google button can work: the device's calendars are offered instead.
             let access = planner.deviceAccess == nil ? planner.calendarAccess + model.accounts.filter(\.googleHostedPassword) : []
             if !planner.calendarConnected && planner.week.isEmpty, let device = planner.deviceAccess {
-                EmptyState(icon: "calendar", title: device == .denied ? "Calendar access is off" : "Calendar is not connected",
+                EmptyState(icon: "calendar", title: device == .denied ? "Calendar access is off." : "Calendar is not connected.",
                            detail: device == .denied ? "Allow calendar access in Settings to see your events here."
                                : "lagom reads the calendars on this device. Nothing leaves it.") {
                     DeviceCalendarButton(planner: planner)
                 }
                 .frame(maxHeight: .infinity)
             } else if !planner.calendarConnected && planner.week.isEmpty, let account = access.first {
-                EmptyState(icon: "calendar", title: "Calendar is not connected",
+                EmptyState(icon: "calendar", title: "Calendar is not connected.",
                            detail: access.count == 1 ? "Google asks once for access to \(account.email)." : "Google asks once for each account.") {
                     CalendarAccessButtons(planner: planner, model: model, accounts: access)
                 }
                 .frame(maxHeight: .infinity)
             } else if !planner.calendarConnected && planner.week.isEmpty && planner.calendarGranted {
-                EmptyState(icon: "calendar", title: "Calendar not synced yet", detail: "Your calendar shows here after the next sync.")
+                EmptyState(icon: "calendar", title: "Calendar not synced yet.", detail: "Your calendar shows here after the next sync.")
                     .frame(maxHeight: .infinity)
             } else if !planner.calendarConnected && planner.week.isEmpty {
-                EmptyState(icon: "calendar", title: "Calendar needs a Google account",
+                EmptyState(icon: "calendar", title: "Calendar needs a Google account.",
                            detail: "Add a Google account to see your calendar here.")
                     .frame(maxHeight: .infinity)
             } else {
@@ -952,7 +972,8 @@ private struct WeekGrid: View {
                         ForEach(allDay.indices, id: \.self) { i in
                             VStack(spacing: 3) {
                                 ForEach(Array(zip(eventKeys(allDay[i]), allDay[i])), id: \.0) { _, event in
-                                    WeekEvent(event: event, accent: accountAccent(model.accounts, event.account), compact: true)
+                                    WeekEvent(event: event, accent: accountAccent(model.accounts, event.account), compact: true,
+                                              past: days[i] < today, model: model, openMail: openMail)
                                 }
                             }
                             .padding(.horizontal, 2).frame(maxWidth: .infinity, alignment: .top)
@@ -1010,7 +1031,7 @@ private struct WeekGrid: View {
                     VStack(spacing: 4) {
                         Text(day, format: .dateTime.weekday(.narrow)).lagomFont(.small).foregroundStyle(Theme.secondary)
                         Text(day, format: .dateTime.day()).lagomFont(.title).monospacedDigit()
-                            .foregroundStyle(chosen ? Theme.accentInk : today ? Theme.accent : Theme.ink)
+                            .foregroundStyle(chosen ? Theme.accentInk : today ? Theme.accent : day < calendar.startOfDay(for: .now) ? Theme.secondary : Theme.ink)
                             .frame(width: 40, height: 40)
                             .background(chosen ? Theme.accent : .clear, in: Circle())
                     }
@@ -1028,11 +1049,17 @@ private struct WeekGrid: View {
         let thursday = calendar.date(byAdding: .day, value: 3, to: planner.weekStart) ?? planner.weekStart
         let month = oneDay ? selected : thursday
         let title = DateWords().monthTitle(month)
-        return HStack(spacing: 8) {
-            HStack(spacing: 6) {
+        let week = "Week \(Calendar(identifier: .iso8601).component(.weekOfYear, from: thursday))"
+        func heading(week: String?) -> some View {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 PageTitleText(text: title.month)
                 if let year = title.year { Text(year).lagomFont(.subject).foregroundStyle(Theme.secondary) }
+                if let week { Text(week).font(.custom(Theme.Face.label, size: 13, relativeTo: .footnote)).foregroundStyle(Theme.secondary) }
             }
+        }
+        return HStack(spacing: 8) {
+            // The desktop's ISO week after the month, where the phone's header has room for it.
+            ViewThatFits(in: .horizontal) { heading(week: week); heading(week: nil) }
             .lineLimit(1).layoutPriority(1)
             .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
@@ -1098,7 +1125,7 @@ private struct WeekGrid: View {
                 ForEach(Array(zip(blocks.map { keys[$0.index] }, blocks)), id: \.0) { _, block in
                     let width = (geo.size.width - 3) / CGFloat(block.lanes)
                     WeekEvent(event: events[block.index], accent: accountAccent(model.accounts, events[block.index].account),
-                              compact: block.end - block.start < 45)
+                              compact: block.end - block.start < 45, past: day < calendar.startOfDay(for: .now), model: model, openMail: openMail)
                         .frame(width: width - 2, height: CGFloat(block.end - block.start) * Self.hour / 60 - 2)
                         .offset(x: 3 + CGFloat(block.lane) * width, y: CGFloat(block.start) * Self.hour / 60 + 1)
                 }
@@ -1125,11 +1152,12 @@ private struct WeekDayHead: View {
 
     var body: some View {
         let today = Calendar.current.isDateInToday(day)
-        let weekend = (Calendar.current.component(.weekday, from: day) + 5) % 7 >= 5
+        // Past days and weekends in the quiet ink, as desktop `day_number_ink`.
+        let quiet = (Calendar.current.component(.weekday, from: day) + 5) % 7 >= 5 || day < Calendar.current.startOfDay(for: .now)
         HStack(spacing: 6) {
             Text(day, format: .dateTime.weekday(.abbreviated)).lagomFont(.base).foregroundStyle(Theme.secondary)
             Text(day, format: .dateTime.day()).lagomFont(.title)
-                .foregroundStyle(today ? Theme.accentInk : weekend ? Theme.secondary : Theme.ink)
+                .foregroundStyle(today ? Theme.accentInk : quiet ? Theme.secondary : Theme.ink)
                 .frame(minWidth: 32, minHeight: 32)
                 .background(today ? Theme.accent : .clear, in: Circle())
         }
@@ -1144,7 +1172,13 @@ private struct WeekEvent: View {
     let event: AgendaItem
     let accent: Color?
     let compact: Bool
+    /// Events on past days recede, as desktop `day_opacity`.
+    let past: Bool
+    let model: MailModel
+    let openMail: () -> Void
     @State private var shown = false
+    /// "Email guests" recipients; empty hides the button.
+    @State private var recipients: [String] = []
 
     var body: some View {
         let tint = accent ?? Theme.accent
@@ -1165,25 +1199,71 @@ private struct WeekEvent: View {
             .overlay(alignment: .leading) { Rectangle().fill(tint).frame(width: 2) }
             .clipShape(RoundedRectangle(cornerRadius: 4))
             .contentShape(Rectangle())
+            .opacity(past ? 0.55 : 1)
         }
         .buttonStyle(.plain)
         .accessibilityLabel([event.allDay ? "All day" : nil, title, event.location].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: ", "))
         .accessibilityValue(event.allDay ? "" : (start..<max(start, end)).formatted(.interval.hour().minute()))
         .popover(isPresented: $shown) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(title).font(.custom(Theme.Face.display, size: TextSize.title.points, relativeTo: .headline))
-                Text(event.allDay ? "All day" : (start..<max(start, end)).formatted(.interval.weekday().day().month().hour().minute()))
-                    .lagomFont(.small).foregroundStyle(Theme.secondary)
-                if let location = event.location, !location.isEmpty { Text(location).lagomFont(.base) }
-                Text(event.calendar).lagomFont(.small).foregroundStyle(Theme.secondary)
-                if let link = event.joinUrl.flatMap(URL.init(string:)), ["https", "http"].contains(link.scheme?.lowercased() ?? "") {
-                    Link(destination: link) { ButtonLabel(title: "Join meeting", icon: "video") }.buttonStyle(HouseButtonStyle())
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(title).font(.custom(Theme.Face.display, size: TextSize.title.points, relativeTo: .headline))
+                    Text(event.allDay ? "All day" : (start..<max(start, end)).formatted(.interval.weekday().day().month().hour().minute()))
+                        .lagomFont(.small).foregroundStyle(Theme.secondary)
+                    if let location = event.location, !location.isEmpty { Text(location).lagomFont(.base) }
+                    Text(event.calendar).lagomFont(.small).foregroundStyle(Theme.secondary)
+                    if let link = event.joinUrl.flatMap(URL.init(string:)), ["https", "http"].contains(link.scheme?.lowercased() ?? "") {
+                        Link(destination: link) { ButtonLabel(title: "Join meeting", icon: "video") }.buttonStyle(HouseButtonStyle())
+                    }
+                    guests
                 }
+                .padding(16).frame(minWidth: 280, alignment: .leading)
             }
-            .padding(16).frame(minWidth: 280, alignment: .leading)
+            .scrollBounceBehavior(.basedOnSize)
             .presentationCompactAdaptation(.popover)
+            .task {
+                guard let core = model.core, !event.guests.isEmpty else { return }
+                recipients = (try? await core.emailGuests(event: event)) ?? []
+            }
         }
     }
+
+    /// The Mac's event panel guests (`week/panel.rs`): each name over its reply, then "Email guests" for the whole list.
+    @ViewBuilder private var guests: some View {
+        if !event.guests.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Guests").lagomFont(.small, .medium).foregroundStyle(Theme.secondary).accessibilityAddTraits(.isHeader)
+                ForEach(event.guests, id: \.self) { guest in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(guest.name ?? guest.email).lagomFont(.base).lineLimit(1).truncationMode(.middle)
+                        Text(guestLine(guest)).lagomFont(.small).foregroundStyle(Theme.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                if !recipients.isEmpty {
+                    HouseButton(title: "Email guests", icon: "compose") {
+                        shown = false
+                        openMail()
+                        Task { await model.newMessage(account: event.account, to: recipients, subject: event.title) }
+                    }
+                    .padding(.top, 4)
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+}
+
+/// "Organizer · Accepted": the reply as Google reports it, in the Mac's words (`week/panel.rs` `guest_line`).
+func guestLine(_ guest: EventGuest) -> String {
+    if guest.organizer && guest.reply.isEmpty { return "Organizer" }
+    let reply = switch guest.reply {
+    case "accepted": "Accepted"
+    case "declined": "Declined"
+    case "tentative": "Maybe"
+    default: "No reply"
+    }
+    return guest.organizer ? "Organizer · \(reply)" : reply
 }
 
 /// The now line across the week, desktop `current-time`: the time in the gutter, a dot on today's column.

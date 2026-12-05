@@ -406,11 +406,10 @@ struct MailView: View {
     }
 
     private var draftList: some View {
-        VStack(spacing: 0) {
+        let drafts = model.drafts.filter { model.accountID == nil || $0.account == model.accountID }
+        return VStack(spacing: 0) {
             header
             List {
-                let drafts = model.drafts.filter { model.accountID == nil || $0.account == model.accountID }
-                if drafts.isEmpty { Text("No drafts").foregroundStyle(Theme.secondary) }
                 ForEach(drafts, id: \.id) { draft in
                     Button { Task { await model.openDraft(draft) } } label: {
                         VStack(alignment: .leading, spacing: 4) {
@@ -429,6 +428,8 @@ struct MailView: View {
             }
             .listStyle(.plain)
             .refreshable { await model.reload() }
+            // The empty state every mailbox uses.
+            .overlay { if drafts.isEmpty { EmptyState(icon: MailboxChoice.drafts.icon, title: MailboxChoice.drafts.empty.title, detail: MailboxChoice.drafts.empty.detail) } }
         }
     }
 
@@ -483,15 +484,15 @@ struct MailView: View {
             .overlay {
                 Group {
                     if unreadOnly && rows.isEmpty && !model.rows.isEmpty {
-                        EmptyState(icon: "read", title: "No unread mail")
+                        EmptyState(icon: "read", title: "No unread mail.")
                     } else if model.rows.isEmpty && model.failures.isEmpty && !model.synced {
                         // Until the first sync lands, quiet placeholder rows stand in, not inbox zero (desktop #141).
                         LoadingRows()
                     } else if model.rows.isEmpty && model.failures.isEmpty {
                         if !model.searchQuery.isEmpty {
-                            EmptyState(icon: "search", title: "No results", detail: "Nothing in your mail matches.")
+                            EmptyState(icon: "search", title: "No results.", detail: "Nothing in your mail matches.")
                         } else if model.folder != nil {
-                            EmptyState(icon: "inbox", title: "No mail here", detail: "Pull to refresh your mail.")
+                            EmptyState(icon: "inbox", title: "No mail here.", detail: "Pull to refresh your mail.")
                         } else {
                             // Inbox zero, as on desktop: the inbox icon, one line, no confetti. Each other mailbox has its own line.
                             EmptyState(icon: model.mailbox.icon, title: model.mailbox.empty.title, detail: model.mailbox.empty.detail)
@@ -592,7 +593,7 @@ struct MailView: View {
             }
             .background(Theme.background)
         } else if split {
-            EmptyState(icon: "mail", title: "No message selected")
+            EmptyState(icon: "mail", title: "No message selected.")
         } else {
             // A message outside the loaded rows, while it loads or when it failed to: only the way back.
             VStack(alignment: .leading, spacing: 0) {
