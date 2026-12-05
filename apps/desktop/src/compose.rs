@@ -764,9 +764,9 @@ impl Compose {
                     .bg(t.subtle)
                     .border_b_1()
                     .border_color(t.line)
-                    // Close keeps the draft: the same path as Esc and Close Window.
+                    // Close keeps a changed draft: the Close Window path, which drops an untouched new sheet.
                     .child(
-                        icon_button(t, "compose-close", "icons/close.svg", "Close · Esc")
+                        icon_button(t, "compose-close", "icons/close.svg", crate::shortcuts::tip("Close", "secondary-w"))
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::main_window::CloseWindow), cx)),
                     )
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(if self.reply.is_some() { "Reply" } else { "New message" })),
@@ -817,7 +817,7 @@ impl Compose {
                     // Discard deletes at once, so it sits at the far left: away from Close and from Send.
                     .child(
                         button(t, "Discard draft", None).ml(px(-12.))
-                            .text_color(t.ink2)
+                            .text_color(t.danger)
                             .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
                     )
                     .child(div().flex_1().min_w(px(0.)).child(match self.problem {

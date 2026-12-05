@@ -185,7 +185,8 @@ pub(super) fn reading_menu(t: &Theme, id: usize, open: bool,
     action: impl Fn(&MessageAction, &mut Window, &mut App) + 'static) -> Div {
     let trigger = icon_button(t, "message-menu", "icons/more.svg", "Message actions").debug_selector(move || format!("message-menu-{id}"));
     menu(t, trigger, open, false, &[("Reply all", Some("shift-r"), MessageAction::ReplyAll), ("Forward", Some("f"), MessageAction::Forward),
-        ("Mark unread", Some("shift-u"), MessageAction::Unread), ("Move", Some("m"), MessageAction::Move),
+        // Shift+U toggles the selection; this item always marks this one message unread.
+        ("Mark unread", None, MessageAction::Unread), ("Move", Some("m"), MessageAction::Move),
         ("Copy address", None, MessageAction::Copy)], action)
 }
 
@@ -256,7 +257,8 @@ pub(crate) fn action_icon(label: &str) -> Option<&'static str> {
 
 pub(super) fn shortcut_button(t: &Theme, label: &'static str, fill: Option<Rgba>, hints: bool) -> Stateful<Div> {
     let shortcut = match label { "Reply" => Some(0), "Forward" => Some(0), "Later" => Some(0), "Done" => Some(3),
-        "Move" | "Move to Inbox" => Some(0), "Mark unread" => Some(5), _ => None };
+        // Move to Inbox has no letter of its own: M opens the move palette.
+        "Move" => Some(0), "Mark unread" => Some(5), _ => None };
     button_label(t, label, fill, if hints { shortcut } else { None })
 }
 
