@@ -676,6 +676,17 @@ mod tests {
         core.add_demo_event(form("Coffee with Johan", day_start(today) + 16 * 3600, 30)).await.unwrap();
         assert!(core.agenda(today.to_string(), 1).await.unwrap().iter().any(|e| e.title == "Coffee with Johan"));
         assert!(core.add_demo_event(form("", day_start(today), 30)).await.is_err());
+        // Guests show on the demo copy as on Google's; alerts keep Google's limits there too.
+        let mut invited = form("Lunch with Maja", day_start(today) + 12 * 3600, 60);
+        invited.guests = "maja@lind.example".into();
+        core.add_demo_event(invited.clone()).await.unwrap();
+        let lunch = core.agenda(today.to_string(), 1).await.unwrap().into_iter().find(|e| e.title == "Lunch with Maja").unwrap();
+        assert_eq!(lunch.guests, [EventGuest { email: "maja@lind.example".into(), name: None, reply: "needsAction".into(), organizer: false }]);
+        assert_eq!(core.email_guests(lunch).await.unwrap(), ["maja@lind.example"]);
+        invited.reminders = Some(vec![5; 6]);
+        assert!(core.add_demo_event(invited.clone()).await.is_err());
+        invited.reminders = Some(vec![40_321]);
+        assert!(core.add_demo_event(invited).await.is_err());
     }
 
     #[tokio::test]
@@ -714,15 +725,14 @@ mod tests {
     #[test]
     fn next_mail_check_skips_times_inside_meetings() {
         let today = Local::now().date_naive();
-        let at = |h: i64| day_start(today) + h * 3600;
+        // Wall-clock times, so a clock change earlier in the day does not move them.
+        let at = |hour: u32| Local.from_local_datetime(&today.and_hms_opt(hour, 0, 0).unwrap()).earliest().unwrap().timestamp();
         let item = |start, end, all_day| AgendaItem { day: today.to_string(), account: String::new(), calendar: String::new(), title: String::new(),
             start_unix: start, end_unix: end, all_day, location: None, join_url: None, guests: vec![], guests_omitted: false };
-        // Hour offsets from midnight match the wall clock unless a time zone transition falls before the check time.
-        let check = |hour: u32| Local.from_local_datetime(&today.and_hms_opt(hour, 0, 0).unwrap()).earliest().map(|t| t.timestamp());
-        assert_eq!(next_mail_check(at(7), vec![]), check(9));
-        assert_eq!(next_mail_check(at(10), vec![item(check(13).unwrap() - 1800, check(13).unwrap() + 1800, false)]), check(16));
-        assert_eq!(next_mail_check(at(8), vec![item(at(0), at(24), true)]), check(9), "an all-day event blocks nothing");
-        assert_eq!(next_mail_check(check(16).unwrap(), vec![]), None);
+        assert_eq!(next_mail_check(at(7), vec![]), Some(at(9)));
+        assert_eq!(next_mail_check(at(10), vec![item(at(13) - 1800, at(13) + 1800, false)]), Some(at(16)));
+        assert_eq!(next_mail_check(at(8), vec![item(day_start(today), at(23), true)]), Some(at(9)), "an all-day event blocks nothing");
+        assert_eq!(next_mail_check(at(16), vec![]), None);
     }
 
     #[tokio::test]

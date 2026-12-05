@@ -181,14 +181,15 @@ pub const CHECK_TIMES: [(u32, u32); 3] = [(9, 0), (13, 0), (16, 0)];
 
 /// The next check time today, in `now`'s zone, that is later than `now` and not inside a timed event; `None` after the last one.
 pub fn next_check<'a, Tz: chrono::TimeZone>(now: &chrono::DateTime<Tz>, events: impl IntoIterator<Item = &'a Event>) -> Option<chrono::NaiveTime> {
-    let zone = now.timezone();
-    let local = |ts: i64| chrono::DateTime::from_timestamp(ts, 0).map(|d| d.with_timezone(&zone).naive_local());
     // An all-day event spans every time, so only timed events block one.
-    let busy: Vec<_> = events.into_iter().filter(|e| !e.all_day).filter_map(|e| Some((local(e.start_utc)?, local(e.end_utc)?))).collect();
-    let now = now.naive_local();
+    let busy: Vec<_> = events.into_iter().filter(|e| !e.all_day).map(|e| (e.start_utc, e.end_utc)).collect();
+    let (zone, day) = (now.timezone(), now.naive_local().date());
     CHECK_TIMES.into_iter().filter_map(|(h, m)| chrono::NaiveTime::from_hms_opt(h, m, 0)).find(|&time| {
-        let at = now.date().and_time(time);
-        at > now && !busy.iter().any(|&(start, end)| start <= at && at < end)
+        // A time a clock change skips does not happen that day.
+        zone.from_local_datetime(&day.and_time(time)).earliest().is_some_and(|at| {
+            let at = at.timestamp();
+            at > now.timestamp() && !busy.iter().any(|&(start, end)| start <= at && at < end)
+        })
     })
 }
 
