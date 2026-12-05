@@ -168,7 +168,7 @@ impl MainWindow {
                 el.top(px(crate::motion::travel(6.) * (1. - spring(v))))
             }))
             .child(div().font_weight(FontWeight::MEDIUM).text_color(t.ink).child(format!("{} messages selected", members.len())))
-            .child(mono("E done  ·  L later  ·  ⌫ delete", t.ink2));
+            .child(mono(format!("E done  ·  L later  ·  {} delete", crate::shortcuts::label("backspace")), t.ink2));
         #[cfg(test)]
         let summary = summary.debug_selector(move || format!("{} messages selected", members.len()));
         div().flex_1().min_w(px(0.)).h_full().flex().flex_col()

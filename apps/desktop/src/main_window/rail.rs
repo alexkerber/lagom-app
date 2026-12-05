@@ -6,7 +6,6 @@ use super::*;
 /// Rail and hidden keep this row on top for the window controls and the sidebar button.
 /// macOS: twice the traffic lights' centre (y 25), so they sit mid-row as in a toolbar.
 pub(super) const TITLE_ROW: f32 = if cfg!(target_os = "macos") { 50. } else { 44. };
-const SEARCH_TIP: &str = if cfg!(target_os = "macos") { "Search · ⌘K" } else { "Search · Ctrl+K" };
 const BUTTON: f32 = 36.;
 const POPOVER_W: f32 = 248.;
 
@@ -28,13 +27,10 @@ impl MainWindow {
     pub(super) fn sidebar_button(&self) -> Stateful<Div> {
         let mac = cfg!(target_os = "macos");
         let hidden = self.panes.sidebar_hidden;
-        let tip = match (hidden, self.panes.sidebar_rail, mac) {
-            (true, _, true) => "Show sidebar · ⌥⌘S",
-            (true, _, false) => "Show sidebar · Ctrl+Alt+S",
-            (false, false, true) => "Compact sidebar · ⇧⌥⌘S",
-            (false, false, false) => "Compact sidebar · Ctrl+Alt+Shift+S",
-            (false, true, true) => "Full sidebar · ⇧⌥⌘S",
-            (false, true, false) => "Full sidebar · Ctrl+Alt+Shift+S",
+        let tip = match (hidden, self.panes.sidebar_rail) {
+            (true, _) => crate::shortcuts::tip("Show sidebar", "alt-secondary-s"),
+            (false, false) => crate::shortcuts::tip("Compact sidebar", "shift-alt-secondary-s"),
+            (false, true) => crate::shortcuts::tip("Full sidebar", "shift-alt-secondary-s"),
         };
         // Occlude: a search button sliding or fading past must not take its click.
         icon_button(&self.theme, "sidebar-toggle", "icons/sidebar.svg", tip)
@@ -51,7 +47,7 @@ impl MainWindow {
         let (in_agents, in_settings) = self.footer_active();
         let unread = self.mail_unread();
         let on_mail = matches!(self.page, Page::Mail | Page::Drafts);
-        let button = |id: &'static str, path: &'static str, tip: &'static str, active: bool| rail_button(t, id, path, tip, active, self.window_active);
+        let button = |id: &'static str, path: &'static str, tip: SharedString, active: bool| rail_button(t, id, path, tip, active, self.window_active);
         div()
             .debug_selector(|| "rail".into())
             .w(px(RAIL_W))
@@ -63,18 +59,18 @@ impl MainWindow {
             .gap(px(2.))
             .pt(px(10.))
             .pb(px(10.))
-            .child(button("rail-search", "icons/search.svg", SEARCH_TIP, false)
+            .child(button("rail-search", "icons/search.svg", crate::shortcuts::tip("Search", "secondary-k"), false)
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx)))
             .child(div().h(px(8.)).flex_shrink_0())
             .children(SECTIONS.iter().enumerate().map(|(ix, &(_, path))| {
                 let active = matches!((&self.page, ix), (Page::Home, 0) | (Page::Mail | Page::Drafts, 1) | (Page::Calendar, 2) | (Page::Todo, 3));
-                button(["rail-today", "rail-mail", "rail-calendar", "rail-todo"][ix], path, SECTION_TIPS[ix], active)
+                button(["rail-today", "rail-mail", "rail-calendar", "rail-todo"][ix], path, section_tip(ix), active)
                     .when(ix == 1 && unread > 0, |d| d.child(dot(t).debug_selector(|| "rail-mail-badge".into())))
                     .on_click(cx.listener(move |this, _, window, cx| this.show_section(ix, window, cx)))
             }))
             // The full sidebar's mailboxes, folders and accounts, one click away on the Mail pages.
             .when(on_mail, |d| d.child(div().mt(px(8.)).relative().flex_shrink_0()
-                .child(button("rail-mailboxes", "icons/inbox.svg", "Mailboxes, folders and accounts", false)
+                .child(button("rail-mailboxes", "icons/inbox.svg", "Mailboxes, folders and accounts".into(), false)
                     .when(self.mailbox_popover, |d| d.bg(t.sel))
                     .on_click(cx.listener(|this, _, _, cx| { this.mailbox_popover = !this.mailbox_popover; cx.notify(); })))
                 .when(self.mailbox_popover, |d| d.child(gpui::deferred(
@@ -82,10 +78,10 @@ impl MainWindow {
                         .snap_to_window_with_margin(px(8.))
                         .child(self.mailbox_popover_view(viewport_h, cx))).priority(1)))))
             .child(div().flex_1())
-            .when(self.agents.sidebar, |d| d.child(button("rail-agents", "icons/connect.svg", "AI Agents", in_agents)
+            .when(self.agents.sidebar, |d| d.child(button("rail-agents", "icons/connect.svg", "AI Agents".into(), in_agents)
                 .when(self.agents.active() > 0, |d| d.child(dot(t)))
                 .on_click(cx.listener(|this, _, window, cx| this.open_agents(window, cx)))))
-            .child(button("rail-settings", "icons/settings.svg", if cfg!(target_os = "macos") { "Settings · ⌘," } else { "Settings · Ctrl+," }, in_settings)
+            .child(button("rail-settings", "icons/settings.svg", crate::shortcuts::tip("Settings", "secondary-,"), in_settings)
                 .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))))
     }
 
@@ -102,7 +98,7 @@ impl MainWindow {
 }
 
 /// A square icon button. Active, it matches the full sidebar's selected row: the grey selection under the selection icon colour.
-fn rail_button(t: &Theme, id: &'static str, path: &'static str, tip: &'static str, active: bool, window_active: bool) -> Stateful<Div> {
+fn rail_button(t: &Theme, id: &'static str, path: &'static str, tip: SharedString, active: bool, window_active: bool) -> Stateful<Div> {
     let theme = *t;
     let (fill, ink) = match (active, window_active) {
         (true, true) => (Some(t.sel), t.sel_icon),
@@ -120,7 +116,7 @@ fn rail_button(t: &Theme, id: &'static str, path: &'static str, tip: &'static st
         .rounded(px(radius::CONTROL))
         .when_some(fill, |d, fill| d.bg(fill))
         .child(icon(path, ink, 18.).when(!active, |icon| icon.group_hover(id, { let ink = theme.ink; move |s| s.text_color(ink) })))
-        .tooltip(move |_, cx| cx.new(|_| Tip(theme, tip.into())).into())
+        .tooltip(move |_, cx| cx.new(|_| Tip(theme, tip.clone())).into())
 }
 
 /// An unread dot in the button's corner, clear of the icon: a count pill crossed into the next button. The list header has the count.

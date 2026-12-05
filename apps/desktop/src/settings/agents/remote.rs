@@ -221,14 +221,14 @@ pub(super) fn view(
             .flex()
             .gap(px(8.))
             .child(
-                stop(t, button(t, "Create agent", Some(t.accent)))
-                    .on_click(cx.listener(|this, _, _, cx| this.create_remote(cx))),
-            )
-            .child(
                 stop(t, button(t, "Cancel", None)).on_click(cx.listener(|this, _, _, cx| {
                     this.agents.remote = None;
                     cx.notify();
                 })),
+            )
+            .child(
+                stop(t, button(t, "Create agent", Some(t.accent)))
+                    .on_click(cx.listener(|this, _, _, cx| this.create_remote(cx))),
             ),
     )
 }

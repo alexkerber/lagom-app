@@ -247,13 +247,17 @@ fn account_page(t: &Theme, d: &Data, ix: usize, cx: &mut Context<MainWindow>) ->
             .child(div().text_color(t.danger).line_height(relative(1.4))
                 .child(format!("Remove {} from lagom? {}", a.email, d.remove_note)))
             .child(div().flex().gap(px(8.))
-                .child(stop(t, button(t, "Remove", Some(t.danger))).on_click(cx.listener(move |this, _, window, cx| this.remove_account(yes.clone(), window, cx))))
-                .child(stop(t, button(t, "Keep", None)).on_click(cx.listener(|this, _, window, cx| this.confirm_remove(None, window, cx)))))
+                .child(stop(t, button(t, "Keep", None)).on_click(cx.listener(|this, _, window, cx| this.confirm_remove(None, window, cx))))
+                .child(stop(t, button(t, "Remove", Some(t.danger))).on_click(cx.listener(move |this, _, window, cx| this.remove_account(yes.clone(), window, cx)))))
     } else {
         let ask = id.clone();
         div().flex().flex_col().gap(px(12.))
             .child(div().text_size(px(size::SNIPPET)).text_color(t.ink2).line_height(relative(1.4))
-                .child("Removes the account and its saved mail from this Mac. Your mail stays with your provider."))
+                .child(if cfg!(target_os = "macos") {
+                    "Removes the account and its saved mail from this Mac. Your mail stays with your provider."
+                } else {
+                    "Removes the account and its saved mail from this computer. Your mail stays with your provider."
+                }))
             .child(div().flex().child(stop(t, button(t, "Remove account", None)).text_color(t.danger)
                 .on_click(cx.listener(move |this, _, window, cx| this.confirm_remove(Some(ask.clone()), window, cx)))))
     };
@@ -306,9 +310,9 @@ fn password_form(t: &Theme, id: &str, form: Option<&NewPassword>, cx: &mut Conte
         .child(form.input.clone())
         .child(note.text_size(px(size::SNIPPET)).line_height(relative(1.4)))
         .child(div().flex().gap(px(8.))
+            .child(stop(t, button(t, "Cancel", None)).on_click(cx.listener(|this, _, window, cx| this.cancel_password_change(window, cx))))
             .child(stop(t, div().id("save-password").rounded(px(radius::CONTROL)).child(button(t, save, Some(t.accent))))
-                .on_click(cx.listener(|this, _, window, cx| this.save_password(window, cx))))
-            .child(stop(t, button(t, "Cancel", None)).on_click(cx.listener(|this, _, window, cx| this.cancel_password_change(window, cx)))))
+                .on_click(cx.listener(|this, _, window, cx| this.save_password(window, cx)))))
 }
 
 /// Mail links open in lagom. There is no way back from here: another app takes over in its own settings.
