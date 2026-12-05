@@ -252,6 +252,30 @@ class OpenInboxTest {
         assertEquals(1, core.demoEvents.size); assertEquals(1, core.createdEvents.size)
     }
 
+    @Test fun eventFormCarriesLocationAndDesktopAlerts() {
+        val start = LocalDate.of(2026, 11, 20).atTime(9, 0)
+        fun form(location: String = "", alert: Int = 0) = eventForm("Lunch", start, start.plusHours(1), false, "", "", false, location = location, alert = alert)
+        assertNull("a blank location sends none", form(location = "  ").location)
+        assertEquals("Room 4", form(location = "Room 4").location)
+        assertEquals(listOf("Default", "None", "At start", "5 min", "10 min", "30 min", "1 hour", "1 day"), EventAlerts.map { it.first })
+        assertNull("Default keeps the calendar's own", form(alert = 0).reminders)
+        assertEquals("None turns alerts off", emptyList<UInt>(), form(alert = 1).reminders)
+        assertEquals(listOf(0u), form(alert = 2).reminders)
+        assertEquals(listOf(1440u), form(alert = 7).reminders)
+    }
+
+    @Test fun guestLinesAndWeekLabelFollowDesktop() {
+        fun guest(reply: String, organizer: Boolean = false) = EventGuest("a@b.example", null, reply, organizer)
+        assertEquals("Accepted", guestLine(guest("accepted")))
+        assertEquals("Maybe", guestLine(guest("tentative")))
+        assertEquals("No reply", guestLine(guest("needsAction")))
+        assertEquals("Organizer", guestLine(guest("", organizer = true)))
+        assertEquals("Organizer · Declined", guestLine(guest("declined", organizer = true)))
+        assertEquals("Week 49", weekLabel(LocalDate.of(2026, 12, 5)))
+        // ISO weeks: 1 January 2027 is a Friday, still in 2026's week 53.
+        assertEquals("Week 53", weekLabel(LocalDate.of(2027, 1, 1)))
+    }
+
     @Test fun aSaveInFlightIsSentOnceAndItsAnswerWaitsForTheDialog() = runTest(dispatcher) {
         val core = FakeCore().apply { connected = true; calendars = listOf(EventCalendar("acct", "primary", "Personal · you@gmail.com")) }
         val planner = PlannerModel().apply { this.core = core }; planner.reload()

@@ -65,12 +65,10 @@ class MappingTest {
         assertEquals("Today", dates.group(at("2026-11-12")))
         assertEquals("Today", dates.group(at("2026-11-10")))
         assertEquals("Yesterday", dates.group(at("2026-11-09")))
-        // Monday is the only earlier day of this week; Sunday belongs to last week.
-        assertEquals("Earlier", dates.group(at("2026-11-08")))
-        val friday = MailDates({ "clock" }, java.time.LocalDate.of(2026, 11, 13), zone) { date, skeleton -> "$skeleton $date" }
-        assertEquals("EEEE 2026-11-11", friday.group(at("2026-11-11")))
-        assertEquals("EEEE 2026-11-09", friday.group(at("2026-11-09")))
-        assertEquals("Earlier", friday.group(at("2026-11-08")))
+        // Past Yesterday each day is its date, as desktop; the year only when it differs.
+        assertEquals("EEEEdMMMM 2026-11-08", dates.group(at("2026-11-08")))
+        assertEquals("EEEEdMMMM 2026-10-26", dates.group(at("2026-10-26")))
+        assertEquals("EEEEdMMMMyyyy 2025-10-01", dates.group(at("2025-10-01")))
     }
     @Test fun groupsAreRunsInListOrder() {
         assertEquals(listOf("a" to listOf(1, 2), "b" to listOf(3), "a" to listOf(4)), grouped(listOf(1, 2, 3, 4)) { if (it == 3) "b" else "a" })
