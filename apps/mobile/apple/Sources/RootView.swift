@@ -130,6 +130,12 @@ struct RootView: View {
             if section == .today { Task { await planner.reloadMail() } }
             if section == .todo { Task { await planner.reloadTodos() } }
         }
+        // The Mac's ⌘1 to ⌘4 on an iPad keyboard.
+        .background {
+            ForEach(Array(AppSection.allCases.filter { $0 != .settings }.enumerated()), id: \.element) { index, page in
+                KeyCommand(title: page.title, key: KeyEquivalent(Character(String(index + 1))), modifiers: .command) { section = page }
+            }
+        }
         // Last, so the sheets above read it too.
         .readsPageMargin()
     }
@@ -182,10 +188,10 @@ struct RootView: View {
 
     @ViewBuilder private func page(_ section: AppSection) -> some View {
         switch section {
-        case .today: TodayView(planner: planner, model: model, openMail: openMail, open: { self.section = $0 },
+        case .today: TodayView(planner: planner, model: model, openMail: openMail,
                                openSettings: UIDevice.current.userInterfaceIdiom == .pad ? nil : { settingsOpen = true })
         case .mail: MailView(model: model, planner: planner, settingsOpen: $settingsOpen)
-        case .calendar: CalendarView(planner: planner, model: model)
+        case .calendar: CalendarView(planner: planner, model: model, openMail: { self.section = .mail })
         case .todo: TodoView(planner: planner, model: model, openMail: openMail)
         case .settings: SettingsView(model: model)
         }

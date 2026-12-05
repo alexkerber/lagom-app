@@ -176,6 +176,13 @@ struct MailView: View {
                 }
             }
         }
+        // J and K move through the list, as on the Mac; here, so they also work while a pushed message covers the list.
+        .background {
+            if model.mailbox != .drafts {
+                KeyCommand(title: "Next message", key: "j") { step(shownRows, by: 1) }
+                KeyCommand(title: "Previous message", key: "k") { step(shownRows, by: -1) }
+            }
+        }
         // Below the Duo's status bar (about 150 pt) and centred on its tab bar, which sits 6 pt in from the
         // column's centre; both measured in the Duo simulator.
         // The tab bar hides while a message is open, so Delete and Done take its place at the bottom.
@@ -249,6 +256,7 @@ struct MailView: View {
             Task { await model.newMessage(account: account) }
         }
         .disabled(model.accounts.isEmpty || model.core == nil || model.preparingCompose)
+        .keyboardShortcut("n", modifiers: .command)
     }
 
     /// The Duo's right column: New message over the list; with a message open, Back, Reply,
@@ -338,7 +346,7 @@ struct MailView: View {
     @ViewBuilder private var headerButtons: some View {
         HStack(spacing: 8) {
             if model.mailbox != .drafts {
-                BarButton(title: "Search", icon: "search") { searching = true; focusOnOpen = true }
+                BarButton(title: "Search", icon: "search") { searching = true; focusOnOpen = true }.keyboardShortcut("f", modifiers: .command)
             }
             if railInset == 0 { composeButton }
         }
@@ -406,11 +414,10 @@ struct MailView: View {
     }
 
     private var draftList: some View {
-        VStack(spacing: 0) {
+        let drafts = model.drafts.filter { model.accountID == nil || $0.account == model.accountID }
+        return VStack(spacing: 0) {
             header
             List {
-                let drafts = model.drafts.filter { model.accountID == nil || $0.account == model.accountID }
-                if drafts.isEmpty { Text("No drafts").foregroundStyle(Theme.secondary) }
                 ForEach(drafts, id: \.id) { draft in
                     Button { Task { await model.openDraft(draft) } } label: {
                         VStack(alignment: .leading, spacing: 4) {
@@ -429,15 +436,24 @@ struct MailView: View {
             }
             .listStyle(.plain)
             .refreshable { await model.reload() }
+            // The empty state every mailbox uses.
+            .overlay { if drafts.isEmpty { EmptyState(icon: MailboxChoice.drafts.icon, title: MailboxChoice.drafts.empty.title, detail: MailboxChoice.drafts.empty.detail) } }
         }
     }
 
-    private var inbox: some View {
-        // Trash shows Empty Trash instead of the filter, so it lists everything Empty Trash deletes. A search replaces
-        // the filter, so it finds read mail too; the filter comes back with the mailbox.
-        let unreadOnly = unreadOnly && !(model.mailbox == .trash && model.folder == nil) && model.searchQuery.isEmpty
-        let rows = (unreadOnly ? model.rows.filter(\.unread) : model.rows)
+    /// Trash shows Empty Trash instead of the filter, so it lists everything Empty Trash deletes. A search replaces
+    /// the filter, so it finds read mail too; the filter comes back with the mailbox.
+    private var filtering: Bool { unreadOnly && !(model.mailbox == .trash && model.folder == nil) && model.searchQuery.isEmpty }
+
+    /// The rows the list shows: the filter applied, rows that are leaving left out.
+    private var shownRows: [MailRow] {
+        (filtering ? model.rows.filter(\.unread) : model.rows)
             .filter { !leaving.contains($0.id) && !$0.messageIds.contains(where: leaving.contains) }
+    }
+
+    private var inbox: some View {
+        let unreadOnly = filtering
+        let rows = shownRows
         let ids = rows.map(\.id)
         let words = DateWords()
         return VStack(spacing: 0) {
@@ -459,7 +475,7 @@ struct MailView: View {
                             .accessibilityHint("Sends again")
                         }
                     }
-                    ForEach(grouped(rows) { words.group(Date(timeIntervalSince1970: TimeInterval($0.dateUnix))) }) { group in
+                    ForEach(words.groups(rows) { Date(timeIntervalSince1970: TimeInterval($0.dateUnix)) }) { group in
                         GroupHeader(title: group.title)
                         ForEach(group.items, id: \.id) { row in mailRow(row, words: words) }
                     }
@@ -483,15 +499,15 @@ struct MailView: View {
             .overlay {
                 Group {
                     if unreadOnly && rows.isEmpty && !model.rows.isEmpty {
-                        EmptyState(icon: "read", title: "No unread mail")
+                        EmptyState(icon: "read", title: "No unread mail.")
                     } else if model.rows.isEmpty && model.failures.isEmpty && !model.synced {
                         // Until the first sync lands, quiet placeholder rows stand in, not inbox zero (desktop #141).
                         LoadingRows()
                     } else if model.rows.isEmpty && model.failures.isEmpty {
                         if !model.searchQuery.isEmpty {
-                            EmptyState(icon: "search", title: "No results", detail: "Nothing in your mail matches.")
+                            EmptyState(icon: "search", title: "No results.", detail: "Nothing in your mail matches.")
                         } else if model.folder != nil {
-                            EmptyState(icon: "inbox", title: "No mail here", detail: "Pull to refresh your mail.")
+                            EmptyState(icon: "inbox", title: "No mail here.", detail: "Pull to refresh your mail.")
                         } else {
                             // Inbox zero, as on desktop: the inbox icon, one line, no confetti. Each other mailbox has its own line.
                             EmptyState(icon: model.mailbox.icon, title: model.mailbox.empty.title, detail: model.mailbox.empty.detail)
@@ -547,6 +563,13 @@ struct MailView: View {
         }
     }
 
+    /// Opens the next or previous row; with none open, the first or the last.
+    private func step(_ rows: [MailRow], by offset: Int) {
+        let open = model.selectedID.flatMap { id in rows.firstIndex { $0.id == id || $0.messageIds.contains(id) } }
+        let next = open.map { $0 + offset } ?? (offset > 0 ? 0 : rows.count - 1)
+        if rows.indices.contains(next) { model.selectedID = rows[next].id }
+    }
+
     private var title: String {
         if let folder = model.folder { return folder.name }
         guard model.mailbox == .inbox, let id = model.accountID, let account = model.accounts.first(where: { $0.id == id }) else { return model.mailbox.rawValue }
@@ -592,7 +615,7 @@ struct MailView: View {
             }
             .background(Theme.background)
         } else if split {
-            EmptyState(icon: "mail", title: "No message selected")
+            EmptyState(icon: "mail", title: "No message selected.")
         } else {
             // A message outside the loaded rows, while it loads or when it failed to: only the way back.
             VStack(alignment: .leading, spacing: 0) {
@@ -615,14 +638,15 @@ extension MailView {
             if !split {
                 BackButton { model.selectedID = nil }
             }
+            // The Mac's single keys on an iPad keyboard: R, L and E.
             HouseButton(title: "Reply", icon: "reply", iconOnly: iconOnly) { Task { await model.prepareCompose(id: id, kind: .reply) } }
-                .disabled(model.preparingCompose)
+                .disabled(model.preparingCompose).keyboardShortcut("r", modifiers: [])
             HouseButton(title: "Later", icon: "later", iconOnly: iconOnly) { act(.later, id: id) }
-                .contextMenu { laterTimes(id: id) }
+                .contextMenu { laterTimes(id: id) }.keyboardShortcut("l", modifiers: [])
             Menu { moreItems(message.row, id: id) } label: { ButtonLabel(title: "More", icon: "more", iconOnly: true) }
                 .menuStyle(.button).menuOrder(.fixed).buttonStyle(HouseButtonStyle())
             Spacer(minLength: 0)
-            HouseButton(title: "Done", icon: "done", primary: true) { act(.done, id: id) }
+            HouseButton(title: "Done", icon: "done", primary: true) { act(.done, id: id) }.keyboardShortcut("e", modifiers: [])
         }
     }
 

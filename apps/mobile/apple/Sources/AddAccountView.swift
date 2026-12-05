@@ -39,6 +39,8 @@ struct AddAccountView: View {
             } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    // Back at the top left, where Settings' account page and a message have it.
+                    if providers { BackButton { back() }.padding(.vertical, 8) }
                     FieldRow(label: "Email") {
                         TextField("you@example.com", text: $email).textContentType(.emailAddress).keyboardType(.emailAddress)
                             .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel("Email")
@@ -69,15 +71,9 @@ struct AddAccountView: View {
             }
             }
         } footer: {
-            if !providers || form {
-            if providers {
-                BackButton { back() }
-                    .disabled(connecting)
-            }
-            if connecting {
+            if (!providers || form) && connecting {
                 ProgressView()
                 Text("Signing in…").lagomFont(.small).foregroundStyle(Theme.secondary)
-            }
             }
             Spacer(minLength: 0)
         }
