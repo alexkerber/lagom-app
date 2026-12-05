@@ -57,7 +57,7 @@ pub struct Pending {
     pub error: Option<String>,
 }
 
-const REVOKED: Error = Error::Invalid("Agent access revoked. Send cancelled.");
+const REVOKED: Error = Error::Invalid("Agent disconnected. Send cancelled.");
 
 fn encode(value: &impl Serialize) -> Result<String> {
     serde_json::to_string(value).map_err(|_| Error::Invalid("could not encode local mail"))

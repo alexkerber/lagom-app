@@ -2326,9 +2326,10 @@ impl MainWindow {
             // "0 left" would be a guess until the read lands.
             self.sync_state().map_or_else(|| "Loading…".into(), String::from)
         } else {
-            match self.sync_text(Some(left as u64)) {
-                Some(sync) => sync.to_string(),
-                None => format!("{left} left"),
+            let count = list_count(left, self.inbox.open.is_none());
+            match self.sync_state() {
+                Some(sync) => format!("{count} · {sync}"),
+                None => count,
             }
         };
         div()
@@ -2542,6 +2543,15 @@ enum Unsub { Confirm, Working, Done }
 /// The bar above a message: buttons on a macOS toolbar's height.
 fn toolbar() -> Div {
     div().flex().items_center().gap(px(8.)).h(px(HEADER_H)).flex_shrink_0()
+}
+
+/// The list subtitle count: what is left to handle in Inbox, a plain count elsewhere.
+fn list_count(left: usize, inbox: bool) -> String {
+    match (inbox, left) {
+        (true, _) => format!("{left} left"),
+        (false, 1) => "1 message".into(),
+        _ => format!("{left} messages"),
+    }
 }
 
 /// A borderless glyph button with a tooltip, as in a macOS toolbar.
@@ -3665,6 +3675,15 @@ impl Inbox {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_subtitle_counts_what_is_left_only_in_inbox() {
+        assert_eq!(list_count(3, true), "3 left");
+        assert_eq!(list_count(1, true), "1 left");
+        assert_eq!(list_count(3, false), "3 messages");
+        assert_eq!(list_count(1, false), "1 message");
+        assert_eq!(list_count(0, false), "0 messages");
+    }
 
     #[test]
     fn conversation_actions_and_undo_stay_in_the_folder() {
