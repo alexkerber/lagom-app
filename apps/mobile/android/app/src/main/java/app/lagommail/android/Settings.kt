@@ -49,15 +49,17 @@ import app.lagommail.core.MailAccount
     var failed by remember { mutableStateOf<String?>(null) }
     fun open(intent: Intent) = try { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         catch (_: ActivityNotFoundException) { failed = "No app on this phone can open this." }
+    // Resolved, so a removed account's editor closes and leaves Settings readable.
+    val signature = model.accounts.firstOrNull { it.id == signing }
     // A Surface, not a Column: it takes every touch, so nothing reaches the list underneath.
-    Surface(Modifier.fillMaxSize(), color = lagom.bg) { Column(Modifier.fillMaxSize()) {
-        TopBar(Modifier.statusBarsPadding(), start = if (index >= 0) 4.dp else 16.dp) {
-            // Back as the Mail page's, an icon alone.
-            if (index >= 0) {
-                LagomIconButton("Back to Settings", R.drawable.ic_chevron_left) { open = null }
-                Spacer(Modifier.weight(1f))
-            } else BarTitle("Settings", Modifier.weight(1f))
-            LagomIconButton("Close", R.drawable.ic_close, onClick = close)
+    Surface(Modifier.fillMaxSize().then(if (signature != null) Modifier.clearAndSetSemantics {} else Modifier), color = lagom.bg) { Column(Modifier.fillMaxSize()) {
+        // Material's full-screen surface: Close at the top left; an account's page has Back there instead.
+        TopBar(Modifier.statusBarsPadding(), start = 4.dp) {
+            if (index >= 0) LagomIconButton("Back to Settings", R.drawable.ic_chevron_left) { open = null }
+            else {
+                LagomIconButton("Close", R.drawable.ic_close, onClick = close)
+                BarTitle("Settings", Modifier.weight(1f))
+            }
         }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
@@ -95,7 +97,7 @@ import app.lagommail.core.MailAccount
             }
         }
     } }
-    model.accounts.firstOrNull { it.id == signing }?.let { account -> SignatureDialog(model, account) { signing = null } }
+    signature?.let { account -> SignatureScreen(model, account) { signing = null } }
     model.accounts.firstOrNull { it.id == naming }?.let { account -> NameDialog(model, account) { naming = null } }
     // The Mac's words: the question names the account, Keep is the way out.
     // Only on the open account's page: Back while the words load leaves the question behind.

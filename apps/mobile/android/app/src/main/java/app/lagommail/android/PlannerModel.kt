@@ -235,6 +235,14 @@ internal class PlannerModel : ViewModel() {
         viewModelScope.launch { try { eventAnswer = createEvent(calendar, form) ?: "" } finally { savingEvent = false } }
     }
 
+    /** The stored message a task came from; null, with the reason shown, when it is gone. */
+    suspend fun mail(todo: Todo): Long? {
+        val core = core ?: return null
+        return try { core.todoMail(todo.id).also { if (it == null) error = "The linked mail is no longer available." } }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { error = e.mailMessage(); null }
+    }
+
     /** Returns false, without asking core, for a blank title. */
     suspend fun add(title: String, list: Long, due: LocalDate?): Boolean {
         val core = core ?: return false
@@ -290,6 +298,9 @@ internal class PlannerModel : ViewModel() {
     }
 }
 
+/** Desktop `week_label`: the day's ISO week, "Week 49". */
+internal fun weekLabel(day: LocalDate) = "Week ${day.get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR)}"
+
 /** A new week opens on today when it contains today, otherwise on its first day. */
 internal fun calendarDay(weekStart: LocalDate, today: LocalDate): LocalDate =
     if (today >= weekStart && today < weekStart.plusDays(7)) today else weekStart
@@ -303,9 +314,20 @@ internal fun newEventTimes(day: LocalDate, now: LocalDateTime): Pair<LocalDateTi
 
 /** The core's form from the pickers: instants for a timed event, the first and last day for an all-day one. */
 internal fun eventForm(title: String, start: LocalDateTime, end: LocalDateTime, allDay: Boolean, guests: String, description: String,
-    meet: Boolean, zone: ZoneId = ZoneId.systemDefault()): EventForm =
+    meet: Boolean, zone: ZoneId = ZoneId.systemDefault(), location: String = "", alert: Int = 0): EventForm =
     EventForm(title, allDay, start.atZone(zone).toEpochSecond(), end.atZone(zone).toEpochSecond(), start.toLocalDate().toString(),
-        end.toLocalDate().toString(), zone.id, guests, description, meet)
+        end.toLocalDate().toString(), zone.id, guests, description, meet, location.ifBlank { null }, EventAlerts[alert].second)
+
+/** Desktop `ALERTS`: each choice and its minutes before the start. Default keeps the calendar's own, None turns alerts off. */
+internal val EventAlerts: List<Pair<String, List<UInt>?>> = listOf("Default" to null, "None" to emptyList(), "At start" to listOf(0u),
+    "5 min" to listOf(5u), "10 min" to listOf(10u), "30 min" to listOf(30u), "1 hour" to listOf(60u), "1 day" to listOf(1440u))
+
+/** Desktop `guest_line`: "Organizer · Accepted", the reply as Google reports it, in words. */
+internal fun guestLine(guest: EventGuest): String {
+    if (guest.organizer && guest.reply.isEmpty()) return "Organizer"
+    val reply = when (guest.reply) { "accepted" -> "Accepted"; "declined" -> "Declined"; "tentative" -> "Maybe"; else -> "No reply" }
+    return if (guest.organizer) "Organizer · $reply" else reply
+}
 
 /** Desktop `interval`: a wall-clock time that daylight saving skips or repeats has no single instant. */
 internal fun unambiguous(at: LocalDateTime, zone: ZoneId = ZoneId.systemDefault()) = zone.rules.getValidOffsets(at).size == 1

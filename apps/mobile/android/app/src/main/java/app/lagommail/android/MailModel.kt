@@ -374,14 +374,14 @@ internal class MailModel(
         if (draft != null) return
         draft = sharedDraft(account, accounts.firstOrNull { it.id == account }?.email.orEmpty(), shared, signature)
     }
-    /** A new message from the account, starting with its signature. */
-    suspend fun newMessage(account: String) {
+    /** A new message from the account, starting with its signature; Email guests fills To and Subject. */
+    suspend fun newMessage(account: String, to: String = "", subject: String = "") {
         val core = core ?: return
         if (draft != null) return
         val request = ++composeRevision
         val body = core.newMailBody(account)
         if (request != composeRevision || draft != null) return
-        draft = ComposeDraft(account, body = body, startBody = body, id = draftMessageId(accounts.firstOrNull { it.id == account }?.email.orEmpty()))
+        draft = ComposeDraft(account, to, subject = subject, body = body, startBody = body, id = draftMessageId(accounts.firstOrNull { it.id == account }?.email.orEmpty()))
     }
     suspend fun openNotification(target: MailTarget) {
         closeCompose(discard = false)

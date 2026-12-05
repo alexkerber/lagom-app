@@ -374,17 +374,21 @@ class MainActivity : ComponentActivity() {
     // Add account from Today's Settings opens on Mail; when it closes, Settings and Today come back.
     LaunchedEffect(section) { if (section != AppSection.TODAY && !mailOpen) todaySettings = false }
     LaunchedEffect(mailOpen) { if (!mailOpen && todaySettings && section == AppSection.MAIL) show(AppSection.TODAY) }
+    // A full-screen form (New event, New task, Signature) counts itself here; the bar and sidebar step aside, as for Compose.
+    val openForms = remember { mutableIntStateOf(0) }
+    val formOpen = openForms.intValue > 0
     // A message reads full height on a phone; its back returns to the list and the bar.
-    val bar = !mailOpen && !(section == AppSection.MAIL && model.selectedId != null && !twoPane)
+    val bar = !mailOpen && !formOpen && !(section == AppSection.MAIL && model.selectedId != null && !twoPane)
+    CompositionLocalProvider(LocalOpenForms provides openForms) {
     Scaffold(containerColor = if (sidebar) lagom.sidebar else lagom.bg,
         bottomBar = { if (!sidebar && bar) LagomBar(section, planner.unreadCount, ::choose) }) { padding ->
         Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             if (sidebar) {
                 AnimatedVisibility(sidebarOpen, enter = expandHorizontally(), exit = shrinkHorizontally()) {
-                    LagomSidebar(model, section, planner.unreadCount, enabled = !mailOpen, hide = { openSidebar(false) }, choose = ::choose)
+                    LagomSidebar(model, section, planner.unreadCount, enabled = !mailOpen && !formOpen, hide = { openSidebar(false) }, choose = ::choose)
                 }
                 AnimatedVisibility(!sidebarOpen, enter = expandHorizontally(), exit = shrinkHorizontally()) {
-                    LagomRail(section, planner.unreadCount, enabled = !mailOpen, show = { openSidebar(true) }, choose = ::choose)
+                    LagomRail(section, planner.unreadCount, enabled = !mailOpen && !formOpen, show = { openSidebar(true) }, choose = ::choose)
                 }
             }
             // The page meets the sidebar at a straight edge and runs to the screen's edges, as desktop and iPad.
@@ -394,7 +398,7 @@ class MainActivity : ComponentActivity() {
                     // Today instead of replacing it, so Back finds Today where it was.
                     AppSection.TODAY -> Box(Modifier.fillMaxSize()) {
                         Box(if (todaySettings) Modifier.clearAndSetSemantics {} else Modifier) {
-                            TodayScreen(planner, model, open = ::show, openSettings = { todaySettings = true }) { id ->
+                            TodayScreen(planner, model, openSettings = { todaySettings = true }) { id ->
                                 show(AppSection.MAIL)
                                 opening = model.perform { model.openInbox(id) }
                             }
@@ -409,6 +413,7 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    }
 }
 
 private enum class Stage { LOADING, ONBOARDING, HOME }
@@ -416,7 +421,7 @@ private enum class Stage { LOADING, ONBOARDING, HOME }
 /** Errors from either model, over whichever stage shows. */
 @Composable private fun ErrorDialogs(model: MailModel, planner: PlannerModel) {
     model.error?.let { error ->
-        AlertDialog(onDismissRequest = { model.error = null }, title = { Text("Mail") }, text = { Text(error) },
+        AlertDialog(onDismissRequest = { model.error = null }, title = { Text("lagom") }, text = { Text(error) },
             confirmButton = { TextButton(onClick = { model.error = null }) { Text("OK") } })
     }
     planner.error?.takeIf { model.error == null }?.let { error ->
