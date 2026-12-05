@@ -185,11 +185,18 @@ Defaults in the code until the maintainer decides (Figma "Lagom · Folders", fra
 
 ## Product line
 
-- [ ] Mail list: day headings ("Today", "Yesterday", then the date) between rows on desktop.
-- [ ] Calendar: the week number beside the month title, and past days in a quieter colour, on desktop.
-- [x] Event panel: guests with their reply (accepted, declined, no reply) and the organizer, plus "Email guests", which opens a new message to all of them, on desktop. Verified: fake-server fetch and store round trip (store v26), gpui test for the list and the new message without the own address. Not verified: live Google, the app by hand.
-- [x] New event: Location and Alert (reminder) fields on desktop. Repeat comes later. Verified: fake-server request body (`location`, popup `reminders`), gpui keyboard test. "Default" keeps the calendar's own alert. Not verified: live Google.
-- [ ] Today: one large greeting, one sentence and one "Open Inbox" action; a suggested time for the next mail check. Needs a design pass against DESIGN_PROMPT.md first.
+- [ ] Site: when the Mac app is live in the Mac App Store, add a "macOS · Mac App Store" button beside the .dmg button; keep both. Add a Google Play button when Android is live.
+- [ ] Desktop layout pass: the same place for page titles, primary actions, close buttons, side panels and keyboard hints on every page, so people find things. Audit first, then fixes on macOS, Windows and Linux.
+- [ ] After the desktop pass: the same layout and polish pass on iOS and Android.
+- [x] Mail list: day headings ("Today", "Yesterday", then the date) between rows on desktop.
+  - Verified: GPUI tests (headings at day changes, j/k land on mail rows) and demo screenshots on macOS. Not verified: Windows and Linux by hand, live mail.
+- [x] Calendar: the week number beside the month title, and past days in a quieter colour, on desktop.
+  Verified: unit tests and macOS demo screenshots in light and dark. Not verified: Windows and Linux rendering, and real accounts.
+- [x] Event panel: guests with their reply (accepted, declined, no reply) and the organizer, plus "Email guests", which opens a new message to all of them, on desktop.
+  Verified: fake-server fetch and store round trip (store v26), gpui tests for the list and Email guests (recipients, sending account). Not verified: live Google, Windows and Linux by hand.
+- [x] New event: Location and Alert (reminder) fields on desktop. Repeat comes later.
+  Verified: fake-server request body (`location`, popup `reminders`), gpui keyboard test. "Default" keeps the calendar's own alert. Not verified: live Google.
+- [x] Today: one large greeting, one sentence and one "Open Inbox" action; a suggested time for the next mail check. Needs a design pass against DESIGN_PROMPT.md first. Desktop: unit and UI tests pass, demo screenshots checked in light and dark; not verified with live mail and calendars, and not on mobile.
 - [ ] Desktop: a "Run in the background" setting. lagom starts at login and keeps a menu bar icon after the last window closes or Quit, so mail keeps syncing and connected AI agents can still reach it. Quit from the menu bar icon ends it. macOS first (login item through SMAppService, also in the Mac App Store sandbox); Windows and Linux after.
 - [ ] Mobile parity: iOS and Android lag far behind desktop. Parity table and ranked gaps first, then close the daily-mail gaps.
   - [x] undo send and Later choices on iOS and Android — done 2026-11-13.

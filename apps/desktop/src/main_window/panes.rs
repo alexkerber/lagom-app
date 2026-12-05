@@ -96,6 +96,9 @@ pub(super) struct Panes {
     pub group_conversations: bool,
     #[serde(default = "notifications_default")]
     pub notifications: bool,
+    /// Today lists the newest unread mail.
+    #[serde(default = "today_mail_default")]
+    pub today_mail: bool,
     #[serde(default)]
     pub start_page: StartPage,
     /// Where the main window was, to open there next time.
@@ -140,6 +143,7 @@ impl SavedWindow {
 
 fn group_default() -> bool { true }
 fn notifications_default() -> bool { true }
+fn today_mail_default() -> bool { true }
 
 impl Panes {
     pub fn new(viewport: f32) -> Self {
@@ -150,6 +154,7 @@ impl Panes {
             sidebar_rail: false,
             group_conversations: true,
             notifications: true,
+            today_mail: true,
             start_page: StartPage::Mail,
             window: None,
         }
@@ -276,10 +281,11 @@ mod tests {
     #[test]
     fn old_preferences_group_by_default_and_off_roundtrips() {
         let mut panes: Panes = serde_json::from_str(r#"{"sidebar":220,"list":420,"sidebar_hidden":false}"#).unwrap();
-        assert!(panes.group_conversations && !panes.sidebar_rail);
+        assert!(panes.group_conversations && !panes.sidebar_rail && panes.today_mail);
         panes.group_conversations = false;
+        panes.today_mail = false;
         let restored: Panes = serde_json::from_str(&serde_json::to_string(&panes).unwrap()).unwrap();
-        assert!(!restored.group_conversations);
+        assert!(!restored.group_conversations && !restored.today_mail);
     }
 
     #[test]
@@ -333,6 +339,7 @@ mod tests {
             sidebar_rail: false,
             group_conversations: true,
             notifications: true,
+            today_mail: true,
             start_page: StartPage::Mail,
             window: None,
         };
@@ -395,6 +402,7 @@ mod tests {
                             sidebar_rail,
                             group_conversations: true,
                             notifications: true,
+                            today_mail: true,
                             start_page: StartPage::Mail,
                             window: None,
                         };
@@ -420,7 +428,7 @@ mod tests {
             for i in 0..8 {
                 let path = &path;
                 scope.spawn(move || {
-                    let panes = Panes { sidebar: 180. + i as f32, list: 560., sidebar_hidden: i % 2 == 0, sidebar_rail: false, group_conversations: true, notifications: true, start_page: StartPage::Mail, window: None };
+                    let panes = Panes { sidebar: 180. + i as f32, list: 560., sidebar_hidden: i % 2 == 0, sidebar_rail: false, group_conversations: true, notifications: true, today_mail: true, start_page: StartPage::Mail, window: None };
                     for _ in 0..100 {
                         panes.save(path).unwrap();
                         let saved = Panes::load(path, 1440.).unwrap();

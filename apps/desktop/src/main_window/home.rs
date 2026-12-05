@@ -100,35 +100,42 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// The day said as a sentence in two tones.
-    /// The counts are ink and open their page; the words between them are ink2.
-    fn today_sentence(&self, now: chrono::DateTime<chrono::Local>, events: usize, due: usize, cx: &mut Context<Self>) -> Div {
+    /// The top of Today: the date, a greeting, when to look at mail next and the way into the Inbox.
+    /// The unread count is ink and opens the Inbox; the rest of the sentence is ink2.
+    fn today_top(&self, now: chrono::DateTime<chrono::Local>, cx: &mut Context<Self>) -> Div {
         use chrono::Timelike;
         let t = self.theme;
         let greeting = match now.hour() { 0..=11 => "Good morning.", 12..=17 => "Good afternoon.", _ => "Good evening." };
-        let count = |n: usize, one: &str, many: &str, none: &str| match n { 0 => none.to_owned(), 1 => format!("1 {one}"), n => format!("{n} {many}") };
-        let part = |id: &'static str, text: String, open: fn(&mut Self, &mut Window, &mut Context<Self>)| {
-            div().id(id).debug_selector(move || id.into()).text_color(t.ink).cursor_pointer().hover(|s| s.opacity(0.7))
-                .child(text).on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
+        let unread = match self.today.unread { 0 => "Nothing unread".to_owned(), n => format!("{n} unread") };
+        let next = match next_check(&now, self.today.events.iter().map(|e| &e.event)) {
+            Some(at) => format!("Check your mail at {}.", at.format("%H:%M")),
+            None => "That's it for today.".to_owned(),
         };
-        let gray = |text: &'static str| div().text_color(t.ink2).child(text);
-        // Word gaps are margins: a phrase and its punctuation wrap together.
-        div().mb(px(48.)).flex().flex_col().gap(px(16.))
+        let open = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            // The count covers every account, so the Inbox shows every account too.
+            this.inbox.account_filter = None;
+            this.open_box(None, cx);
+            window.focus(&this.focus);
+        };
+        div().mb(px(48.)).flex().flex_col().items_start()
             .child(label(&t, now.format(TODAY_DATE).to_string()))
-            .child(div().font_family(font::DISPLAY).font_weight(FontWeight::BOLD).text_size(px(size::HERO)).tracking(crate::theme::face::DISPLAY_TRACKING)
-                .line_height(relative(1.05)).max_w(px(900.))
-                .child(greeting)
-                .child(div().flex().flex_wrap()
-                    .child(div().flex().mr(px(12.)).child(part("home-unread", count(self.today.unread, "unread", "unread", "Nothing unread"), |this, window, cx| { this.open_box(None, cx); window.focus(&this.focus); })).child(gray(",")))
-                    .child(part("home-events", count(events, "event", "events", "no events"), |this, window, cx| this.show_section(2, window, cx)).mr(px(12.)))
-                    .child(gray("and").mr(px(12.)))
-                    .child(div().flex().child(part("home-due", count(due, "task due", "tasks due", "nothing due"), |this, window, cx| this.show_section(3, window, cx))).child(gray(".")))))
+            .child(div().mt(px(16.)).font_family(font::DISPLAY).font_weight(FontWeight::EXTRA_BOLD).text_size(px(size::HERO))
+                .tracking(crate::theme::face::DISPLAY_TRACKING).line_height(relative(1.05)).child(greeting))
+            // Word gaps are margins: a phrase and its punctuation wrap together.
+            .child(div().mt(px(12.)).flex().flex_wrap().font_family(font::DISPLAY).font_weight(FontWeight::MEDIUM).text_size(px(size::DISPLAY))
+                .line_height(relative(1.25)).text_color(t.ink2)
+                .child(div().flex().mr(px(8.))
+                    .child(div().id("home-unread").debug_selector(|| "home-unread".into()).text_color(t.ink).cursor_pointer().hover(|s| s.opacity(0.7))
+                        .child(unread).on_click(cx.listener(move |this, _, window, cx| open(this, window, cx))))
+                    .child("."))
+                .child(next))
+            // One size up from a toolbar button: the page's only call to action.
+            .child(button(&t, "Open Inbox", Some(t.accent)).mt(px(28.)).h(px(36.)).px(px(16.)).text_size(px(size::BODY)).on_click(cx.listener(move |this, _, window, cx| open(this, window, cx))))
     }
 
     pub(super) fn home_view(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let stacked = window.viewport_size().width < px(900.);
         let now = chrono::Local::now();
-        let due = self.due_today();
         let events = self.today.events.len();
         // An empty schedule is said by its count; the list shows only events or the calendar consent row.
         let has_calendar = (self.demo && self.live.is_none()) || self.today.calendar_accounts.iter().any(|(_, allowed)| *allowed);
@@ -138,11 +145,11 @@ impl MainWindow {
             .child(div().id("today-groups").debug_selector(|| "today-groups".into()).flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&self.today.scroll)
                 .child(// A block, not a flex column: inside a column, taffy sized task titles to their shortest sibling and cut them.
                     div().w_full().px(px(24.)).pt(px(16.)).pb(px(48.))
-                    .child(self.today_sentence(now, events, due, cx))
+                    .child(self.today_top(now, cx))
                     .child(div().flex().gap(px(48.)).when(stacked || !schedule, |d| d.flex_col())
                         .when(schedule, |d| d.child(div().min_w(px(0.)).when(!stacked, |d| d.flex_1()).child(self.agenda_view(cx))))
                         .child(div().min_w(px(0.)).when(!stacked && schedule, |d| d.flex_1()).child(self.home_tasks(cx))))
-                    .child(self.home_mail(cx))))
+                    .when(self.panes.today_mail, |d| d.child(self.home_mail(cx)))))
             .children(self.task_hint(window).map(|hint| div().px(px(48.)).pb(px(16.)).child(hint)))
     }
 }
@@ -150,7 +157,22 @@ impl MainWindow {
 /// Today's Mail section lists this many unread messages, as on iOS and Android.
 const TODAY_MAIL: usize = 3;
 /// Today's date line: "Thursday, 19 November", as iOS writes it.
-const TODAY_DATE: &str = "%A, %-d %B";
+const TODAY_DATE: &str = crate::mail::DAY_DATE;
+/// The times Today suggests for looking at mail: a few fixed checks instead of a constant watch.
+const CHECK_TIMES: [(u32, u32); 3] = [(9, 0), (13, 0), (16, 0)];
+
+/// The next check time today, in `now`'s zone, that is later than `now` and not inside a timed event; `None` after the last one.
+fn next_check<'a, Tz: chrono::TimeZone>(now: &chrono::DateTime<Tz>, events: impl IntoIterator<Item = &'a lagom_core::calendar::Event>) -> Option<chrono::NaiveTime> {
+    let zone = now.timezone();
+    let local = |ts: i64| chrono::DateTime::from_timestamp(ts, 0).map(|d| d.with_timezone(&zone).naive_local());
+    // An all-day event spans every time, so only timed events block one.
+    let busy: Vec<_> = events.into_iter().filter(|e| !e.all_day).filter_map(|e| Some((local(e.start_utc)?, local(e.end_utc)?))).collect();
+    let now = now.naive_local();
+    CHECK_TIMES.into_iter().filter_map(|(h, m)| chrono::NaiveTime::from_hms_opt(h, m, 0)).find(|&time| {
+        let at = now.date().and_time(time);
+        at > now && !busy.iter().any(|&(start, end)| start <= at && at < end)
+    })
+}
 
 impl MainWindow {
     /// Today's short look at unread mail, as on iOS and Android: a dot, the sender and the subject; a row opens it.
@@ -190,7 +212,7 @@ impl MainWindow {
 /// A section title on Today: small Geist Mono capitals, like the site's labels.
 pub(super) fn heading(t: &Theme, text: &'static str) -> Div { label(t, text.to_owned()) }
 
-fn label(t: &Theme, text: String) -> Div {
+pub(super) fn label(t: &Theme, text: String) -> Div {
     div().font_family(font::MONO).font_weight(FontWeight::MEDIUM).text_size(px(12.)).text_color(t.ink2).child(text.to_uppercase())
 }
 
@@ -473,6 +495,54 @@ mod tests {
             assert!(matches!(v.page, Page::Mail) && v.inbox.open.is_none());
             assert_eq!(v.inbox.current().map(|id| v.inbox.mail[id].subject.clone()), Some(first));
         });
+    }
+
+    #[test]
+    fn next_check_skips_past_and_busy_times() {
+        use chrono::TimeZone;
+        // A zone east of UTC, so a mix-up between UTC and local time moves every event by two hours.
+        let zone = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
+        let at = |d, h, m| zone.with_ymd_and_hms(2026, 11, d, h, m, 0).unwrap();
+        let event = |start: chrono::DateTime<chrono::FixedOffset>, end: chrono::DateTime<chrono::FixedOffset>, all_day| lagom_core::calendar::Event {
+            remote_id: String::new(), title: String::new(), start: String::new(), end: String::new(),
+            start_utc: start.timestamp(), end_utc: end.timestamp(), all_day, location: None, join_url: None, html_link: None, guests: vec![],
+        };
+        let time = |h| chrono::NaiveTime::from_hms_opt(h, 0, 0);
+        // No events: the next time later than now.
+        assert_eq!(next_check(&at(19, 7, 30), []), time(9));
+        assert_eq!(next_check(&at(19, 9, 0), []), time(13));
+        assert_eq!(next_check(&at(19, 14, 0), []), time(16));
+        // 13:00 falls inside a meeting; a meeting that ends at 16:00 leaves 16:00 free.
+        assert_eq!(next_check(&at(19, 10, 0), &[event(at(19, 12, 30), at(19, 13, 30), false)]), time(16));
+        assert_eq!(next_check(&at(19, 10, 0), &[event(at(19, 12, 30), at(19, 13, 30), false), event(at(19, 15, 0), at(19, 16, 0), false)]), time(16));
+        assert_eq!(next_check(&at(19, 14, 0), &[event(at(19, 16, 0), at(19, 17, 0), false)]), None);
+        // An all-day event blocks nothing; a meeting from last night blocks 09:00.
+        assert_eq!(next_check(&at(19, 8, 0), &[event(at(19, 0, 0), at(20, 0, 0), true), event(at(18, 23, 0), at(19, 9, 30), false)]), time(13));
+        // After the last time.
+        assert_eq!(next_check(&at(19, 16, 0), []), None);
+        assert_eq!(next_check(&at(19, 23, 0), []), None);
+    }
+
+    #[gpui::test]
+    fn today_top_opens_inbox_and_the_setting_hides_unread_mail(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "home", window, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("home-mail").is_some());
+        // Today counts every account, so a filter left from the Inbox must not hide part of the count.
+        view.update(cx, |v, _| v.inbox.account_filter = Some(mail::demo_accounts()[0].id.clone()));
+        let at = cx.debug_bounds("Open Inbox").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        assert!(view.read_with(cx, |v, _| matches!(v.page, Page::Mail) && v.inbox.open.is_none() && v.inbox.account_filter.is_none()));
+        // A fresh window: a test window keeps the last drawn bounds of a removed element.
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut v = MainWindow::with_screen(true, "home", window, cx);
+            v.toggle_today_mail(cx);
+            v
+        });
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| !v.panes.today_mail));
+        assert!(cx.debug_bounds("home-mail").is_none());
+        assert!(cx.debug_bounds("home-unread").is_some() && cx.debug_bounds("Open Inbox").is_some());
     }
 
     #[test]
