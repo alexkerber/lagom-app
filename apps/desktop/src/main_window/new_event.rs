@@ -259,9 +259,9 @@ impl MainWindow {
                 })).on_click(cx.listener(|this, _, _, cx| {
                 if let Some(editor) = this.week.editor.as_mut().filter(|e| e.pending.is_none()) { editor.all_day = !editor.all_day; cx.notify(); }
             })))
-            // The same pressable rows as the calendar choice, in one wrapping line and one tab stop: ← → change it.
+            // The same pressable rows as the calendar choice, in a four-column grid and one tab stop: ← → change it.
             .child(div().flex().flex_col().gap(px(4.)).child(mono("Alert · ← →", t.ink2))
-                .child(div().id("event-alerts").debug_selector(|| "event-alerts".into()).flex().flex_wrap().gap(px(4.)).p(px(1.))
+                .child(div().id("event-alerts").debug_selector(|| "event-alerts".into()).grid().grid_cols(4).gap(px(4.)).p(px(1.))
                     .focusable().tab_stop(true).focus(|s| s.border_1().border_color(t.accent).p_0()).rounded(px(radius::CONTROL))
                     .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                         let step = match event.keystroke.key.as_str() { "right" => 1, "left" => ALERTS.len() - 1, _ => return };

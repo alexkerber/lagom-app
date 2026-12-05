@@ -133,7 +133,8 @@ impl MainWindow {
                 .children(event.guests.iter().enumerate().map(|(index, guest)| div().debug_selector(move || format!("event-guest-{index}")).flex().flex_col()
                     .child(div().flex().flex_col().child(calendar_title(gpui::StyledText::new(guest.name.clone().unwrap_or_else(|| guest.email.clone())))))
                     .child(mono(guest_line(guest), t.ink2))))
-                .when(!self.guest_recipients(entry).is_empty(), |d| d.child(div().flex()
+                // A little more room above: the action is for the whole list, not the last guest.
+                .when(!self.guest_recipients(entry).is_empty(), |d| d.child(div().flex().pt(px(4.))
                     .child(button(&t, "Email guests", None).border_1().border_color(t.line).on_click(cx.listener(|this, _, window, cx| this.email_guests(window, cx))))))))
     }
 
