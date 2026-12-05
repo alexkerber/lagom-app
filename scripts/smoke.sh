@@ -71,26 +71,7 @@ if [ "$(uname -s)" != Darwin ] || [ "$built" != 1 ]; then
     exit 1
 fi
 # Poll in one Swift process, matching only this launch's layer-0 window.
-if ! swiftc -o "$out/window-id" - >"$out/swift.log" 2>&1 <<'SWIFT'
-import Foundation
-import CoreGraphics
-import Darwin
-let pid = pid_t(CommandLine.arguments[1])!
-let deadline = Date().addingTimeInterval(30)
-while Date() < deadline {
-    guard kill(pid, 0) == 0 else { exit(1) }
-    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-    if let window = windows.first(where: {
-        ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) &&
-        ($0[kCGWindowLayer as String] as? Int) == 0
-    }), let id = window[kCGWindowNumber as String] as? Int {
-        print(id)
-        exit(0)
-    }
-    Thread.sleep(forTimeInterval: 0.1)
-}
-exit(1)
-SWIFT
+if ! swiftc -o "$out/window-id" scripts/window-id.swift >"$out/swift.log" 2>&1
 then
     result FAIL "window probe compilation; see $out/swift.log"
     exit 1

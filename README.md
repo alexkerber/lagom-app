@@ -34,6 +34,21 @@ Install `rsvg-convert` with `brew install librsvg` to generate the PNG sheet;
 otherwise that sheet is skipped with a warning.
 Use `--quick` to skip tests.
 
+## Before/after sheets
+
+Run `./scripts/shots.sh [--base <ref>] [--out <dir>] [--review] <screen>...` for every visible
+change, for example `./scripts/shots.sh --review home calendar`. It builds the base ref (default
+`origin/main`) in a temporary worktree under `target/` and builds the current checkout.
+It captures each `LAGOM_SCREEN` in light and dark with both builds. It writes one PNG
+per screen to `target/shots/sheets/`: before and after in columns, light and dark in
+rows, each capture at half size. Base builds are cached by commit. The script is macOS
+only and needs Swift and Screen Recording permission for the terminal. Capture windows
+open without focus and show the inactive window look, so you can keep typing. A base
+older than this script can still take focus for its own captures. `--review` asks Gemini (`agy`, plan mode) to check the after
+column against the brand rules and writes `review.md` next to the sheets. Without `agy`
+it skips the review with a message. Check each finding against the image before you
+fix it.
+
 ## MCP
 
 In Settings > AI Agents, enable access, choose the permitted accounts and levels,

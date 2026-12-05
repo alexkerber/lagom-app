@@ -182,7 +182,9 @@ impl AssetSource for Assets {
 }
 
 fn open_main_window(demo: bool, cx: &mut App) -> anyhow::Result<gpui::WindowHandle<MainWindow>> {
-    cx.activate(true);
+    // Screen captures open behind the person's work, so their typing never lands in the demo window.
+    let capture = std::env::var_os("LAGOM_SCREEN").is_some();
+    if !capture { cx.activate(true); }
     if let Some(handle) = cx.windows().into_iter().find_map(|w| w.downcast::<MainWindow>()) {
         handle.update(cx, |_, window, _| window.activate_window())?;
         return Ok(handle);
@@ -210,6 +212,7 @@ fn open_main_window(demo: bool, cx: &mut App) -> anyhow::Result<gpui::WindowHand
             }),
             // Linux: matches the desktop file, so docks show its icon and focus this window.
             app_id: Some("app.lagommail.desktop".into()),
+            focus: !capture,
             window_background: if cfg!(target_os = "macos") { WindowBackgroundAppearance::Transparent } else { WindowBackgroundAppearance::Blurred },
             ..Default::default()
         },
