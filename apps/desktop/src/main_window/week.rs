@@ -34,6 +34,16 @@ fn column_fill(t: &Theme, date: NaiveDate, today: NaiveDate) -> Rgba {
     else { t.bg }
 }
 
+/// Past days use the quiet ink; weekends always do.
+fn day_number_ink(t: &Theme, date: NaiveDate, today: NaiveDate) -> Rgba {
+    if date < today || date.weekday().num_days_from_monday() >= 5 { t.ink2 } else { t.ink }
+}
+
+/// Events on past days recede; today and later keep full emphasis.
+fn day_opacity(date: NaiveDate, today: NaiveDate) -> f32 { if date < today { 0.55 } else { 1. } }
+
+fn week_label(day: NaiveDate) -> String { format!("Week {}", day.iso_week().week()) }
+
 fn now_scroll(minute: f32, height: f32) -> f32 {
     (minute * HOUR / 60. - height / 3.).clamp(0., (24. * HOUR - height).max(0.))
 }
@@ -199,6 +209,12 @@ impl MainWindow {
                 self.week.days = vec![vec![]; self.week.view.days()];
                 let index = (today - self.week.start).num_days();
                 if (0..self.week.view.days() as i64).contains(&index) { self.week.days[index as usize] = agenda::demo_events(today); }
+                // Timed events on the day before, so the demo shows how past days recede.
+                let index = index - 1;
+                if (0..self.week.view.days() as i64).contains(&index) {
+                    self.week.days[index as usize] = agenda::demo_events(today.pred_opt().unwrap()).into_iter().filter(|e| !e.event.all_day)
+                        .map(|mut e| { e.event.remote_id += "-past"; e.event.join_url = None; e }).collect();
+                }
                 for i in 0..self.week.view.days() {
                     let day = self.week.start + chrono::Duration::days(i as i64);
                     let created = self.demo_created_on(day);
@@ -324,8 +340,9 @@ impl MainWindow {
             }))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| { this.week.drag = None; cx.notify(); })).flex_1().min_w(px(0.)).p(px(24.)).flex().flex_col().gap(px(16.))
             .child(div().flex().flex_wrap().items_center().gap(px(8.))
-                .child(div().flex_1().flex().gap(px(6.)).font_family(font::DISPLAY).text_size(px(size::SUBJECT)).font_weight(FontWeight::BOLD)
-                    .min_w(px(170.)).child(div().debug_selector(|| "calendar-title-month".into()).child(self.week.anchor.format("%B").to_string())).child(div().debug_selector(|| "calendar-title-year".into()).text_color(t.ink2).child(self.week.anchor.format("%Y").to_string())))
+                .child(div().flex_1().flex().items_center().gap(px(6.)).font_family(font::DISPLAY).text_size(px(size::SUBJECT)).font_weight(FontWeight::BOLD)
+                    .min_w(px(170.)).child(div().debug_selector(|| "calendar-title-month".into()).child(self.week.anchor.format("%B").to_string())).child(div().debug_selector(|| "calendar-title-year".into()).text_color(t.ink2).child(self.week.anchor.format("%Y").to_string()))
+                    .when(self.week.view != View::Month, |d| d.child(mono(week_label(start), t.ink2).font_weight(FontWeight::NORMAL).debug_selector(|| "calendar-title-week".into()))))
                 .child(div().flex().items_center().border_1().border_color(t.line).rounded(px(radius::CONTROL))
                     .child(icon_button(&t, "previous-week", "icons/previous.svg", "Previous period · ←").on_click(cx.listener(|this, _, window, cx| { this.move_week(-1, cx); window.focus(&this.focus); })))
                     .child(button(&t, "Today", None).on_click(cx.listener(|this, _, window, cx| { this.move_week(0, cx); window.focus(&this.focus); })))
@@ -362,11 +379,11 @@ impl MainWindow {
             headers = headers.child(div().flex_1().min_w(px(0.)).flex().items_center().gap(px(6.)).text_color(t.ink2)
                 .child(div().debug_selector(move || format!("weekday-{day}")).child(date.format("%a").to_string()))
                 .child(div().debug_selector(move || format!("day-number-{day}")).size(px(30.)).flex().items_center().justify_center().rounded_full().text_size(px(size::SUBJECT))
-                    .text_color(if date.weekday().num_days_from_monday() >= 5 { t.ink2 } else { t.ink })
+                    .text_color(day_number_ink(&t, date, today))
                     .when(date == today, |d| d.bg(Theme::light(DEFAULT_ACCENT).accent).text_color(gpui::rgb(0xFFFFFF)))
                     .child(date.day().to_string())));
             let entries = &self.week.days[day];
-            all_day = all_day.child(div().flex_1().min_w(px(0.)).overflow_hidden().flex().flex_col().gap(px(3.)).px(px(2.))
+            all_day = all_day.child(div().flex_1().min_w(px(0.)).overflow_hidden().flex().flex_col().gap(px(3.)).px(px(2.)).opacity(day_opacity(date, today))
                 .children(entries.iter().enumerate().filter(|(_, e)| e.event.all_day)
                     .map(|(ix, e)| self.calendar_event_line(e, day, ix, cx))));
             let mut column = div().id(("week-day", day)).debug_selector(move || format!("week-day-{day}"))
@@ -388,7 +405,7 @@ impl MainWindow {
             // absolute child before it has a width, which cut titles to a few characters or to "…".
             // Each overlap group is a row of lanes; within a lane a top margin places each event.
             let blocks = layout(entries, date, &chrono::Local);
-            let mut events = div().w_full().flex().flex_col();
+            let mut events = div().w_full().flex().flex_col().opacity(day_opacity(date, today));
             let (mut y, mut i) = (0., 0);
             while i < blocks.len() {
                 let (top, lanes) = (blocks[i].start, blocks[i].lanes);
@@ -538,12 +555,12 @@ mod tests {
         view.update(cx, |v, cx| {
             assert!(v.live.is_none());
             assert_eq!(v.week.days[day], v.today.events);
-            assert_eq!(v.week.days.iter().map(Vec::len).sum::<usize>(), 4);
+            assert_eq!(v.week.days.iter().map(Vec::len).sum::<usize>(), if day > 0 { 7 } else { 4 }, "today plus three past events the day before");
             v.move_week(1, cx);
             assert!(v.week.days.iter().all(Vec::is_empty));
             v.move_week(-1, cx);
             assert_eq!(v.week.days[day], v.today.events);
-            assert_eq!(v.week.days.iter().map(Vec::len).sum::<usize>(), 4);
+            assert_eq!(v.week.days.iter().map(Vec::len).sum::<usize>(), if day > 0 { 7 } else { 4 }, "today plus three past events the day before");
         });
     }
 
