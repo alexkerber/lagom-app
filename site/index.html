@@ -159,16 +159,16 @@
           <!-- releases/latest/download follows each published release; upload-release.sh adds these version-free names. -->
           <div class="get" id="download">
             <h2>Download <span class="tag mono">Beta</span></h2>
-            <ul class="oses">
+            <ul class="oses" role="list">
               <li class="os" data-os="mac"><div><strong>macOS</strong><span class="req mono">macOS 13 or later. Apple silicon and Intel.</span></div><div class="dl"><a class="btn" href="https://github.com/alexkerber/lagom-app/releases/latest/download/lagom.dmg"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13.5h10"/></svg><span><span class="vh">Download for macOS, </span>.dmg</span></a></div></li>
               <li class="os" data-os="ios"><div><strong>iPhone and iPad</strong><span class="req mono">iOS and iPadOS 18 or later.</span></div><div class="dl"><a class="btn" href="https://apps.apple.com/app/id6832751327"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13.5h10"/></svg><span>App Store<span class="vh"> for iPhone and iPad</span></span></a></div></li>
               <li class="os" data-os="windows"><div><strong>Windows</strong><span class="req mono">64-bit x86.</span></div><div class="dl"><a class="btn" href="https://github.com/alexkerber/lagom-app/releases/latest/download/lagom-windows-x64-setup.exe"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13.5h10"/></svg><span><span class="vh">Download for Windows, </span>.exe</span></a></div></li>
               <li class="os" data-os="linux"><div><strong>Linux</strong><span class="req mono">64-bit x86.</span></div><div class="dl"><a class="btn" href="https://github.com/alexkerber/lagom-app/releases/latest/download/lagom-linux-x86_64.AppImage"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13.5h10"/></svg><span><span class="vh">Download for Linux, </span>.AppImage</span></a><a class="btn" href="https://github.com/alexkerber/lagom-app/releases/latest/download/lagom-linux-x86_64.deb"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13.5h10"/></svg><span><span class="vh">Download for Linux, </span>.deb</span></a></div></li>
             </ul>
             <script>
-              // Fills the first button on the visitor's platform. Without JavaScript all rows look the same.
+              // Fills the first button on the visitor's platform. Linux stays plain: an Android tablet in desktop mode looks like Linux. Without JavaScript all rows look the same.
               (function () {
-                var ua = navigator.userAgent, os = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "ios" : /Mac/.test(ua) ? "mac" : /Windows/.test(ua) ? "windows" : /Linux/.test(ua) && !/Android/.test(ua) ? "linux" : "";
+                var ua = navigator.userAgent, os = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "ios" : /Mac/.test(ua) ? "mac" : /Windows/.test(ua) ? "windows" : "";
                 var row = os && document.querySelector('.os[data-os="' + os + '"]');
                 if (row) row.classList.add("you");
               })();
