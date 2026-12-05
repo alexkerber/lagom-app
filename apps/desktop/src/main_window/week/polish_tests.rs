@@ -25,6 +25,23 @@ fn calendar_ranges_cover_six_weeks_and_navigation_crosses_years_and_leap_days() 
 }
 
 #[test]
+fn week_number_is_iso_and_past_days_are_quiet() {
+    let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+    assert_eq!(week_label(day(2026, 12, 3)), "Week 49");
+    assert_eq!(week_label(day(2026, 12, 31)), "Week 53");
+    assert_eq!(week_label(day(2027, 1, 3)), "Week 53");
+    assert_eq!(week_label(day(2027, 1, 4)), "Week 1");
+    let (t, today) = (Theme::light(DEFAULT_ACCENT), day(2026, 12, 3));
+    assert_eq!(day_number_ink(&t, day(2026, 12, 2), today), t.ink2);
+    assert_eq!(day_number_ink(&t, today, today), t.ink);
+    assert_eq!(day_number_ink(&t, day(2026, 12, 4), today), t.ink);
+    assert_eq!(day_number_ink(&t, day(2026, 12, 5), today), t.ink2, "weekends stay quiet");
+    assert!(day_opacity(day(2026, 12, 2), today) < 1.);
+    assert_eq!(day_opacity(today, today), 1.);
+    assert_eq!(day_opacity(day(2026, 12, 4), today), 1.);
+}
+
+#[test]
 fn now_scroll_positions_one_third_down_and_clamps_at_day_edges() {
     assert_eq!(now_scroll(942., 600.), 742.);
     assert_eq!(now_scroll(30., 600.), 0.);

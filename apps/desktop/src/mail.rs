@@ -113,14 +113,17 @@ pub fn when(unix: i64, now: DateTime<Local>) -> String {
     }
 }
 
+/// A day written out, as Today's date line writes it: "Thursday, 19 November".
+pub const DAY_DATE: &str = "%A, %-d %B";
+
+/// The mail list's day heading: "Today", "Yesterday", then the date, with the year only when it differs.
 pub fn date_group(unix: i64, today: chrono::NaiveDate) -> String {
     let Some(date) = Local.timestamp_opt(unix, 0).single().map(|t| t.date_naive()) else { return "Earlier".into() };
-    let days = (today - date).num_days();
-    match days {
+    match (today - date).num_days() {
         ..=0 => "Today".into(),
         1 => "Yesterday".into(),
-        _ if days <= today.weekday().num_days_from_monday() as i64 => date.format("%A").to_string(),
-        _ => "Earlier".into(),
+        _ if date.year() == today.year() => date.format(DAY_DATE).to_string(),
+        _ => format!("{} {}", date.format(DAY_DATE), date.year()),
     }
 }
 
@@ -488,11 +491,11 @@ mod tests {
     }
 
     #[test]
-    fn date_groups_follow_calendar_week_and_year_boundaries() {
+    fn date_groups_name_today_yesterday_then_the_date() {
         let today = at(2026, 11, 6, 10, 0).date_naive();
         for (date, label) in [(at(2026, 11, 7, 1, 0), "Today"), (at(2026, 11, 6, 1, 0), "Today"),
-            (at(2026, 11, 5, 1, 0), "Yesterday"), (at(2026, 11, 4, 1, 0), "Wednesday"),
-            (at(2026, 11, 2, 1, 0), "Monday"), (at(2026, 11, 1, 1, 0), "Earlier")] {
+            (at(2026, 11, 5, 1, 0), "Yesterday"), (at(2026, 11, 4, 1, 0), "Wednesday, 4 November"),
+            (at(2026, 11, 1, 1, 0), "Sunday, 1 November"), (at(2025, 12, 30, 1, 0), "Tuesday, 30 December 2025")] {
             assert_eq!(date_group(date.timestamp(), today), label);
         }
         assert_eq!(date_group(at(2026, 12, 31, 23, 59).timestamp(), at(2027, 1, 1, 0, 1).date_naive()), "Yesterday");
