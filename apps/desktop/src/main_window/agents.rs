@@ -420,9 +420,11 @@ impl MainWindow {
         div()
             .size_full()
             .flex()
-            .items_center()
+            // The top edge stays put, as on every sheet, when the preview expands.
+            .items_start()
             .justify_center()
             .p(px(24.))
+            .pt(px(SHEET_TOP))
             .bg(t.subtle)
             .text_color(t.ink)
             .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, window, cx| {

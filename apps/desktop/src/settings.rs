@@ -350,8 +350,9 @@ fn default_mail_row(t: &Theme, on: bool, below: bool, cx: &mut Context<MainWindo
 }
 
 pub(crate) fn toggle_row(t: &Theme, label: &'static str, on: bool) -> Stateful<Div> {
-    div().id(label).debug_selector(move || label.into()).flex().items_center().justify_between().min_h(px(32.))
-        .child(label)
+    // The label takes the free space, so a glyph a caller adds sits right after the switch.
+    div().id(label).debug_selector(move || label.into()).flex().items_center().gap(px(8.)).min_h(px(32.))
+        .child(div().flex_1().min_w(px(0.)).child(label))
         .child(switch(t, label, on))
 }
 

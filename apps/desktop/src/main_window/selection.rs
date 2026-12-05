@@ -448,7 +448,13 @@ mod tests {
         cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); });
         for item in ["Move", "Delete", "Mark read"] { assert!(cx.debug_bounds(format!("menu-{item}").leak()).is_some()); }
         assert!(cx.debug_bounds("menu-Forward").is_none(), "Forward writes to one message");
+        // Esc closes the menu and keeps the selection; a new selection closes it too.
+        cx.simulate_keystrokes("escape");
+        assert!(view.read_with(cx, |v, _| v.message_menu.is_none() && v.inbox.selected_members().len() == 3));
         cx.simulate_click(more.center(), Default::default());
+        cx.simulate_keystrokes("secondary-a");
+        assert!(view.read_with(cx, |v, _| v.message_menu.is_none()), "More belongs to the selection it opened on");
+        view.update(cx, |v, cx| { v.inbox.select(0); v.inbox.extend(1); cx.notify(); });
         let before = view.read_with(cx, |v, _| v.inbox.items.len());
         let at = cx.debug_bounds("Done").unwrap().center();
         cx.simulate_click(at, Default::default());

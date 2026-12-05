@@ -1477,8 +1477,8 @@ impl MainWindow {
         let before = self.inbox.selected;
         f(&mut self.inbox);
         let ix = self.inbox.selected;
-        // The toolbar More belongs to the message it opened on.
-        if ix != before && self.message_menu == Some(polish::TOOLBAR_MENU) {
+        // The toolbar More belongs to the message, or the selection, it opened on.
+        if (ix != before || self.inbox.multi()) && self.message_menu == Some(polish::TOOLBAR_MENU) {
             self.message_menu = None;
         }
         if ix == before || self.inbox.multi() {
@@ -2507,6 +2507,8 @@ impl MainWindow {
             }).flatten();
             let (path, title, line) = match (mailbox, self.inbox.unread_only, more) {
                 (Some((path, title, line)), _, _) => (path, title, Some(line)),
+                // A Cmd- or Ctrl-click can clear the selection of a mailbox that still has mail.
+                _ if !self.inbox.list().is_empty() => ("icons/mail.svg", "No message selected.", None),
                 (None, false, _) => ("icons/inbox.svg", "No messages.", None),
                 (None, true, true) => ("icons/unread.svg", "No unread messages in loaded mail.", None),
                 (None, true, false) => ("icons/unread.svg", "No unread messages.", None),
@@ -3028,7 +3030,8 @@ impl Render for MainWindow {
                 // Esc on an account's Settings page goes back to the list.
                 this.close_account_settings(window, cx);
             } else if !this.overlay_open(cx) {
-                this.message_menu = None;
+                // Esc first closes an open menu, so a multi-selection survives it.
+                if this.message_menu.take().is_some() { cx.notify(); return; }
                 this.select(|inbox| inbox.select(inbox.selected), cx);
                 this.confirm_empty_trash = false;
                 this.finish_resize(cx);
