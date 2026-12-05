@@ -493,7 +493,7 @@ mod tests {
             remote_id: format!("{start}-{end}"), title: "Fixture event".into(), start: day.to_string(), end: day.succ_opt().unwrap().to_string(),
             start_utc: midnight + start as i64 * 60, end_utc: midnight + end as i64 * 60,
             all_day, location: Some("Fixture room".into()), join_url: Some("https://meet.example.test/fixture".into()),
-            html_link: Some("https://www.google.com/calendar/event?eid=fixture".into()), guests: vec![],
+            html_link: Some("https://www.google.com/calendar/event?eid=fixture".into()), guests: vec![], guests_omitted: false,
         } }
     }
 
@@ -713,7 +713,7 @@ mod tests {
             assert!(list.contains(&cx.debug_bounds(format!("event-guest-{index}").leak()).unwrap().center()));
         }
         // With only the own address left there is no one to write to; the panel then hides the action.
-        assert!(panel::guest_addresses(&guests[..1], Some("you@home.example")).is_empty());
+        assert!(lagom_core::calendar::guest_recipients(&guests[..1], Some("you@home.example")).is_empty());
         // The demo writes as you@home.example, the organizer; the address match ignores case.
         view.update(cx, |v, _| v.week.detail.as_mut().unwrap().event.guests[0].email = "You@Home.example".into());
         let at = cx.debug_bounds("Email guests").unwrap().center();

@@ -228,7 +228,8 @@ fn event(remote: RemoteEvent) -> Result<Event> {
         }
     }
     Ok(Event { remote_id: remote.id, title: remote.summary.filter(|s| !s.is_empty()).unwrap_or_else(|| "Untitled event".into()),
-        start, end, start_utc, end_utc, all_day, location: remote.location, join_url, html_link: remote.html_link.filter(|s| safe_calendar_url(s)), guests })
+        start, end, start_utc, end_utc, all_day, location: remote.location, join_url, html_link: remote.html_link.filter(|s| safe_calendar_url(s)), guests,
+        guests_omitted: remote.attendees_omitted })
 }
 
 fn event_time(time: EventTime) -> Result<(String, i64, bool)> {

@@ -257,7 +257,7 @@ Noor, you are welcome too. Bring the card game.\n\n"
                     location: Some("Kitchen table".into()),
                     join_url: None,
                     html_link: None,
-                    guests: vec![],
+                    guests: vec![], guests_omitted: false,
                 },
                 description: Some("Dates, budget and who books the cabin.".into()),
                 attendees: vec!["you@home.example".into(), "mia@family.example".into()],
