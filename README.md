@@ -41,7 +41,9 @@ change, for example `./scripts/shots.sh --review home calendar`. It builds the b
 `origin/main`) in a temporary worktree under `target/` and builds the current checkout.
 It captures each `LAGOM_SCREEN` in light and dark with both builds. It writes one PNG
 per screen to `target/shots/sheets/`: before and after in columns, light and dark in
-rows, each capture at half size. Base builds are cached by commit. The script is macOS
+rows, each capture at half size. Base builds are cached by commit. Screens that open a
+second window or need live accounts (`popout`, `popout-html`, `add-account-form`) do not
+work here, as in the smoke test. The script is macOS
 only and needs Swift and Screen Recording permission for the terminal. Capture windows
 open without focus and show the inactive window look, so you can keep typing. A base
 older than this script can still take focus for its own captures. `--review` asks Gemini (`agy`, plan mode) to check the after
