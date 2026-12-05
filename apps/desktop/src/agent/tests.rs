@@ -150,7 +150,7 @@ fn account_scoped_reads_over_the_socket_are_pure_and_audited() {
                         all_day: false,
                         location: None,
                         html_link: None,
-                        guests: vec![],
+                        guests: vec![], guests_omitted: false,
                         join_url: None,
                     }],
                 )],

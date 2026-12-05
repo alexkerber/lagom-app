@@ -2732,7 +2732,7 @@ mod tests {
             store.replace_calendar_window(&account.id, start - 7 * 86400, start + 60 * 86400,
                 &[(lagom_core::calendar::Calendar { remote_id: "primary".into(), name: "Fixture".into(), color: None, shown: true, writable: false },
                     vec![lagom_core::calendar::Event { remote_id: "cached".into(), title: "Cached event".into(), start: day.to_string(), end: day.succ_opt().unwrap().to_string(),
-                        start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None, guests: vec![] }])]).unwrap();
+                        start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None, guests: vec![], guests_omitted: false }])]).unwrap();
             store.set_account_scopes(&account.id, "").unwrap();
             v.on_events(vec![Event::CalendarSync(account.id.clone(), SyncState::Failed("Calendar permission revoked".into())), Event::Changed], window, cx);
             v.show_section(2, window, cx);
@@ -3337,7 +3337,7 @@ mod tests {
                 remote_id: "fixture".into(), title: "Fixture review".into(), start: "2026-11-09".into(), end: "2026-11-10".into(),
                 start_utc: 0, end_utc: 86400, all_day: true, location: None, join_url: None, html_link: None,
                 guests: vec![guest("team@group.calendar.google.com", "", true), guest("Other@Example.com", "accepted", false),
-                    guest("me@lagom.test", "declined", false), guest("guest@example.test", "needsAction", false)],
+                    guest("me@lagom.test", "declined", false), guest("guest@example.test", "needsAction", false)], guests_omitted: false,
             } });
             v.email_guests(window, cx);
             let compose = v.compose.as_ref().expect("compose opens").read(cx);
@@ -4021,10 +4021,10 @@ mod tests {
                 remote_id: "primary".into(), name: "Fixture calendar".into(), color: None, shown: true, writable: true,
             }, vec![lagom_core::calendar::Event {
                 remote_id: "fixture".into(), title: "Fixture event".into(), start: day.to_string(), end: day.succ_opt().unwrap().to_string(),
-                start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None, guests: vec![],
+                start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None, guests: vec![], guests_omitted: false,
             }, lagom_core::calendar::Event {
                 remote_id: "fixture-next".into(), title: "Next fixture event".into(), start: day.to_string(), end: day.succ_opt().unwrap().to_string(),
-                start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None, guests: vec![],
+                start_utc: start, end_utc: start + 86400, all_day: true, location: None, join_url: None, html_link: None, guests: vec![], guests_omitted: false,
             }])]).unwrap();
             v.on_events(vec![Event::CalendarSync(account.id, SyncState::Synced(0)), Event::Changed], window, cx);
             assert_eq!(v.today.events.len(), 2);

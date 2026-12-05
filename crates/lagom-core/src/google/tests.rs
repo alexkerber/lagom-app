@@ -312,8 +312,8 @@ fn organizer_outside_the_attendees_is_listed_first_without_a_reply() {
     assert!(guests(&format!(r#"{{"id":"c",{time},"organizer":{{"email":"solo@example.test"}}}}"#)).is_empty(), "an event without guests lists none");
     let attending = guests(&format!(r#"{{"id":"d",{time},"attendees":[{{"email":"host@example.test","organizer":true}}]}}"#));
     assert_eq!(attending[0].reply, "needsAction", "an attending organizer without a reply still attends");
-    let cut = guests(&format!(r#"{{"id":"e",{time},"attendeesOmitted":true,"attendees":[{{"email":"me@example.test","responseStatus":"accepted"}}]}}"#));
-    assert!(cut.is_empty(), "a list cut at maxAttendees is not shown as the whole list");
+    let cut = event(serde_json::from_str(&format!(r#"{{"id":"e",{time},"attendeesOmitted":true,"attendees":[{{"email":"me@example.test","responseStatus":"accepted"}}]}}"#)).unwrap()).unwrap();
+    assert!(cut.guests.is_empty() && cut.guests_omitted, "a list cut at maxAttendees is not shown as the whole list");
 }
 
 #[tokio::test]

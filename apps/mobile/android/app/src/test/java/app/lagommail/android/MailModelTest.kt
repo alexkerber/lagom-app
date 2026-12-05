@@ -1220,6 +1220,7 @@ internal class FakeCore : LagomCoreInterface {
         createdEvents += Triple(accountId, calendar, form)
     }
     override suspend fun addDemoEvent(form: EventForm) { demoEvents += form }
+    override suspend fun emailGuests(event: AgendaItem): List<String> = emptyList()
     override suspend fun editTodo(id: Long, title: String?, changeDue: Boolean, dueDate: String?) {
         val index = tasks.indexOfFirst { it.id == id }
         val task = tasks[index]

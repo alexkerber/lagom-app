@@ -93,7 +93,7 @@ impl MainWindow {
             // The demo writes from its first account, as a new message does.
             None => mail::demo_accounts().first().map(|a| a.email.clone()),
         };
-        guest_addresses(&entry.event.guests, own.as_deref())
+        lagom_core::calendar::guest_recipients(&entry.event.guests, own.as_deref())
     }
 
     /// A new message to the open event's guests, from the event's account.
@@ -267,11 +267,4 @@ pub(super) fn guest_line(guest: &lagom_core::calendar::Guest) -> String {
     if guest.organizer && guest.reply.is_empty() { return "Organizer".into(); }
     let reply = match guest.reply.as_str() { "accepted" => "Accepted", "declined" => "Declined", "tentative" => "Maybe", _ => "No reply" };
     if guest.organizer { format!("Organizer · {reply}") } else { reply.into() }
-}
-
-/// Valid attendee addresses without the user's own, which Google lists among the guests too.
-/// An organizer with no reply does not attend, and can be a group calendar that takes no mail.
-pub(super) fn guest_addresses(guests: &[lagom_core::calendar::Guest], own: Option<&str>) -> Vec<String> {
-    guests.iter().filter(|g| !(g.organizer && g.reply.is_empty())).map(|g| g.email.clone())
-        .filter(|email| valid_recipient(email) && !own.is_some_and(|own| own.eq_ignore_ascii_case(email))).collect()
 }

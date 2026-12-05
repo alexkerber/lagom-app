@@ -171,7 +171,7 @@ impl Store {
         start: i64,
         end: i64,
     ) -> Result<Vec<crate::calendar::AgendaEvent>, Code> {
-        let mut query = self.db.prepare("SELECT c.account,c.name,e.remote_id,e.title,e.start,e.end,e.start_utc,e.end_utc,e.all_day,e.location,e.join_url,e.html_link,c.remote_id,e.guests
+        let mut query = self.db.prepare("SELECT c.account,c.name,e.remote_id,e.title,e.start,e.end,e.start_utc,e.end_utc,e.all_day,e.location,e.join_url,e.html_link,c.remote_id,e.guests,e.guests_omitted
             FROM events e JOIN calendars c ON c.id=e.calendar WHERE c.account=?1 AND c.shown=1
             AND e.start_utc<?3 AND e.end_utc>?2 ORDER BY e.start_utc,e.remote_id")?;
         let rows = query.query_map(
