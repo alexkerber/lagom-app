@@ -413,12 +413,13 @@ impl TextLayout {
                         _ => Pixels::ZERO,
                     };
                     tries += 1;
-                    if overflow <= Pixels::ZERO || tries == 4 {
+                    if overflow <= Pixels::ZERO || tries == 6 {
                         break (text, Some(lines));
                     }
                     // From the shaped width, not the old budget: a text shorter than the budget would not truncate.
+                    // Shaping adds letter spacing that `truncate_line` does not measure, so shrink by at least 4%.
                     let used = lines.iter().fold(Pixels::ZERO, |w, l| w + l.unwrapped_layout.width);
-                    budget = budget.map(|b| b.min(used) - overflow.ceil());
+                    budget = budget.map(|b| b.min(used) - overflow.ceil().max(used * 0.04));
                 };
                 let len = text.len();
 
