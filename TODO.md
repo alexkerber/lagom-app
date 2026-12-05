@@ -185,6 +185,7 @@ Defaults in the code until the maintainer decides (Figma "Lagom · Folders", fra
 
 ## Product line
 
+- [ ] Desktop: a "Run in the background" setting. lagom starts at login and keeps a menu bar icon after the last window closes or Quit, so mail keeps syncing and connected AI agents can still reach it. Quit from the menu bar icon ends it. macOS first (login item through SMAppService, also in the Mac App Store sandbox); Windows and Linux after.
 - [ ] Mobile parity: iOS and Android lag far behind desktop. Parity table and ranked gaps first, then close the daily-mail gaps.
   - [x] undo send and Later choices on iOS and Android — done 2026-11-13.
   - [x] parity table and ranked gaps in `docs/mobile-parity.md`; Undo for Done/Later/Delete, signatures and link Bcc on iOS and Android — #121 (2026-11-14).
