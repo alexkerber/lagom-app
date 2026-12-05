@@ -2326,7 +2326,7 @@ impl MainWindow {
             // "0 left" would be a guess until the read lands.
             self.sync_state().map_or_else(|| "Loading…".into(), String::from)
         } else {
-            let count = list_count(left, self.inbox.open.is_none());
+            let count = list_count(left, self.inbox.open.is_none(), self.inbox.group);
             match self.sync_state() {
                 Some(sync) => format!("{count} · {sync}"),
                 None => count,
@@ -2545,12 +2545,13 @@ fn toolbar() -> Div {
     div().flex().items_center().gap(px(8.)).h(px(HEADER_H)).flex_shrink_0()
 }
 
-/// The list subtitle count: what is left to handle in Inbox, a plain count elsewhere.
-fn list_count(left: usize, inbox: bool) -> String {
+/// The list subtitle count: what is left to handle in Inbox, a plain count of the rows elsewhere.
+fn list_count(left: usize, inbox: bool, grouped: bool) -> String {
+    let noun = if grouped { "conversation" } else { "message" };
     match (inbox, left) {
         (true, _) => format!("{left} left"),
-        (false, 1) => "1 message".into(),
-        _ => format!("{left} messages"),
+        (false, 1) => format!("1 {noun}"),
+        _ => format!("{left} {noun}s"),
     }
 }
 
@@ -3678,11 +3679,14 @@ mod tests {
 
     #[test]
     fn list_subtitle_counts_what_is_left_only_in_inbox() {
-        assert_eq!(list_count(3, true), "3 left");
-        assert_eq!(list_count(1, true), "1 left");
-        assert_eq!(list_count(3, false), "3 messages");
-        assert_eq!(list_count(1, false), "1 message");
-        assert_eq!(list_count(0, false), "0 messages");
+        assert_eq!(list_count(3, true, false), "3 left");
+        assert_eq!(list_count(1, true, true), "1 left");
+        assert_eq!(list_count(3, false, false), "3 messages");
+        assert_eq!(list_count(1, false, false), "1 message");
+        assert_eq!(list_count(0, false, false), "0 messages");
+        // Grouped rows are conversations, so a thread of three is not "1 message".
+        assert_eq!(list_count(1, false, true), "1 conversation");
+        assert_eq!(list_count(4, false, true), "4 conversations");
     }
 
     #[test]

@@ -522,7 +522,7 @@ fn activity(t: &Theme, a: &Agents, accounts: &[Account], cx: &mut Context<MainWi
                 .child(mono(crate::mail::when(e.at, now), t.ink2).w(px(64.)).flex_shrink_0())
                 .child(div().w(px(112.)).flex_shrink_0().text_size(px(size::SNIPPET)).text_color(t.ink).one_line().child(command_label(&e.command).to_string()))
                 .child(div().flex_1().min_w(px(0.)).text_size(px(size::SNIPPET)).text_color(t.ink2).one_line().child(account.to_string()))
-                .child(mono(e.result.replace('_', " ").replace(':', " · "), if ok { t.ink2 } else { t.danger }).flex_shrink_0()));
+                .child(mono(result_label(&e.result), if ok { t.ink2 } else { t.danger }).flex_shrink_0()));
         }
         log = log.child(group);
     }
@@ -555,15 +555,30 @@ fn command_label(command: &str) -> &str {
         "action.star" => "Star",
         "action.unstar" => "Unstar",
         "action.snooze" => "Later",
-        "action.unsnooze" => "Move to Inbox",
+        "action.unsnooze" => "Remove from Later",
         "action.trash" => "Delete",
         "event.create" => "New event",
         "event.update" => "Edit event",
         "event.delete" => "Delete event",
         "remote.refused" => "Remote refused",
+        "refusals" => "Refused",
         "unknown" => "Unknown",
         other => other,
     }
+}
+
+/// An audit result for display. The stored codes keep "revoked"; a withdrawn send can also come
+/// from a lowered level or a changed grant, so it reads "access changed".
+fn result_label(result: &str) -> String {
+    let result = if result == "revoked" { "access changed" } else { result };
+    result.replace("unknown_or_revoked", "unknown_or_disconnected").replace('_', " ").replace(':', " · ")
+}
+
+#[test]
+fn activity_results_say_disconnected_not_revoked() {
+    assert_eq!(result_label("revoked"), "access changed");
+    assert_eq!(result_label("unauthorized:unknown_or_revoked"), "unauthorized · unknown or disconnected");
+    assert_eq!(result_label("not_found"), "not found");
 }
 
 #[test]
