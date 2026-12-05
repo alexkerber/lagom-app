@@ -165,13 +165,21 @@ fn sheet_switches_and_optional_fields_work_from_keyboard(cx: &mut TestAppContext
     keys(cx);
     let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "new-event", window, cx));
     cx.simulate_input("Keyboard fixture");
-    cx.simulate_keystrokes("tab tab tab tab tab space tab space tab");
+    view.read_with(cx, |v, cx| assert_eq!(v.event_draft(cx).unwrap().reminders, None, "the calendar's default alert stays"));
+    // All day, then the alert: one tab stop, where ← and → move along the choices.
+    cx.simulate_keystrokes("tab tab tab tab tab space tab left right right");
+    view.read_with(cx, |v, cx| assert_eq!(v.event_draft(cx).unwrap().reminders, Some(vec![]), "None turns alerts off"));
+    cx.simulate_keystrokes("right right right tab");
+    cx.simulate_input("  Fixture room ");
+    cx.simulate_keystrokes("tab space tab");
     cx.simulate_input("guest@example.test");
     cx.simulate_keystrokes("tab");
     cx.simulate_input("Fixture notes");
     view.read_with(cx, |v, cx| {
         let draft = v.event_draft(cx).unwrap();
         assert!(draft.all_day && draft.meet);
+        assert_eq!(draft.reminders, Some(vec![10]));
+        assert_eq!(draft.location.as_deref(), Some("Fixture room"));
         assert_eq!(draft.attendees, ["guest@example.test"]);
         assert_eq!(draft.description.as_deref(), Some("Fixture notes"));
         assert_eq!(draft.start.len(), 10);

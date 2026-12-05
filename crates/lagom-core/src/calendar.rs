@@ -22,6 +22,17 @@ pub struct Event {
     pub location: Option<String>,
     pub join_url: Option<String>,
     pub html_link: Option<String>,
+    pub guests: Vec<Guest>,
+}
+
+/// An invited person and their reply as Google reports it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Guest {
+    pub email: String,
+    pub name: Option<String>,
+    /// Google's `responseStatus`: accepted, declined, tentative or needsAction.
+    pub reply: String,
+    pub organizer: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +54,8 @@ pub struct NewEvent {
     pub description: Option<String>,
     pub attendees: Vec<String>,
     pub meet: bool,
+    /// Popup alerts in minutes before the start. `None` keeps the calendar's default; an empty list turns alerts off.
+    pub reminders: Option<Vec<u32>>,
 }
 
 impl Store {
@@ -70,10 +83,11 @@ impl Store {
         if event.remote_id.is_empty() || event.end_utc <= event.start_utc {
             return Err(Error::Invalid("invalid calendar event"));
         }
-        self.db.execute("INSERT INTO events(calendar,remote_id,title,start,end,start_utc,end_utc,all_day,location,join_url,html_link) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+        self.db.execute("INSERT INTO events(calendar,remote_id,title,start,end,start_utc,end_utc,all_day,location,join_url,html_link,guests) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
             ON CONFLICT(calendar,remote_id) DO UPDATE SET title=excluded.title,start=excluded.start,end=excluded.end,
-            start_utc=excluded.start_utc,end_utc=excluded.end_utc,all_day=excluded.all_day,location=excluded.location,join_url=excluded.join_url,html_link=excluded.html_link",
-            params![calendar, event.remote_id, event.title, event.start, event.end, event.start_utc, event.end_utc, event.all_day, event.location, event.join_url, event.html_link])?;
+            start_utc=excluded.start_utc,end_utc=excluded.end_utc,all_day=excluded.all_day,location=excluded.location,join_url=excluded.join_url,html_link=excluded.html_link,guests=excluded.guests",
+            params![calendar, event.remote_id, event.title, event.start, event.end, event.start_utc, event.end_utc, event.all_day, event.location, event.join_url, event.html_link,
+                serde_json::to_string(&event.guests).map_err(|_| Error::Invalid("invalid calendar guests"))?])?;
         Ok(())
     }
     pub fn account_scopes(&self, account: &str) -> Result<String> {
@@ -133,7 +147,7 @@ impl Store {
 
     /// Timed events overlap the local day's UTC bounds; all-day dates stay date-only.
     pub fn today_events(&self, day: &str, start: i64, end: i64) -> Result<Vec<AgendaEvent>> {
-        let mut query = self.db.prepare("SELECT c.account,c.name,e.remote_id,e.title,e.start,e.end,e.start_utc,e.end_utc,e.all_day,e.location,e.join_url,e.html_link,c.remote_id
+        let mut query = self.db.prepare("SELECT c.account,c.name,e.remote_id,e.title,e.start,e.end,e.start_utc,e.end_utc,e.all_day,e.location,e.join_url,e.html_link,c.remote_id,e.guests
             FROM events e JOIN calendars c ON c.id=e.calendar WHERE c.shown=1 AND
             ((e.all_day=1 AND e.start<=?1 AND e.end>?1) OR (e.all_day=0 AND e.start_utc<?3 AND e.end_utc>?2))
             ORDER BY e.all_day DESC,e.start_utc,c.account,c.name,e.remote_id")?;
@@ -147,6 +161,8 @@ pub(crate) fn agenda_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AgendaEvent>
         account: r.get(0)?, calendar: r.get(1)?, calendar_id: r.get(12)?, event: Event {
             remote_id: r.get(2)?, title: r.get(3)?, start: r.get(4)?, end: r.get(5)?,
             start_utc: r.get(6)?, end_utc: r.get(7)?, all_day: r.get(8)?, location: r.get(9)?, join_url: r.get(10)?, html_link: r.get(11)?,
+            // A row that does not parse shows no guests rather than hiding the event.
+            guests: serde_json::from_str(&r.get::<_, String>(13)?).unwrap_or_default(),
         },
     })
 }

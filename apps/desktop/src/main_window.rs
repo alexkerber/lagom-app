@@ -865,15 +865,20 @@ impl MainWindow {
     }
 
     fn compose_kind(&mut self, reply: Option<usize>, kind: ComposeKind, window: &mut Window, cx: &mut Context<Self>) {
-        self.compose_with(reply, kind, None, window, cx);
+        self.compose_with(reply, kind, None, None, window, cx);
     }
 
     /// A new message from a mailto link, never a reopened draft.
     pub(crate) fn compose_mailto(&mut self, link: lagom_core::compose::Mailto, window: &mut Window, cx: &mut Context<Self>) {
-        self.compose_with(None, ComposeKind::Reply, Some(link), window, cx);
+        self.compose_with(None, ComposeKind::Reply, Some(link), None, window, cx);
     }
 
-    fn compose_with(&mut self, reply: Option<usize>, kind: ComposeKind, link: Option<lagom_core::compose::Mailto>, window: &mut Window, cx: &mut Context<Self>) {
+    /// A new message from `account` when it is still there, else as `compose_mailto`.
+    pub(super) fn compose_from(&mut self, account: &str, link: lagom_core::compose::Mailto, window: &mut Window, cx: &mut Context<Self>) {
+        self.compose_with(None, ComposeKind::Reply, Some(link), Some(account), window, cx);
+    }
+
+    fn compose_with(&mut self, reply: Option<usize>, kind: ComposeKind, link: Option<lagom_core::compose::Mailto>, from: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() || self.compose.as_ref().is_some_and(|c| c.read(cx).is_modal()) {
             if link.is_some() { self.notify("Close the open message, then open the link again", cx); }
             return;
@@ -942,7 +947,7 @@ impl MainWindow {
             None => {
                 let m = reply.map(|id| &self.inbox.mail[id]);
                 let account = match &self.live {
-                    Some(live) => m.and_then(|m| live.accounts.iter().find(|a| a.id == m.account)).or_else(|| live.account()).cloned(),
+                    Some(live) => m.map(|m| m.account.as_str()).or(from).and_then(|id| live.accounts.iter().find(|a| a.id == id)).or_else(|| live.account()).cloned(),
                     None => {
                         let accounts = mail::demo_accounts();
                         m.and_then(|m| accounts.iter().find(|a| a.id == m.account)).or_else(|| accounts.first()).cloned()

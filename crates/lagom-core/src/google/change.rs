@@ -54,8 +54,6 @@ struct Details {
     revision: Revision,
     description: Option<String>,
     #[serde(default)]
-    attendees: Vec<Attendee>,
-    #[serde(default)]
     attendees_omitted: bool,
 }
 
@@ -87,9 +85,6 @@ impl Revision {
     }
 }
 
-#[derive(Deserialize)]
-struct Attendee { email: String }
-
 pub async fn fetch_event(account: &Account, calendar: &str, id: &str) -> Result<EventSnapshot> {
     fetch_event_with(BASE, calendar, id,
         |rejected| async move { oauth::access_token(account, rejected.as_deref()).await }).await
@@ -101,9 +96,10 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
     let client = oauth::http(Duration::from_secs(30))?;
     let details: Details = get(&client, url, &mut token).await?;
     let etag = details.revision.checked_etag(id, &details.remote.id, &details.remote.status)?;
-    if details.attendees_omitted { return Err(Error::Network("invalid calendar response")); }
-    Ok(EventSnapshot { event: event(details.remote)?, etag, description: details.description,
-        attendees: details.attendees.into_iter().map(|a| a.email).collect() })
+    // Every attendee, rooms included: a change keeps the list it read.
+    let attendees: Vec<String> = details.remote.attendees.iter().map(|a| a.email.clone()).collect();
+    if details.attendees_omitted || attendees.iter().any(String::is_empty) { return Err(Error::Network("invalid calendar response")); }
+    Ok(EventSnapshot { event: event(details.remote)?, etag, description: details.description, attendees })
 }
 
 pub(super) async fn write_event<F, Fut>(mut token: F, request: impl Fn(&str) -> RequestBuilder) -> Result<Response>

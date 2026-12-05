@@ -4,7 +4,7 @@ use change::{event_url, write_event};
 mod create;
 pub use create::{create_event_checked, create_event, create_with, fetch_created, fetch_created_with, CreatedEvent};
 
-use crate::{account::Account, calendar::{Calendar, Event}, oauth, store::Store, Error, Result};
+use crate::{account::Account, calendar::{Calendar, Event, Guest}, oauth, store::Store, Error, Result};
 use serde::Deserialize;
 use std::{collections::HashSet, future::Future, time::Duration};
 use url::Url;
@@ -75,6 +75,21 @@ struct RemoteEvent {
     hangout_link: Option<String>,
     html_link: Option<String>,
     conference_data: Option<Conference>,
+    #[serde(default)]
+    attendees: Vec<RemoteAttendee>,
+    /// Set when an event has more attendees than maxAttendees; Google then lists only the user.
+    #[serde(default)]
+    attendees_omitted: bool,
+    organizer: Option<RemoteAttendee>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteAttendee {
+    #[serde(default)] email: String,
+    display_name: Option<String>,
+    #[serde(default)] response_status: String,
+    #[serde(default)] organizer: bool,
+    #[serde(default)] resource: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -112,7 +127,8 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
         // shortcut: no RRULE, add when CalDAV lands.
         url.query_pairs_mut().extend_pairs([
             ("singleEvents", "true"), ("showDeleted", "false"), ("maxResults", "50"), ("timeZone", "UTC"),
-            ("fields", "nextPageToken,items(id,status,summary,start,end,location,hangoutLink,htmlLink,conferenceData/entryPoints(entryPointType,uri))"),
+            ("fields", "nextPageToken,items(id,status,summary,start,end,location,hangoutLink,htmlLink,conferenceData/entryPoints(entryPointType,uri),attendees(email,displayName,responseStatus,organizer,resource),attendeesOmitted,organizer(email,displayName))"),
+            ("maxAttendees", "250"),
             ("timeMin", &mail_parser::DateTime::from_timestamp(start).to_rfc3339()),
             ("timeMax", &mail_parser::DateTime::from_timestamp(end).to_rfc3339()),
         ]);
@@ -159,7 +175,8 @@ where T: serde::de::DeserializeOwned, F: FnMut(Option<String>) -> Fut, Fut: Futu
     }
     if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::GONE { return Err(Error::NotFound); }
     if !status.is_success() { return Err(Error::Network("calendar request failed")); }
-    serde_json::from_slice(&oauth::body(response).await?).map_err(|_| Error::Network("invalid calendar response"))
+    // Guest lists make event pages larger than other replies; maxAttendees bounds each listed event.
+    serde_json::from_slice(&oauth::body_limit(response, 4 << 20).await?).map_err(|_| Error::Network("invalid calendar response"))
 }
 
 fn calendar_forbidden(bytes: &[u8]) -> Error {
@@ -194,8 +211,24 @@ fn event(remote: RemoteEvent) -> Result<Event> {
     }
     let join_url = remote.hangout_link.filter(|s| safe_join_url(s)).or_else(|| remote.conference_data.and_then(|c|
         c.entry_points.into_iter().find(|e| e.entry_point_type == "video" && safe_join_url(&e.uri)).map(|e| e.uri)));
+    // Rooms and other resources are not people to show or email. A cut list would be wrong, so it shows as none.
+    // shortcut: events over maxAttendees show no guests; fetch the full event when the panel opens if that matters.
+    let attendees = if remote.attendees_omitted { vec![] } else { remote.attendees };
+    let mut guests: Vec<Guest> = attendees.into_iter().filter(|a| !a.resource && !a.email.is_empty()).map(|a| Guest {
+        email: a.email, name: a.display_name.filter(|s| !s.trim().is_empty()), organizer: a.organizer,
+        // An empty reply stays reserved for an organizer who does not attend.
+        reply: if a.response_status.is_empty() { "needsAction".into() } else { a.response_status },
+    }).collect();
+    // An organizer who does not attend, such as a group calendar, is not among the attendees; it gets no reply.
+    if let Some(organizer) = remote.organizer.filter(|o| !o.email.is_empty() && !guests.is_empty() && !guests.iter().any(|g| g.organizer)) {
+        match guests.iter_mut().find(|g| g.email.eq_ignore_ascii_case(&organizer.email)) {
+            Some(guest) => guest.organizer = true,
+            None => guests.insert(0, Guest { email: organizer.email, name: organizer.display_name.filter(|s| !s.trim().is_empty()),
+                reply: String::new(), organizer: true }),
+        }
+    }
     Ok(Event { remote_id: remote.id, title: remote.summary.filter(|s| !s.is_empty()).unwrap_or_else(|| "Untitled event".into()),
-        start, end, start_utc, end_utc, all_day, location: remote.location, join_url, html_link: remote.html_link.filter(|s| safe_calendar_url(s)) })
+        start, end, start_utc, end_utc, all_day, location: remote.location, join_url, html_link: remote.html_link.filter(|s| safe_calendar_url(s)), guests })
 }
 
 fn event_time(time: EventTime) -> Result<(String, i64, bool)> {
