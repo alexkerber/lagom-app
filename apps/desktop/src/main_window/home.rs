@@ -127,7 +127,7 @@ impl MainWindow {
                 .child(div().flex().mr(px(8.))
                     .child(div().id("home-unread").debug_selector(|| "home-unread".into()).text_color(t.ink).cursor_pointer().hover(|s| s.opacity(0.7))
                         .child(unread).on_click(cx.listener(move |this, _, window, cx| open(this, window, cx))))
-                    .child("."))
+                    .child(div().text_color(t.ink).child(".")))
                 .child(next))
             // One size up from a toolbar button: the page's only call to action.
             .child(button(&t, "Open Inbox", Some(t.accent)).mt(px(28.)).h(px(36.)).px(px(16.)).text_size(px(size::BODY)).on_click(cx.listener(move |this, _, window, cx| open(this, window, cx))))
