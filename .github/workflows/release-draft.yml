@@ -23,4 +23,12 @@ jobs:
           gh release view "$TAG" >/dev/null 2>&1 && exit 0
           # Betas too are full releases: the site links to releases/latest/download/<name>, and
           # GitHub's "latest" skips pre-releases. Publishing the draft is the step that ships.
-          gh release create "$TAG" --draft --verify-tag --title "lagom ${TAG#v}" --generate-notes
+          # release-notes/<version>.md (betas share their version's file) goes above GitHub's list.
+          notes=$(mktemp)
+          # No file (404) means no notes; any other failure stops here, as a rerun skips an existing draft.
+          if ! gh api -H 'Accept: application/vnd.github.raw' \
+              "repos/$GH_REPO/contents/release-notes/$(echo "${TAG#v}" | sed 's/-.*//').md?ref=$TAG" > "$notes" 2> err; then
+            grep -q 'HTTP 404' err || { cat err >&2; exit 1; }
+            : > "$notes"
+          fi
+          gh release create "$TAG" --draft --verify-tag --title "lagom ${TAG#v}" --generate-notes --notes "$(cat "$notes")"
