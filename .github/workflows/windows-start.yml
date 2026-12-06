@@ -85,6 +85,16 @@ jobs:
           $setup = Start-Process $installer -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$env:SHOTS\install.log"
           if ($setup.ExitCode -ne 0) { throw "The installer exited with code $($setup.ExitCode)" }
           scripts/windows-start.ps1 -Exe "$env:LOCALAPPDATA\Programs\lagom\lagom.exe" -Name installed -Out $env:SHOTS
+      - name: TEMPORARY released build on an HTML message
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.30-beta.13 --repo $env:GITHUB_REPOSITORY --pattern lagom-windows-x64-setup.exe --dir target/released
+          $setup = Start-Process (Get-Item target\released\lagom-windows-x64-setup.exe).FullName -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          if ($setup.ExitCode -ne 0) { throw "The installer exited with code $($setup.ExitCode)" }
+          scripts/windows-start.ps1 -Exe "$env:LOCALAPPDATA\Programs\lagom\lagom.exe" -Name released-demo-html -Out $env:SHOTS -Environment @{ LAGOM_DEMO = '1'; LAGOM_SCREEN = 'html'; LAGOM_DEMO_WIDTH = '1000'; LAGOM_DEMO_HEIGHT = '700' }
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() }}
         with:
