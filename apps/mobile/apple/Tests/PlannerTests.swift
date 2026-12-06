@@ -130,6 +130,49 @@ final class PresentationTests: XCTestCase {
                        calendar.date(from: DateComponents(year: 2026, month: 11, day: 9)), "Sunday belongs to the week before")
     }
 
+    func testCalendarSpansLoadTheirDaysAndMoveAsOnDesktop() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Stockholm")!
+        func day(_ year: Int, _ month: Int, _ day: Int) -> Date { calendar.date(from: DateComponents(year: year, month: month, day: day))! }
+        let wednesday = day(2026, 12, 9)
+        XCTAssertEqual(CalendarSpan.day.start(wednesday, calendar: calendar), day(2026, 12, 7), "Day loads its week, for the strip")
+        XCTAssertEqual(CalendarSpan.week.grid(wednesday, calendar: calendar), (7...13).map { day(2026, 12, $0) })
+        // December 2026 starts on a Tuesday: six weeks from Monday 30 November to Sunday 10 January.
+        let month = CalendarSpan.month.grid(wednesday, calendar: calendar)
+        XCTAssertEqual([month.count, month.count / 7], [42, 6])
+        XCTAssertEqual(month.first, day(2026, 11, 30))
+        XCTAssertEqual(month.last, day(2027, 1, 10))
+        XCTAssertEqual(CalendarSpan.month.start(day(2026, 6, 20), calendar: calendar), day(2026, 6, 1), "a month that starts on a Monday starts the grid")
+        // Summer time starts on 29 March 2026: every day is still a local midnight.
+        XCTAssertEqual(CalendarSpan.week.grid(day(2026, 3, 25), calendar: calendar), (23...29).map { day(2026, 3, $0) })
+        XCTAssertTrue(CalendarSpan.month.grid(day(2026, 3, 1), calendar: calendar).allSatisfy { calendar.component(.hour, from: $0) == 0 })
+
+        // In Santiago, Sunday 6 September 2026 starts at 01:00; its week still starts at Monday's midnight.
+        var santiago = Calendar(identifier: .gregorian)
+        santiago.timeZone = TimeZone(identifier: "America/Santiago")!
+        let saturday = santiago.date(from: DateComponents(year: 2026, month: 9, day: 5))!
+        let sunday = santiago.startOfDay(for: santiago.date(byAdding: .day, value: 1, to: saturday)!)
+        XCTAssertEqual(CalendarSpan.week.start(sunday, calendar: santiago), CalendarSpan.week.start(saturday, calendar: santiago))
+
+        XCTAssertEqual(CalendarSpan.day.moved(wednesday, by: -1, calendar: calendar), day(2026, 12, 8))
+        XCTAssertEqual(CalendarSpan.week.moved(wednesday, by: 1, calendar: calendar), day(2026, 12, 16))
+        XCTAssertEqual(CalendarSpan.month.moved(day(2026, 1, 31), by: 1, calendar: calendar), day(2026, 2, 1), "the 1st, never 3 March")
+        XCTAssertEqual(CalendarSpan.month.moved(day(2026, 1, 31), by: -1, calendar: calendar), day(2025, 12, 1))
+    }
+
+    func testMonthCellsShowThreeTitlesAndTheGridOpensNearTheFirstEvent() {
+        func event(_ title: String) -> AgendaItem {
+            AgendaItem(day: "2026-11-10", account: "a", calendar: "c", title: title, startUnix: 0, endUnix: 0, allDay: false, location: nil, joinUrl: nil)
+        }
+        let five = ["A", "B", "C", "D", "E"].map(event)
+        XCTAssertEqual(monthLines(five).lines.map(\.title), ["A", "B", "C"])
+        XCTAssertEqual(monthLines(five).more, 2)
+        XCTAssertEqual(monthLines(Array(five.prefix(3))).more, 0, "three fit without a count")
+        XCTAssertEqual(firstHour([WeekBlock(index: 0, start: 600, end: 660), WeekBlock(index: 1, start: 9 * 60 + 30, end: 600)]), 8)
+        XCTAssertEqual(firstHour([WeekBlock(index: 0, start: 20, end: 60)]), 0)
+        XCTAssertEqual(firstHour([WeekBlock]()), 8, "08:00 without a timed event")
+    }
+
     func testSectionsKeepTheirStoredNames() {
         // `@AppStorage` restores these strings; renaming one would reset the user's last page.
         XCTAssertEqual(AppSection.allCases.map(\.rawValue), ["today", "mail", "calendar", "todo", "settings"])
@@ -183,7 +226,14 @@ final class PresentationTests: XCTestCase {
     override func mailCounts() async throws -> [MailCounts] { counts }
     var mail: [Int64: Int64] = [:]
     override func todoMail(id: Int64) async throws -> Int64? { mail[id] }
-    override func agenda(startDay: String, days: UInt32) async throws -> [AgendaItem] { [] }
+    /// Each agenda load as "first day, day count".
+    var ranges: [String] = []
+    var refuseAgenda = false
+    override func agenda(startDay: String, days: UInt32) async throws -> [AgendaItem] {
+        ranges.append("\(startDay) \(days)")
+        if refuseAgenda { throw MailError.Failed(reason: "database is locked") }
+        return []
+    }
     override func calendarConnected() async throws -> Bool { false }
     /// Google accounts that would be offered calendar and Tasks access.
     var googleAccess: [MailAccount] = []
@@ -231,6 +281,27 @@ extension PresentationTests {
                                             meet: false, location: "Kitchen", alert: .ten, calendar: calendar)
         XCTAssertEqual(placed.location, "Kitchen")
         XCTAssertEqual(placed.reminders, [10])
+    }
+
+    @MainActor func testCalendarLoadsOnlyWhenItsDaysChange() async {
+        let core = PlannerFixtureCore(noHandle: .init())
+        let planner = PlannerModel()
+        planner.core = core
+        let words = DateWords()
+        await planner.show(.week, at: words.day("2030-01-09")!)
+        await planner.show(.day, at: words.day("2030-01-13")!) // the same week
+        await planner.show(.month, at: words.day("2030-01-20")!)
+        await planner.show(.month, at: words.day("2030-01-01")!) // the same month
+        await planner.move(1)
+        XCTAssertEqual(core.ranges, ["2030-01-07 7", "2029-12-31 42", "2030-01-28 42"])
+        XCTAssertEqual(planner.anchor, words.day("2030-02-01"))
+
+        core.refuseAgenda = true
+        await planner.move(1)
+        XCTAssertNotNil(planner.error)
+        core.refuseAgenda = false
+        await planner.show(.month, at: words.day("2030-03-15")!)
+        XCTAssertEqual(core.ranges.suffix(2), ["2030-02-25 42", "2030-02-25 42"], "a failed load is tried again")
     }
 
     @MainActor func testPlannerSavesEventsThroughCoreAndReloadsTheWeek() async {
@@ -423,12 +494,12 @@ extension PresentationTests {
         XCTAssertEqual(planner.deviceAccess, .notAsked)
         XCTAssertTrue(planner.calendarAccess.isEmpty && planner.tasksAccess.isEmpty, "no Google button can work without Google sign-in")
         XCTAssertFalse(planner.calendarConnected)
-        XCTAssertTrue(planner.week.isEmpty && planner.today?.events.isEmpty == true)
+        XCTAssertTrue(planner.range.isEmpty && planner.today?.events.isEmpty == true)
 
         device.answer = .denied
         await planner.allowDeviceCalendar()
         XCTAssertEqual(planner.deviceAccess, .denied)
-        XCTAssertTrue(planner.week.isEmpty && !planner.calendarConnected)
+        XCTAssertTrue(planner.range.isEmpty && !planner.calendarConnected)
         XCTAssertEqual(device.reads, 0, "nothing is read before the user allows it")
         XCTAssertTrue(planner.eventCalendars.isEmpty, "a cached Google calendar takes no new event without Google sign-in")
         XCTAssertEqual(google.eventCalendars.count, 1)
@@ -437,7 +508,7 @@ extension PresentationTests {
         await planner.reload()
         XCTAssertEqual(planner.deviceAccess, .granted)
         XCTAssertTrue(planner.calendarConnected, "an empty day now means a free one")
-        XCTAssertEqual(planner.week.map(\.title), ["Now"])
+        XCTAssertEqual(planner.range.map(\.title), ["Now"])
         XCTAssertEqual(planner.today?.events.map(\.title), ["Dentist"])
 
         let allowed = PlannerModel()

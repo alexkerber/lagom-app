@@ -234,6 +234,16 @@ func weekBlocks(_ events: [AgendaItem], day: Date, calendar: Calendar = .current
     return blocks
 }
 
+/// The hour the grid opens at: an hour before the first timed event shown, or 08:00 without one.
+func firstHour(_ blocks: some Sequence<WeekBlock>) -> Int {
+    blocks.map(\.start).min().map { max(0, Int($0 / 60) - 1) } ?? 8
+}
+
+/// A Month cell, desktop `calendar_month`: the first three events, and how many more there are.
+func monthLines(_ events: [AgendaItem]) -> (lines: [AgendaItem], more: Int) {
+    (Array(events.prefix(3)), max(0, events.count - 3))
+}
+
 /// How far a mail row is dragged picks the move, as on desktop: right past `reach` is Done; left past `reach`
 /// is Later, and past 60 % of the row it is Delete where Delete is allowed. Short of `reach` nothing happens.
 /// A task has no Later: its left swipe acts only at Delete's 60 %, the same reach as in Mail.

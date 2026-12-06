@@ -899,27 +899,15 @@ struct NewEventView: View {
     }
 }
 
-/// The desktop week on iPad; a phone shows one day of it under a week strip, as Spark on the Duo.
+/// Calendar, desktop `week.rs`: Day, Week and Month. Day is one day's hours under its week strip, as Spark on the Duo.
+/// An iPad shows Week and Month as the desktop grids. A phone shows Week as a seven-day list, since seven columns at
+/// 393 pt are 45 pt wide, too narrow for a title; and Month as Apple Calendar's dots over the chosen day's events.
 struct CalendarView: View {
     let planner: PlannerModel
     let model: MailModel
     /// Shows Mail, where "Email guests" opens its new message.
     let openMail: () -> Void
     @Environment(\.horizontalSizeClass) private var width
-
-    var body: some View {
-        // A landscape Pro Max is regular width too; only iPad gets the whole week.
-        WeekGrid(planner: planner, model: model, openMail: openMail, oneDay: !(width == .regular && UIDevice.current.userInterfaceIdiom == .pad))
-    }
-}
-
-/// The desktop week (`week::week_view`): day columns on an hour grid, all-day events above, the now line across.
-private struct WeekGrid: View {
-    let planner: PlannerModel
-    let model: MailModel
-    let openMail: () -> Void
-    let oneDay: Bool
-    @State private var selected = Calendar.current.startOfDay(for: .now)
     @Environment(\.railInset) private var railInset
     private static let hour: CGFloat = 60
     private static let gutter: CGFloat = 48
@@ -929,34 +917,33 @@ private struct WeekGrid: View {
     @State private var newEvent = false
     @State private var demoSheetShown = false
 
+    /// A landscape Pro Max is regular width too; only iPad gets the desktop grids.
+    private var wide: Bool { width == .regular && UIDevice.current.userInterfaceIdiom == .pad }
+
     var body: some View {
-        let week = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: planner.weekStart) }
-        let days = oneDay ? [selected] : week
-        let byDay = Dictionary(grouping: planner.week, by: \.day)
-        let words = DateWords()
-        let today = calendar.startOfDay(for: .now)
+        let byDay = Dictionary(grouping: planner.range, by: \.day)
         VStack(alignment: .leading, spacing: 8) {
             header
-            if oneDay { strip(week) }
+            if planner.span == .day { strip }
             // Without Google sign-in no Google button can work: the device's calendars are offered instead.
             let access = planner.deviceAccess == nil ? planner.calendarAccess + model.accounts.filter(\.googleHostedPassword) : []
-            if !planner.calendarConnected && planner.week.isEmpty, let device = planner.deviceAccess {
+            if !planner.calendarConnected && planner.range.isEmpty, let device = planner.deviceAccess {
                 EmptyState(icon: "calendar", title: device == .denied ? "Calendar access is off." : "Calendar is not connected.",
                            detail: device == .denied ? "Allow calendar access in Settings to see your events here."
                                : "lagom reads the calendars on this device. Nothing leaves it.") {
                     DeviceCalendarButton(planner: planner)
                 }
                 .frame(maxHeight: .infinity)
-            } else if !planner.calendarConnected && planner.week.isEmpty, let account = access.first {
+            } else if !planner.calendarConnected && planner.range.isEmpty, let account = access.first {
                 EmptyState(icon: "calendar", title: "Calendar is not connected.",
                            detail: access.count == 1 ? "Google asks once for access to \(account.email)." : "Google asks once for each account.") {
                     CalendarAccessButtons(planner: planner, model: model, accounts: access)
                 }
                 .frame(maxHeight: .infinity)
-            } else if !planner.calendarConnected && planner.week.isEmpty && planner.calendarGranted {
+            } else if !planner.calendarConnected && planner.range.isEmpty && planner.calendarGranted {
                 EmptyState(icon: "calendar", title: "Calendar not synced yet.", detail: "Your calendar shows here after the next sync.")
                     .frame(maxHeight: .infinity)
-            } else if !planner.calendarConnected && planner.week.isEmpty {
+            } else if !planner.calendarConnected && planner.range.isEmpty {
                 EmptyState(icon: "calendar", title: "Calendar needs a Google account.",
                            detail: "Add a Google account to see your calendar here.")
                     .frame(maxHeight: .infinity)
@@ -966,41 +953,17 @@ private struct WeekGrid: View {
                 }
                 // Beside events an earlier Google sign-in cached.
                 DeviceCalendarButton(planner: planner)
-                if !oneDay {
-                    HStack(spacing: 0) {
-                        Color.clear.frame(width: Self.gutter, height: 1)
-                        ForEach(days, id: \.self) { WeekDayHead(day: $0).frame(maxWidth: .infinity, alignment: .leading) }
-                    }
+                switch planner.span {
+                case .day: hours(days: [planner.anchor], byDay: byDay)
+                case .week: if wide { hours(days: planner.span.grid(planner.anchor), byDay: byDay) } else { weekList(byDay) }
+                case .month: if wide { monthGrid(byDay) } else { monthList(byDay) }
                 }
-                let allDay = days.map { day in (byDay[words.coreDay(day)] ?? []).filter(\.allDay) }
-                if allDay.contains(where: { !$0.isEmpty }) {
-                    let row = HStack(alignment: .top, spacing: 0) {
-                        Text("All day").lagomFont(.small).foregroundStyle(Theme.secondary).frame(width: Self.gutter, alignment: .leading)
-                        ForEach(allDay.indices, id: \.self) { i in
-                            VStack(spacing: 3) {
-                                ForEach(Array(zip(eventKeys(allDay[i]), allDay[i])), id: \.0) { _, event in
-                                    WeekEvent(event: event, accent: accountAccent(model.accounts, event.account), compact: true,
-                                              past: days[i] < today, model: model, openMail: openMail)
-                                }
-                            }
-                            .padding(.horizontal, 2).frame(maxWidth: .infinity, alignment: .top)
-                        }
-                    }
-                    // Many all-day events scroll in a band, as desktop's 150 px strip, so the hours stay visible.
-                    ScrollView { row.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { allDayHeight = $0 } }
-                        .frame(height: min(allDayHeight, 110)).scrollBounceBehavior(.basedOnSize)
-                }
-                grid(days: days, byDay: byDay)
             }
         }
         .pageEdges()
         .background(Theme.background)
-        .task { await planner.reloadWeek() }
-        // A new week opens on today when it holds today, else on its Monday.
-        .onChange(of: planner.weekStart, initial: true) { _, start in
-            selected = calendar.isDate(PlannerModel.monday(.now), inSameDayAs: start) ? calendar.startOfDay(for: .now) : start
-        }
-        .sheet(isPresented: $newEvent) { NewEventView(planner: planner, day: newEventDay(week)).duoRail() }
+        .task { await planner.reloadRange() }
+        .sheet(isPresented: $newEvent) { NewEventView(planner: planner, day: newEventDay).duoRail() }
         .task(id: planner.eventCalendars.isEmpty) {
             guard !planner.eventCalendars.isEmpty, Storage.newEventScreen != nil, !demoSheetShown else { return }
             demoSheetShown = true
@@ -1008,33 +971,37 @@ private struct WeekGrid: View {
             newEvent = true
         }
         .railColumn(top: {
-            if oneDay {
-                VStack(spacing: 8) {
-                    // New event at the top, as New task on To-do and New message in Mail.
-                    if !planner.eventCalendars.isEmpty {
-                        RailButton(title: "New event", icon: "plus", primary: true) { newEvent = true }.padding(.bottom, 8)
-                    }
-                    RailButton(title: "Previous week", icon: "chevron-left") { Task { await planner.showWeek(-1) } }
-                    RailButton(title: "Today", icon: "calendar") { selected = calendar.startOfDay(for: .now); Task { await planner.showWeek(0) } }
-                    RailButton(title: "Next week", icon: "chevron-right") { Task { await planner.showWeek(1) } }
+            VStack(spacing: 8) {
+                // New event at the top, as New task on To-do and New message in Mail.
+                if !planner.eventCalendars.isEmpty {
+                    RailButton(title: "New event", icon: "plus", primary: true) { newEvent = true }.padding(.bottom, 8)
                 }
+                RailButton(title: "Previous \(unit)", icon: "chevron-left") { move(-1) }
+                RailButton(title: "Today", icon: "calendar") { move(0) }
+                RailButton(title: "Next \(unit)", icon: "chevron-right") { move(1) }
             }
         }, bottom: { EmptyView() })
     }
 
-    /// Desktop `new_event_default`: the day shown, or in a week today when it is in the week, else its Monday.
-    private func newEventDay(_ week: [Date]) -> Date {
-        if oneDay { return selected }
-        return week.contains { calendar.isDateInToday($0) } ? .now : planner.weekStart
+    private var unit: String { planner.span.rawValue.lowercased() }
+
+    private func move(_ delta: Int) { Task { await planner.move(delta) } }
+
+    private func open(_ span: CalendarSpan, _ day: Date) { Task { await planner.show(span, at: day) } }
+
+    /// Desktop `new_event_default`: the day shown or chosen; in Week today when it is in the week, else its Monday.
+    private var newEventDay: Date {
+        guard planner.span == .week else { return planner.anchor }
+        return planner.span.grid(planner.anchor).contains { calendar.isDateInToday($0) } ? .now : planner.rangeStart
     }
 
     /// The week as seven tappable days, Spark's strip: the chosen day in the accent circle, today in the accent.
-    private func strip(_ week: [Date]) -> some View {
+    private var strip: some View {
         HStack(spacing: 0) {
-            ForEach(week, id: \.self) { day in
-                let chosen = calendar.isDate(day, inSameDayAs: selected)
+            ForEach(planner.span.grid(planner.anchor), id: \.self) { day in
+                let chosen = calendar.isDate(day, inSameDayAs: planner.anchor)
                 let today = calendar.isDateInToday(day)
-                Button { selected = day } label: {
+                Button { open(.day, day) } label: {
                     VStack(spacing: 4) {
                         Text(day, format: .dateTime.weekday(.narrow)).lagomFont(.small).foregroundStyle(Theme.secondary)
                         Text(day, format: .dateTime.day()).lagomFont(.title).monospacedDigit()
@@ -1053,10 +1020,10 @@ private struct WeekGrid: View {
 
     private var header: some View {
         // The month a week belongs to is its Thursday's, as ISO weeks count.
-        let thursday = calendar.date(byAdding: .day, value: 3, to: planner.weekStart) ?? planner.weekStart
-        let month = oneDay ? selected : thursday
-        let title = DateWords().monthTitle(month)
-        let week = "Week \(Calendar(identifier: .iso8601).component(.weekOfYear, from: thursday))"
+        let thursday = calendar.date(byAdding: .day, value: 3, to: PlannerModel.monday(planner.anchor)) ?? planner.anchor
+        let title = DateWords().monthTitle(planner.span == .week ? thursday : planner.anchor)
+        // Desktop's ISO week after the month, except in Month.
+        let week = planner.span == .month ? nil : "Week \(Calendar(identifier: .iso8601).component(.weekOfYear, from: thursday))"
         func heading(week: String?) -> some View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 PageTitleText(text: title.month)
@@ -1064,33 +1031,75 @@ private struct WeekGrid: View {
                 if let week { Text(week).font(.custom(Theme.Face.label, size: 13, relativeTo: .footnote)).foregroundStyle(Theme.secondary) }
             }
         }
-        return HStack(spacing: 8) {
-            // The desktop's ISO week after the month, where the phone's header has room for it.
-            ViewThatFits(in: .horizontal) { heading(week: week); heading(week: nil) }
-            .lineLimit(1).layoutPriority(1)
-            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            if !(oneDay && railInset > 0) {
-                BarButton(title: "Previous week", icon: "chevron-left") { Task { await planner.showWeek(-1) } }
-                Button { selected = calendar.startOfDay(for: .now); Task { await planner.showWeek(0) } } label: {
-                    Text("Today").lagomFont(.base, .medium).padding(.horizontal, 16).frame(minHeight: 44).contentShape(Capsule())
+        let picker = Picker("Calendar view", selection: Binding(get: { planner.span }, set: { open($0, planner.anchor) })) {
+            ForEach(CalendarSpan.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        func row(picker inline: Bool) -> some View {
+            HStack(spacing: 8) {
+                ViewThatFits(in: .horizontal) { heading(week: week); heading(week: nil) }
+                    .lineLimit(1).layoutPriority(1)
+                    .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                // On the Duo these are in the column.
+                if railInset == 0 {
+                    BarButton(title: "Previous \(unit)", icon: "chevron-left") { move(-1) }
+                    Button { move(0) } label: {
+                        Text("Today").lagomFont(.base, .medium).padding(.horizontal, 16).frame(minHeight: 44).contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Theme.ink).modifier(RailGlass(shape: Capsule())).keyboardShortcut("t", modifiers: [])
+                    BarButton(title: "Next \(unit)", icon: "chevron-right") { move(1) }
                 }
-                .buttonStyle(.plain).foregroundStyle(Theme.ink).modifier(RailGlass(shape: Capsule())).keyboardShortcut("t", modifiers: [])
-                BarButton(title: "Next week", icon: "chevron-right") { Task { await planner.showWeek(1) } }
+                // Desktop's order: the view switch after the period buttons, then the accent New event.
+                if inline { picker.fixedSize() }
+                if railInset == 0 && !planner.eventCalendars.isEmpty {
+                    BarButton(title: "New event", icon: "plus", primary: true) { newEvent = true }.keyboardShortcut("n", modifiers: [])
+                }
             }
-            // The Mac's accent New event after the week buttons; a phone shows only its plus. On the Duo it is in the column.
-            if railInset == 0 && !planner.eventCalendars.isEmpty {
-                BarButton(title: "New event", icon: "plus", primary: true) { newEvent = true }.keyboardShortcut("n", modifiers: [])
+            .frame(minHeight: 44)
+        }
+        // One line where it fits, as desktop; a phone puts the switch under the title.
+        return ViewThatFits(in: .horizontal) {
+            row(picker: true)
+            VStack(spacing: 8) { row(picker: false); picker }
+        }
+    }
+
+    /// Day's one column, or the iPad week: the desktop hour grid with all-day events above.
+    @ViewBuilder private func hours(days: [Date], byDay: [String: [AgendaItem]]) -> some View {
+        let words = DateWords()
+        let today = calendar.startOfDay(for: .now)
+        if days.count > 1 {
+            HStack(spacing: 0) {
+                Color.clear.frame(width: Self.gutter, height: 1)
+                ForEach(days, id: \.self) { WeekDayHead(day: $0).frame(maxWidth: .infinity, alignment: .leading) }
             }
         }
-        .frame(minHeight: 44)
+        let allDay = days.map { day in (byDay[words.coreDay(day)] ?? []).filter(\.allDay) }
+        if allDay.contains(where: { !$0.isEmpty }) {
+            let row = HStack(alignment: .top, spacing: 0) {
+                Text("All day").lagomFont(.small).foregroundStyle(Theme.secondary).frame(width: Self.gutter, alignment: .leading)
+                ForEach(allDay.indices, id: \.self) { i in
+                    VStack(spacing: 3) {
+                        ForEach(Array(zip(eventKeys(allDay[i]), allDay[i])), id: \.0) { _, event in
+                            WeekEvent(event: event, accent: accountAccent(model.accounts, event.account), compact: true,
+                                      past: days[i] < today, model: model, openMail: openMail)
+                        }
+                    }
+                    .padding(.horizontal, 2).frame(maxWidth: .infinity, alignment: .top)
+                }
+            }
+            // Many all-day events scroll in a band, as desktop's 150 px strip, so the hours stay visible.
+            ScrollView { row.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { allDayHeight = $0 } }
+                .frame(height: min(allDayHeight, 110)).scrollBounceBehavior(.basedOnSize)
+        }
+        grid(days: days, byDay: byDay)
     }
 
     private func grid(days: [Date], byDay: [String: [AgendaItem]]) -> some View {
         let words = DateWords()
         let blocks = days.map { weekBlocks(byDay[words.coreDay($0)] ?? [], day: $0, calendar: calendar) }
-        // Opens at the week's first event, or 08:00 on an empty week.
-        let first = blocks.joined().map(\.start).min().map { max(0, Int($0 / 60) - 1) } ?? 8
+        let first = firstHour(blocks.joined())
         return ScrollView {
                 HStack(alignment: .top, spacing: 0) {
                     VStack(spacing: 0) {
@@ -1113,17 +1122,15 @@ private struct WeekGrid: View {
                 .overlay(alignment: .topLeading) { NowLine24(days: days, hour: Self.hour, gutter: Self.gutter).padding(.top, 12) }
         }
         .scrollPosition($position)
-        .task(id: "\(planner.weekStart) \(first) \(oneDay ? selected : planner.weekStart)") { position.scrollTo(y: CGFloat(first) * Self.hour) }
+        .task(id: "\(days.first ?? .now) \(days.count) \(first)") { position.scrollTo(y: CGFloat(first) * Self.hour) }
         .refreshable { await planner.reloadAgenda() }
     }
 
     private func column(day: Date, events: [AgendaItem], blocks: [WeekBlock]) -> some View {
-        let weekend = (calendar.component(.weekday, from: day) + 5) % 7 >= 5
-        let fill = calendar.isDateInToday(day) ? Theme.accent.opacity(0.06) : weekend ? Theme.subtle : Theme.background
         let keys = eventKeys(events)
         return GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                fill
+                dayFill(day)
                 ForEach(0..<24, id: \.self) { hour in
                     Rectangle().fill(Theme.line).frame(height: 1).offset(y: CGFloat(hour) * Self.hour)
                 }
@@ -1139,6 +1146,186 @@ private struct WeekGrid: View {
             }
         }
         .frame(maxWidth: .infinity).frame(height: 24 * Self.hour)
+    }
+
+    /// Desktop `column_fill`: today in a trace of the accent, weekends in the subtle paper.
+    private func dayFill(_ day: Date) -> Color {
+        calendar.isDateInToday(day) ? Theme.accent.opacity(0.06) : (calendar.component(.weekday, from: day) + 5) % 7 >= 5 ? Theme.subtle : Theme.background
+    }
+
+    /// A phone's Week: each day's heading over its events.
+    private func weekList(_ byDay: [String: [AgendaItem]]) -> some View {
+        let words = DateWords()
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                ForEach(planner.span.grid(planner.anchor), id: \.self) { day in
+                    dayEvents(day, byDay[words.coreDay(day)] ?? [])
+                }
+            }
+            .padding(.bottom, 16)
+        }
+        .refreshable { await planner.reloadAgenda() }
+    }
+
+    /// A day's heading, which opens Day, over its events as Today lists them, with the now line in today's.
+    private func dayEvents(_ day: Date, _ events: [AgendaItem]) -> some View {
+        TimelineView(.everyMinute) { context in dayEvents(day, events, now: context.date) }
+    }
+
+    private func dayEvents(_ day: Date, _ events: [AgendaItem], now: Date) -> some View {
+        let today = calendar.isDate(day, inSameDayAs: now)
+        // Before the first timed event still to start, as on Today.
+        let nowIndex = today ? events.firstIndex { !$0.allDay && Date(timeIntervalSince1970: TimeInterval($0.startUnix)) > now } ?? events.count : nil
+        return VStack(alignment: .leading, spacing: 4) {
+            Button { open(.day, day) } label: {
+                HStack(spacing: 6) {
+                    Text(DateWords().dayTitle(DateWords().coreDay(day))).lagomFont(.base, .medium)
+                        .foregroundStyle(today ? Theme.accent : day < calendar.startOfDay(for: now) ? Theme.secondary : Theme.ink)
+                    Icon("chevron-right", size: 14).foregroundStyle(Theme.secondary)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+            .accessibilityHint("Opens the day")
+            .accessibilityAddTraits(.isHeader)
+            if events.isEmpty {
+                Text("Nothing scheduled.").lagomFont(.small).foregroundStyle(Theme.secondary)
+            }
+            ForEach(Array(zip(eventKeys(events), events.indices)), id: \.0) { _, i in
+                if i == nowIndex { NowLine(now: now) }
+                AgendaRow(event: events[i], now: now, model: model, openMail: openMail)
+            }
+            if nowIndex == events.count && !events.isEmpty { NowLine(now: now) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The iPad's Month, desktop `calendar_month`: six weeks from a Monday, up to three titles a day and a count of
+    /// the rest. A day opens Day.
+    private func monthGrid(_ byDay: [String: [AgendaItem]]) -> some View {
+        let days = planner.span.grid(planner.anchor)
+        let words = DateWords()
+        let month = calendar.component(.month, from: planner.anchor)
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ForEach(days.prefix(7), id: \.self) { day in
+                    Text(day, format: .dateTime.weekday(.abbreviated)).lagomFont(.small).foregroundStyle(Theme.secondary)
+                        .padding(6).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .accessibilityHidden(true)
+            ForEach(0..<days.count / 7, id: \.self) { row in
+                HStack(spacing: 0) {
+                    ForEach(days[row * 7..<row * 7 + 7], id: \.self) { day in
+                        monthCell(day, events: byDay[words.coreDay(day)] ?? [], inMonth: calendar.component(.month, from: day) == month)
+                    }
+                }
+                .frame(maxHeight: .infinity)
+            }
+        }
+        .frame(maxHeight: .infinity)
+        .padding(.bottom, 16)
+    }
+
+    private func monthCell(_ day: Date, events: [AgendaItem], inMonth: Bool) -> some View {
+        let today = calendar.isDateInToday(day)
+        let cell = monthLines(events)
+        return Button { open(.day, day) } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                // Desktop `day_number_ink`: other months' days in the quiet ink.
+                Text(day, format: .dateTime.day()).lagomFont(.small, .medium).monospacedDigit()
+                    .foregroundStyle(today ? Theme.accentInk : inMonth ? Theme.ink : Theme.secondary)
+                    .frame(width: 24, height: 24)
+                    .background(today ? Theme.accent : .clear, in: Circle())
+                ForEach(Array(zip(eventKeys(cell.lines), cell.lines)), id: \.0) { _, event in
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 1).fill(accountAccent(model.accounts, event.account) ?? Theme.accent).frame(width: 2, height: 12)
+                        Text(event.title.isEmpty ? "(No title)" : event.title).lagomFont(.small).foregroundStyle(Theme.ink).lineLimit(1)
+                    }
+                }
+                if cell.more > 0 {
+                    Text("+\(cell.more) more").font(.custom(Theme.Face.label, size: 11, relativeTo: .caption)).foregroundStyle(Theme.secondary)
+                }
+            }
+            .padding(4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(dayFill(day))
+            .border(Theme.line, width: 0.5)
+            .clipped()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+        // The titles the cell shows, as a sighted user scans them.
+        .accessibilityValue(events.isEmpty ? "No events"
+            : (cell.lines.map { $0.title.isEmpty ? "(No title)" : $0.title } + (cell.more > 0 ? ["\(cell.more) more"] : [])).joined(separator: ", "))
+        .accessibilityHint("Opens the day")
+    }
+
+    /// A phone's Month, as Apple Calendar: the days with a dot under each busy one, and the chosen day's events below.
+    /// Another day becomes the chosen one; the chosen day again, or its heading, opens Day.
+    private func monthList(_ byDay: [String: [AgendaItem]]) -> some View {
+        let days = planner.span.grid(planner.anchor)
+        let words = DateWords()
+        let month = calendar.component(.month, from: planner.anchor)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                LazyVGrid(columns: columns, spacing: 4) {
+                    // Column indexes, not dates: the first week's days below share those dates, and a repeated id drops that row.
+                    ForEach(days.prefix(7).indices, id: \.self) { column in
+                        Text(days[column], format: .dateTime.weekday(.narrow)).lagomFont(.small).foregroundStyle(Theme.secondary).accessibilityHidden(true)
+                    }
+                    ForEach(days, id: \.self) { day in
+                        let chosen = calendar.isDate(day, inSameDayAs: planner.anchor)
+                        let today = calendar.isDateInToday(day)
+                        let inMonth = calendar.component(.month, from: day) == month
+                        let weekend = (calendar.component(.weekday, from: day) + 5) % 7 >= 5
+                        let busy = !(byDay[words.coreDay(day)] ?? []).isEmpty
+                        Button { open(chosen ? .day : .month, day) } label: {
+                            VStack(spacing: 2) {
+                                Text(day, format: .dateTime.day()).lagomFont(.base).monospacedDigit()
+                                    .foregroundStyle(chosen ? Theme.accentInk : today ? Theme.accent : inMonth && !weekend ? Theme.ink : Theme.secondary)
+                                    .frame(width: 36, height: 36)
+                                    .background(chosen ? Theme.accent : .clear, in: Circle())
+                                    .opacity(inMonth || chosen ? 1 : 0.6)
+                                Circle().fill(busy ? Theme.secondary : .clear).frame(width: 5, height: 5)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                        .accessibilityValue(busy ? "Has events" : "")
+                        .accessibilityHint(chosen ? "Opens the day" : "")
+                        .accessibilityAddTraits(chosen ? [.isSelected, .isButton] : .isButton)
+                    }
+                }
+                Rectangle().fill(Theme.line).frame(height: 1)
+                dayEvents(planner.anchor, byDay[words.coreDay(planner.anchor)] ?? [])
+            }
+            .padding(.bottom, 16)
+        }
+        .refreshable { await planner.reloadAgenda() }
+    }
+}
+
+/// A list line, `EventRow`, that opens the event's details as a block on the grid does.
+private struct AgendaRow: View {
+    let event: AgendaItem
+    let now: Date
+    let model: MailModel
+    let openMail: () -> Void
+    @State private var shown = false
+
+    var body: some View {
+        // The row's own Join link keeps its tap; the rest of the row opens the details.
+        EventRow(event: event, accent: accountAccent(model.accounts, event.account), now: now)
+            .contentShape(Rectangle())
+            .onTapGesture { shown = true }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { shown = true }
+            .popover(isPresented: $shown) { EventDetail(event: event, model: model, openMail: openMail) { shown = false } }
     }
 }
 
@@ -1184,8 +1371,6 @@ private struct WeekEvent: View {
     let model: MailModel
     let openMail: () -> Void
     @State private var shown = false
-    /// "Email guests" recipients; empty hides the button.
-    @State private var recipients: [String] = []
 
     var body: some View {
         let tint = accent ?? Theme.accent
@@ -1211,30 +1396,44 @@ private struct WeekEvent: View {
         .buttonStyle(.plain)
         .accessibilityLabel([event.allDay ? "All day" : nil, title, event.location].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: ", "))
         .accessibilityValue(event.allDay ? "" : (start..<max(start, end)).formatted(.interval.hour().minute()))
-        .popover(isPresented: $shown) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(title).font(.custom(Theme.Face.display, size: TextSize.title.points, relativeTo: .headline))
-                    Text(event.allDay ? "All day" : (start..<max(start, end)).formatted(.interval.weekday().day().month().hour().minute()))
-                        .lagomFont(.small).foregroundStyle(Theme.secondary)
-                    if let location = event.location, !location.isEmpty { Text(location).lagomFont(.base) }
-                    Text(event.calendar).lagomFont(.small).foregroundStyle(Theme.secondary)
-                    if let link = event.joinUrl.flatMap(URL.init(string:)), ["https", "http"].contains(link.scheme?.lowercased() ?? "") {
-                        Link(destination: link) { ButtonLabel(title: "Join meeting", icon: "video") }.buttonStyle(HouseButtonStyle())
-                    }
-                    guests
+        .popover(isPresented: $shown) { EventDetail(event: event, model: model, openMail: openMail) { shown = false } }
+    }
+}
+
+/// An event's details in a popover, the Mac's event panel: time, place, calendar, Join and the guests.
+private struct EventDetail: View {
+    let event: AgendaItem
+    let model: MailModel
+    let openMail: () -> Void
+    let close: () -> Void
+    /// "Email guests" recipients; empty hides the button.
+    @State private var recipients: [String] = []
+
+    var body: some View {
+        let start = Date(timeIntervalSince1970: TimeInterval(event.startUnix))
+        let end = Date(timeIntervalSince1970: TimeInterval(event.endUnix))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(event.title.isEmpty ? "(No title)" : event.title).font(.custom(Theme.Face.display, size: TextSize.title.points, relativeTo: .headline))
+                Text(event.allDay ? "All day" : (start..<max(start, end)).formatted(.interval.weekday().day().month().hour().minute()))
+                    .lagomFont(.small).foregroundStyle(Theme.secondary)
+                if let location = event.location, !location.isEmpty { Text(location).lagomFont(.base) }
+                Text(event.calendar).lagomFont(.small).foregroundStyle(Theme.secondary)
+                if let link = event.joinUrl.flatMap(URL.init(string:)), ["https", "http"].contains(link.scheme?.lowercased() ?? "") {
+                    Link(destination: link) { ButtonLabel(title: "Join meeting", icon: "video") }.buttonStyle(HouseButtonStyle())
                 }
-                .padding(16).frame(minWidth: 280, alignment: .leading)
+                guests
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .presentationCompactAdaptation(.popover)
-            // Again when a sync changes the guests while the details are open.
-            .task(id: event.guests) {
-                // The old list's recipients go at once, so the button never writes to guests no longer shown.
-                recipients = []
-                guard let core = model.core, !event.guests.isEmpty else { return }
-                recipients = (try? await core.emailGuests(event: event)) ?? []
-            }
+            .padding(16).frame(minWidth: 280, alignment: .leading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .presentationCompactAdaptation(.popover)
+        // Again when a sync changes the guests while the details are open.
+        .task(id: event.guests) {
+            // The old list's recipients go at once, so the button never writes to guests no longer shown.
+            recipients = []
+            guard let core = model.core, !event.guests.isEmpty else { return }
+            recipients = (try? await core.emailGuests(event: event)) ?? []
         }
     }
 
@@ -1252,7 +1451,7 @@ private struct WeekEvent: View {
                 }
                 if !recipients.isEmpty {
                     HouseButton(title: "Email guests", icon: "compose") {
-                        shown = false
+                        close()
                         openMail()
                         Task { await model.newMessage(account: event.account, to: recipients, subject: event.title) }
                     }
