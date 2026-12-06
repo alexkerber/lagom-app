@@ -253,6 +253,14 @@ final class MailModel: InboxProgress {
     var inlineRevision = 0
     private var selectionRevision = 0
     var selectedID: Int64?
+    /// The messages of the rows chosen for a batch action; nil while the list is not choosing. Message ids, not row
+    /// ids, so a conversation stays chosen when a new reply changes its row.
+    var chosen: Set<Int64>?
+    func isChosen(_ row: MailRow) -> Bool { chosen.map { !$0.isDisjoint(with: row.messageIds) } ?? false }
+    func toggleChosen(_ row: MailRow) {
+        guard let picked = chosen else { return }
+        chosen = isChosen(row) ? picked.subtracting(row.messageIds) : picked.union(row.messageIds)
+    }
     var message: MailMessage?
     var error: String?
     var notice: String?
@@ -295,10 +303,12 @@ final class MailModel: InboxProgress {
     private var demoHidden: Set<Int64> = []
     // Like the desktop: unknown until the first sync ends.
     private(set) var syncState: SyncState = Storage.demo ? .synced(at: Int64(Date().timeIntervalSince1970)) : .syncing
-    private var actingID: Int64?
+    private var actingIDs: Set<Int64> = []
     private var readingIDs: Set<Int64> = []
+    /// A batch Mark read or unread, until its reload shows the new flags.
+    private var markingRows = false
     private(set) var creatingFolder = false
-    var working: Bool { actingID != nil || !readingIDs.isEmpty || emptyingTrash || creatingFolder }
+    var working: Bool { !actingIDs.isEmpty || !readingIDs.isEmpty || markingRows || emptyingTrash || creatingFolder }
     var hasMore = false
     private var revision = 0
     private var syncAgain = false
@@ -481,6 +491,7 @@ final class MailModel: InboxProgress {
         expandedIDs = []
         hasMore = false
         selectedID = nil
+        chosen = nil
         message = nil
         rows = []
         await reload()
@@ -561,9 +572,19 @@ final class MailModel: InboxProgress {
         for id in row.messageIds { await setRead(id: id, read: row.unread) }
     }
 
-    func setRead(id: Int64, read: Bool) async {
+    /// Mark read or unread for several rows: only the rows whose flag changes, one reload at the end.
+    /// The rows stay chosen, as on desktop, so a second tap turns them back.
+    func setRead(rows picked: [MailRow], read: Bool) async {
+        guard core != nil, !demo, !working else { return }
+        markingRows = true
+        defer { markingRows = false }
+        for id in picked.filter({ $0.unread == read }).flatMap(\.messageIds) { await setRead(id: id, read: read, reload: false) }
+        await reload()
+    }
+
+    func setRead(id: Int64, read: Bool, reload again: Bool = true) async {
         // Demo accounts have no server or password; opening an unread message must not raise a keychain error.
-        guard let core, !demo, actingID != id, !readingIDs.contains(id) else { return }
+        guard let core, !demo, !actingIDs.contains(id), !readingIDs.contains(id) else { return }
         readingIDs.insert(id)
         defer { readingIDs.remove(id) }
         do {
@@ -577,7 +598,7 @@ final class MailModel: InboxProgress {
                 }
             }
         } catch { self.error = error.localizedDescription }
-        await reload()
+        if again { await reload() }
     }
 
     nonisolated func inboxSynced() {
@@ -617,25 +638,42 @@ final class MailModel: InboxProgress {
     }
 
     func act(_ action: MailAction, id: Int64, until: Int64? = nil) async {
+        await act(action, groups: [rows.first { $0.messageIds.contains(id) }?.messageIds ?? [id]], until: until)
+    }
+
+    /// Done, Later, Delete or Move for every chosen row: one notice and one Undo, as on desktop. One core call per
+    /// account, so a refusal in one account keeps the Undo of the others; a folder belongs to one account, so Move
+    /// needs rows of one.
+    func act(_ action: MailAction, rows picked: [MailRow], until: Int64? = nil) async {
+        guard core != nil, !working, !picked.isEmpty else { return }
+        chosen = nil
+        let accounts = Dictionary(grouping: picked, by: \.account).sorted { $0.key < $1.key }
+        await act(action, groups: accounts.map { $0.value.flatMap(\.messageIds) }, until: until)
+    }
+
+    private func act(_ action: MailAction, groups: [[Int64]], until: Int64?) async {
         guard let core, !working else { return }
-        let ids = rows.first { $0.messageIds.contains(id) }?.messageIds ?? [id]
-        actingID = id
-        defer { actingID = nil }
-        do {
-            let changes: [MailChange]
-            if demo {
-                // The row leaves in memory, and Undo brings it back, as the desktop demo does.
-                demoHidden.formUnion(ids)
-                changes = ids.map { MailChange(id: $0, account: "", headerId: "", fromFolder: 0, toFolder: 0, snoozedUntil: nil) }
-            } else { switch action {
-            case .done: changes = try await core.done(ids: ids)
-            case .later: changes = try await core.later(ids: ids, untilUnix: until ?? core.laterChoices()[1].untilUnix)
-            case .delete: changes = try await core.delete(ids: ids)
-            case .move(let folder): changes = try await core.moveToFolder(ids: ids, folderId: folder.id)
-            } }
-            if selectedID == id { selectedID = nil; message = nil; messages = []; expandedIDs = []; remoteImagesIDs = [] }
-            offerUndo(changes, notice: action.notice)
-        } catch { self.error = error.localizedDescription }
+        actingIDs = Set(groups.joined())
+        defer { actingIDs = [] }
+        var changes: [MailChange] = []
+        var moved: Set<Int64> = []
+        for ids in groups {
+            do {
+                if demo {
+                    // The row leaves in memory, and Undo brings it back, as the desktop demo does.
+                    demoHidden.formUnion(ids)
+                    changes += ids.map { MailChange(id: $0, account: "", headerId: "", fromFolder: 0, toFolder: 0, snoozedUntil: nil) }
+                } else { switch action {
+                case .done: changes += try await core.done(ids: ids)
+                case .later: changes += try await core.later(ids: ids, untilUnix: until ?? core.laterChoices()[1].untilUnix)
+                case .delete: changes += try await core.delete(ids: ids)
+                case .move(let folder): changes += try await core.moveToFolder(ids: ids, folderId: folder.id)
+                } }
+                moved.formUnion(ids)
+            } catch { self.error = error.localizedDescription }
+        }
+        if let open = selectedID, moved.contains(open) { selectedID = nil; message = nil; messages = []; expandedIDs = []; remoteImagesIDs = [] }
+        offerUndo(changes, notice: action.notice)
         await reload()
     }
 
@@ -718,10 +756,13 @@ final class MailModel: InboxProgress {
         let changes = undoChanges
         undoChanges = []
         notice = nil
-        actingID = changes[0].id
-        defer { actingID = nil }
+        actingIDs = Set(changes.map(\.id))
+        defer { actingIDs = [] }
         if demo { demoHidden.subtract(changes.map(\.id)); await reload(); return }
-        do { try await core.undo(changes: changes) } catch { self.error = error.localizedDescription }
+        // One call per account, as the action ran: a refusal in one still puts the others back.
+        for (_, group) in Dictionary(grouping: changes, by: \.account).sorted(by: { $0.key < $1.key }) {
+            do { try await core.undo(changes: group) } catch { self.error = error.localizedDescription }
+        }
         await reload()
     }
 
