@@ -126,8 +126,8 @@ struct MailView: View {
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.verticalSizeClass) private var height
     @State private var retrying: SendFailure?
-    /// The message "Move to" asks a folder for, with its account.
-    @State private var moving: (account: String, id: Int64)?
+    /// The message "Move to" asks a folder for, with its account; no id moves the chosen rows.
+    @State private var moving: (account: String, id: Int64?)?
     @State private var newFolder: NewFolderTarget?
     @State private var confirmEmptyTrash = false
     // The filter outlives a visit to another page, as on desktop.
@@ -178,7 +178,7 @@ struct MailView: View {
         }
         // J and K move through the list, as on the Mac; here, so they also work while a pushed message covers the list.
         .background {
-            if model.mailbox != .drafts {
+            if model.mailbox != .drafts && model.chosen == nil {
                 KeyCommand(title: "Next message", key: "j") { step(shownRows, by: 1) }
                 KeyCommand(title: "Previous message", key: "k") { step(shownRows, by: -1) }
             }
@@ -226,10 +226,13 @@ struct MailView: View {
         .task(id: model.rows.count) { await model.openDemoCompose() }
         .confirmationDialog("Move to", isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } }), presenting: moving) { row in
             ForEach(model.moveTargets(account: row.account), id: \.id) { folder in
-                Button(folder.path) { act(.move(folder), id: row.id) }
+                Button(folder.path) { if let id = row.id { act(.move(folder), id: id) } else { actChosen(.move(folder)) } }
             }
             // Desktop's Move to offers "New folder" too; the message then moves there.
-            Button("New folder…") { newFolder = NewFolderTarget(account: row.account, move: row.id) }.disabled(model.working)
+            // shortcut: not for chosen rows, which move to an existing folder only; add it if people ask.
+            if let id = row.id {
+                Button("New folder…") { newFolder = NewFolderTarget(account: row.account, move: id) }.disabled(model.working)
+            }
         }
         .modifier(NewFolderAlert(target: $newFolder, model: model) { folder, id in act(.move(folder), id: id) })
         // Desktop's words: the subtitle asks, the button deletes.
@@ -266,7 +269,19 @@ struct MailView: View {
     }
 
     @ViewBuilder private var railTop: some View {
-        if let id = model.selectedID {
+        if model.chosen != nil {
+            // Choosing rows: their actions take the column, as a message's do.
+            let picked = chosenRows
+            RailGroup {
+                railButton("Later", icon: "later") { actChosen(.later) }.contextMenu { laterTimes { actChosen(.later, until: $0) } }
+                Menu { chosenItems(picked) } label: {
+                    Icon("more", label: "More").frame(width: 48, height: 48).contentShape(Circle())
+                }
+                .menuOrder(.fixed)
+                .foregroundStyle(Theme.ink)
+            }
+            .disabled(model.working || picked.isEmpty)
+        } else if let id = model.selectedID {
             // A message opened from a notification can be outside the loaded page; its own row stands in.
             let row = model.rows.first { $0.id == id || $0.messageIds.contains(id) } ?? model.message?.row
             VStack(spacing: 4) {
@@ -274,7 +289,7 @@ struct MailView: View {
                 railButton("Back", icon: "chevron-left") { model.selectedID = nil }.padding(.bottom, 8)
                 RailGroup {
                 railButton("Reply", icon: "reply") { Task { await model.prepareCompose(id: id, kind: .reply) } }
-                railButton("Later", icon: "later") { act(.later, id: id) }.contextMenu { laterTimes(id: id) }
+                railButton("Later", icon: "later") { act(.later, id: id) }.contextMenu { laterTimes { act(.later, id: id, until: $0) } }
                 if let row {
                     Menu { moreItems(row, id: id) } label: {
                         Icon("more", label: "More").frame(width: 48, height: 48).contentShape(Circle())
@@ -297,7 +312,10 @@ struct MailView: View {
     }
 
     @ViewBuilder private var railBottom: some View {
-        if let id = model.selectedID {
+        if model.chosen != nil {
+            railButton("Done", icon: "done", primary: true) { actChosen(.done) }
+                .disabled(model.working || chosenRows.isEmpty)
+        } else if let id = model.selectedID {
             railButton("Done", icon: "done", primary: true) { act(.done, id: id) }
                 .disabled(model.working)
         }
@@ -309,10 +327,10 @@ struct MailView: View {
         VStack(alignment: .leading, spacing: 8) {
             // A long mailbox name or large text puts the buttons on their own row, so the title never ends in "…".
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 8) { mailboxMenu.fixedSize(); Spacer(minLength: 8); if !searchOpen { headerButtons } }
+                HStack(alignment: .top, spacing: 8) { mailboxMenu.fixedSize(); Spacer(minLength: 8); if !searchOpen || model.chosen != nil { headerButtons } }
                 VStack(alignment: .leading, spacing: 4) {
                     mailboxMenu
-                    if !searchOpen { HStack { Spacer(minLength: 0); headerButtons } }
+                    if !searchOpen || model.chosen != nil { HStack { Spacer(minLength: 0); headerButtons } }
                 }
             }
             if searchOpen {
@@ -345,11 +363,27 @@ struct MailView: View {
     /// iOS 26's minimized `.searchable` draws nothing here: the bar it lives in is hidden for lagom's own header.
     @ViewBuilder private var headerButtons: some View {
         HStack(spacing: 8) {
-            if model.mailbox != .drafts {
-                BarButton(title: "Search", icon: "search") { searching = true; focusOnOpen = true }.keyboardShortcut("f", modifiers: .command)
+            if let chosen = model.chosen {
+                let all = !shownRows.isEmpty && shownRows.allSatisfy { !chosen.isDisjoint(with: $0.messageIds) }
+                textButton(all ? "Deselect all" : "Select all") { model.chosen = all ? [] : Set(shownRows.flatMap(\.messageIds)) }
+                textButton("Cancel") { model.chosen = nil }.keyboardShortcut(.escape, modifiers: [])
+            } else {
+                if model.mailbox != .drafts && !shownRows.isEmpty { textButton("Select") { model.chosen = [] } }
+                if model.mailbox != .drafts {
+                    BarButton(title: "Search", icon: "search") { searching = true; focusOnOpen = true }.keyboardShortcut("f", modifiers: .command)
+                }
+                if railInset == 0 { composeButton }
             }
-            if railInset == 0 { composeButton }
         }
+    }
+
+    /// A word in the title bar's glass, as Back and Search are drawn; for Select and its way out.
+    private func textButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .lagomFont(.base, .medium).lineLimit(1)
+            .padding(.horizontal, 14).frame(minHeight: 44).contentShape(Capsule())
+            .buttonStyle(.plain).foregroundStyle(Theme.ink)
+            .modifier(RailGlass(shape: Capsule()))
     }
 
     private var searchOpen: Bool { model.mailbox != .drafts && (searching || !model.searchText.isEmpty) }
@@ -496,6 +530,7 @@ struct MailView: View {
             .animation(animatesRowChange(from: drawnIDs, to: ids) ? Motion.move(reduceMotion) : nil, value: ids)
             .onChange(of: ids, initial: true) { _, ids in drawnIDs = ids }
             .refreshable { await model.sync() }
+            .safeAreaInset(edge: .bottom) { if model.chosen != nil { selectionBar } }
             .overlay {
                 Group {
                     if unreadOnly && rows.isEmpty && !model.rows.isEmpty {
@@ -522,19 +557,25 @@ struct MailView: View {
     }
 
     private func mailRow(_ row: MailRow, words: DateWords) -> some View {
-        Button { model.selectedID = row.id } label: {
+        // While choosing, a tap chooses the row instead of opening it, and the chosen rows wear the selection colour.
+        Button { if model.chosen != nil { model.toggleChosen(row) } else { model.selectedID = row.id } } label: {
             MailRowView(row: row, accent: accountAccent(model.accounts, row.account),
-                        selected: split && model.selectedID == row.id, words: words)
+                        selected: model.chosen == nil ? split && model.selectedID == row.id : model.isChosen(row), words: words)
         }
         .buttonStyle(.plain)
+        // While choosing, every action is the bar's, for all chosen rows; none acts on one row alone.
         .contextMenu {
-            Button(row.unread ? "Mark read" : "Mark unread") {
-                Task { await model.setRead(row: row) }
-            }.disabled(model.working)
-            Button("Move to…") { moving = (row.account, row.id) }.disabled(model.working)
+            if model.chosen == nil {
+                Button("Select") { model.chosen = Set(row.messageIds) }
+                Button(row.unread ? "Mark read" : "Mark unread") {
+                    Task { await model.setRead(row: row) }
+                }.disabled(model.working)
+                Button("Move to…") { moving = (row.account, row.id) }.disabled(model.working)
+            }
         }
         // How far the row is dragged picks Done, Later or Delete, as on desktop; no small buttons to aim at.
-        .modifier(StageSwipe(canDelete: model.mailbox != .trash, enabled: !model.working) { stage in
+        // No swipe while choosing: a tap chooses, and the bar acts on every chosen row.
+        .modifier(StageSwipe(canDelete: model.mailbox != .trash, enabled: !model.working && model.chosen == nil) { stage in
             switch stage {
             case .done: act(.done, id: row.id)
             case .later: act(.later, id: row.id)
@@ -543,9 +584,11 @@ struct MailView: View {
         })
         // The swipe's moves for VoiceOver, which the drag cannot reach.
         .accessibilityActions {
-            Button("Done") { act(.done, id: row.id) }
-            Button("Later") { act(.later, id: row.id) }
-            if model.mailbox != .trash { Button("Delete") { act(.delete, id: row.id) } }
+            if model.chosen == nil {
+                Button("Done") { act(.done, id: row.id) }
+                Button("Later") { act(.later, id: row.id) }
+                if model.mailbox != .trash { Button("Delete") { act(.delete, id: row.id) } }
+            }
         }
     }
 
@@ -561,6 +604,58 @@ struct MailView: View {
             await model.act(action, id: id, until: until)
             leaving.remove(id)
         }
+    }
+
+    /// The chosen rows the list shows, in its order.
+    private var chosenRows: [MailRow] {
+        model.chosen == nil ? [] : shownRows.filter(model.isChosen)
+    }
+
+    /// Done, Later, Delete or Move for every chosen row: they leave at once, as one row does, and one Undo brings them back.
+    private func actChosen(_ action: MailAction, until: Int64? = nil) {
+        let picked = chosenRows
+        guard !model.working, !picked.isEmpty else { return }
+        acted += 1
+        if let open = model.selectedID, picked.contains(where: { $0.id == open || $0.messageIds.contains(open) }) { model.selectedID = nil }
+        let ids = picked.map(\.id)
+        leaving.formUnion(ids)
+        Task {
+            await model.act(action, rows: picked, until: until)
+            leaving.subtract(ids)
+        }
+    }
+
+    /// The reading toolbar's set for the chosen rows: Later, More and Done filled at the end, with the count between.
+    /// On the Duo the actions sit in the right column and the bar keeps only the count.
+    private var selectionBar: some View {
+        let picked = chosenRows
+        return ViewThatFits(in: .horizontal) {
+            selectionActions(picked, iconOnly: !regular)
+            selectionActions(picked, iconOnly: true)
+        }
+        .padding(.horizontal, 16).frame(minHeight: 56)
+        .background(Theme.background)
+        .overlay(alignment: .top) { Theme.line.frame(height: 1) }
+    }
+
+    private func selectionActions(_ picked: [MailRow], iconOnly: Bool) -> some View {
+        let count = picked.reduce(0) { $0 + $1.messageIds.count }
+        return HStack(spacing: 8) {
+            if railInset == 0 {
+                HouseButton(title: "Later", icon: "later", iconOnly: iconOnly) { actChosen(.later) }
+                    .contextMenu { laterTimes { actChosen(.later, until: $0) } }
+                Menu { chosenItems(picked) } label: { ButtonLabel(title: "More", icon: "more", iconOnly: true) }
+                    .menuStyle(.button).menuOrder(.fixed).buttonStyle(HouseButtonStyle())
+            }
+            // Desktop's words: the messages in the chosen rows, a conversation counting each of its own.
+            Text(count == 0 ? "Select messages" : count == 1 ? "1 message selected" : "\(count) messages selected")
+                .lagomFont(.small).foregroundStyle(Theme.secondary).lineLimit(1)
+                .frame(maxWidth: .infinity)
+            if railInset == 0 {
+                HouseButton(title: "Done", icon: "done", primary: true) { actChosen(.done) }
+            }
+        }
+        .disabled(model.working || picked.isEmpty)
     }
 
     /// Opens the next or previous row; with none open, the first or the last.
@@ -596,6 +691,8 @@ struct MailView: View {
                         actions(message, iconOnly: true)
                     }
                     .padding(.horizontal, 16).frame(minHeight: 56)
+                    // While choosing, the bar's actions are for the chosen rows; the open message's wait, E and L too.
+                    .disabled(model.chosen != nil)
                 }
                 ConversationView(model: model).id(id)
             }
@@ -642,7 +739,7 @@ extension MailView {
             HouseButton(title: "Reply", icon: "reply", iconOnly: iconOnly) { Task { await model.prepareCompose(id: id, kind: .reply) } }
                 .disabled(model.preparingCompose).keyboardShortcut("r", modifiers: [])
             HouseButton(title: "Later", icon: "later", iconOnly: iconOnly) { act(.later, id: id) }
-                .contextMenu { laterTimes(id: id) }.keyboardShortcut("l", modifiers: [])
+                .contextMenu { laterTimes { act(.later, id: id, until: $0) } }.keyboardShortcut("l", modifiers: [])
             Menu { moreItems(message.row, id: id) } label: { ButtonLabel(title: "More", icon: "more", iconOnly: true) }
                 .menuStyle(.button).menuOrder(.fixed).buttonStyle(HouseButtonStyle())
             Spacer(minLength: 0)
@@ -662,13 +759,28 @@ extension MailView {
         }
     }
 
+    /// The More menu for the chosen rows, in the same order as one message's: Move, Delete, Mark read or unread.
+    @ViewBuilder func chosenItems(_ picked: [MailRow]) -> some View {
+        let accounts = Set(picked.map(\.account))
+        // A folder belongs to one account, so Move needs every chosen row in the same one.
+        if accounts.count == 1, let account = accounts.first {
+            Button { moving = (account, nil) } label: { Label("Move", image: "move") }
+        }
+        if model.mailbox != .trash { Button { actChosen(.delete) } label: { Label("Delete", image: "trash") } }
+        // Desktop's rule: any unread row makes it Mark read.
+        let unread = picked.contains(where: \.unread)
+        Button { Task { await model.setRead(rows: picked, read: unread) } } label: {
+            Label(unread ? "Mark read" : "Mark unread", image: unread ? "read" : "unread")
+        }
+    }
+
     /// Later's other times, behind a long press.
-    @ViewBuilder func laterTimes(id: Int64) -> some View {
+    @ViewBuilder func laterTimes(_ pick: @escaping (Int64) -> Void) -> some View {
         // The menu is built ahead of the press, so read the time again when the item fires.
         ForEach(Array((model.core?.laterChoices() ?? []).enumerated()), id: \.offset) { ix, choice in
             Button(choice.label) {
                 let choices = model.core?.laterChoices() ?? []
-                act(.later, id: id, until: choices.indices.contains(ix) ? choices[ix].untilUnix : choice.untilUnix)
+                pick(choices.indices.contains(ix) ? choices[ix].untilUnix : choice.untilUnix)
             }
         }
     }
