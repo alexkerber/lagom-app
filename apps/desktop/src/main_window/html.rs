@@ -358,7 +358,6 @@ impl Web {
                 let _ = view.set_background_color(rgba8(theme.bg));
                 // WebView2 refuses documents over 2 MB: the text part shows, never the last mail's body.
                 self.failed = view.load_html(&doc).is_err();
-                eprintln!("DEBUG load_html failed={} bytes={}", self.failed, doc.len());
                 if self.failed {
                     self.ours.set(false);
                     self.ready = false;
@@ -482,9 +481,7 @@ impl Web {
                 place.set(now);
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 if let Some(view) = &view {
-                    eprintln!("DEBUG place {bounds:?} clip {clip:?} drawable={}", drawable.get());
                     if view.place(bounds, clip, window.scale_factor()).is_err() {
-                        eprintln!("DEBUG place failed");
                         visible.set(false);
                         let _ = view.set_visible(false);
                         place.set(None);
@@ -613,18 +610,16 @@ impl Web {
             })
             .with_initialization_script(format!("const closeModifier = '{}';\n{BRIDGE}\n{}",
                 if cfg!(target_os = "macos") { "metaKey" } else { "ctrlKey" }, include_str!("html/fit.js")))
-            .with_navigation_handler(move |url| { let allow = allow_navigation(&ours, &url); eprintln!("DEBUG nav {} allow={allow}", url.chars().take(80).collect::<String>()); allow })
+            .with_navigation_handler(move |url| allow_navigation(&ours, &url))
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
             .with_download_started_handler(|_, _| false)
-            .with_on_page_load_handler(move |e, url| {
-                eprintln!("DEBUG page load finished={} {}", matches!(e, wry::PageLoadEvent::Finished), url.chars().take(80).collect::<String>());
+            .with_on_page_load_handler(move |e, _| {
                 if matches!(e, wry::PageLoadEvent::Finished) {
                     let _ = load_tx.send(Msg::Loaded);
                 }
             })
             .with_ipc_handler(move |req| {
                 let body = req.body();
-                eprintln!("DEBUG ipc {}", body.chars().take(40).collect::<String>());
                 let msg = match body.split_once(' ') {
                     Some(("open", url)) => Msg::Open(url.to_string()),
                     Some(("hints", state)) => match hint_event(state) { Some(msg) => msg, None => return },
@@ -641,9 +636,7 @@ impl Web {
                 let _ = ipc_tx.send(msg);
             })
             .build_as_child(parent)
-            .inspect_err(|e| eprintln!("DEBUG build failed: {e}"))
             .ok()?;
-        eprintln!("DEBUG built");
         native::View::new(view)
     }
 }
