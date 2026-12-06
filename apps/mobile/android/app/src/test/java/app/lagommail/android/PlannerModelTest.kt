@@ -125,12 +125,81 @@ class PlannerModelTest {
         val core = FakeCore(); val planner = planner(core)
         assertEquals("Sunday belongs to the week before", LocalDate.of(2026, 11, 9), PlannerModel.monday(LocalDate.of(2026, 11, 15)))
         assertEquals(LocalDate.of(2026, 11, 9), PlannerModel.monday(LocalDate.of(2026, 11, 9)))
-        val thisWeek = PlannerModel.monday(LocalDate.now())
-        planner.showWeek(1)
-        assertEquals(thisWeek.plusWeeks(1), planner.weekStart)
+        val today = LocalDate.now()
+        val thisWeek = PlannerModel.monday(today)
+        planner.showCalendar(calendarStep(CalendarView.WEEK, planner.anchor, 1, today))
+        assertEquals(thisWeek.plusWeeks(1), planner.rangeStart)
         assertEquals(thisWeek.plusWeeks(1).toString() to 7u, core.agendaCalls.last())
-        planner.showWeek(-2); planner.showWeek(0)
-        assertEquals(thisWeek, planner.weekStart)
+        planner.showCalendar(calendarStep(CalendarView.WEEK, planner.anchor, -2, today))
+        planner.showCalendar(calendarStep(CalendarView.WEEK, planner.anchor, 0, today))
+        assertEquals(thisWeek, planner.rangeStart)
+        assertEquals(today, planner.anchor)
+        assertNull("steps keep the device's own view", planner.view)
+    }
+
+    @Test fun dayStepsInsideTheWeekWithoutALoadAndMonthLoadsSixWeeks() = runTest(dispatcher) {
+        val core = FakeCore(); val planner = planner(core)
+        val sunday = LocalDate.of(2027, 1, 3)
+        planner.showCalendar(LocalDate.of(2000, 1, 1)) // away from today's week, so the next call must load
+        planner.showCalendar(sunday, CalendarView.DAY)
+        assertEquals(LocalDate.of(2026, 12, 28).toString() to 7u, core.agendaCalls.last())
+        val loads = core.agendaCalls.size
+        planner.showCalendar(sunday.minusDays(3))
+        assertEquals("the strip's own week is already loaded", loads, core.agendaCalls.size)
+        planner.showCalendar(calendarStep(CalendarView.DAY, sunday, 1, sunday))
+        assertEquals("Monday is the next week", LocalDate.of(2027, 1, 4).toString() to 7u, core.agendaCalls.last())
+        planner.showCalendar(planner.anchor, CalendarView.MONTH)
+        assertEquals(LocalDate.of(2026, 12, 28).toString() to 42u, core.agendaCalls.last())
+        assertEquals(CalendarView.MONTH, planner.view)
+        // Month's tap: the day opens on Day, in that day's week.
+        planner.showCalendar(LocalDate.of(2027, 2, 7), CalendarView.DAY)
+        assertEquals(LocalDate.of(2027, 2, 1).toString() to 7u, core.agendaCalls.last())
+    }
+
+    @Test fun anOlderRangesFailureDoesNotCoverTheRangeShown() = runTest(dispatcher) {
+        val core = FakeCore(); val planner = planner(core)
+        val gate = CompletableDeferred<Unit>(); core.agendaGate = gate; core.agendaFailure = "Month failed"
+        val month = async { planner.showCalendar(LocalDate.of(2027, 1, 20), CalendarView.MONTH) }
+        runCurrent()
+        planner.showCalendar(LocalDate.of(2027, 1, 20), CalendarView.DAY)
+        assertEquals(LocalDate.of(2027, 1, 18), planner.loadedStart)
+        gate.complete(Unit); month.await()
+        assertNull(planner.error)
+        assertEquals(LocalDate.of(2027, 1, 18), planner.loadedStart)
+    }
+
+    @Test fun calendarLeftOnTodayFollowsTheNextDayButAPickedDayStays() = runTest(dispatcher) {
+        val core = FakeCore(); val planner = planner(core)
+        val today = planner.anchor
+        planner.followToday(today.plusDays(1))
+        assertEquals(today.plusDays(1), planner.anchor)
+        planner.followToday(today.plusDays(2))
+        assertEquals("still following", today.plusDays(2), planner.anchor)
+        planner.showCalendar(LocalDate.of(2027, 3, 3))
+        planner.followToday(today.plusDays(3))
+        assertEquals(LocalDate.of(2027, 3, 3), planner.anchor)
+    }
+
+    @Test fun rangesAndStepsFollowDesktop() {
+        val jan = LocalDate.of(2027, 1, 20)
+        assertEquals("a week from its Monday", LocalDate.of(2027, 1, 18) to 7, calendarRange(CalendarView.WEEK, jan))
+        assertEquals("Day loads its week for the strip", calendarRange(CalendarView.WEEK, jan), calendarRange(CalendarView.DAY, jan))
+        assertEquals("no choice yet loads the week too", calendarRange(CalendarView.WEEK, jan), calendarRange(null, jan))
+        assertEquals("1 January 2027 is a Friday", LocalDate.of(2026, 12, 28) to 42, calendarRange(CalendarView.MONTH, jan))
+        assertEquals("a month on a Monday starts on it", LocalDate.of(2027, 2, 1) to 42, calendarRange(CalendarView.MONTH, LocalDate.of(2027, 2, 28)))
+        // Six weeks hold every month, also a 31-day month that starts on a Sunday.
+        for (month in 1..12) {
+            val first = LocalDate.of(2026, month, 1)
+            val (start, days) = calendarRange(CalendarView.MONTH, first)
+            assertEquals(java.time.DayOfWeek.MONDAY, start.dayOfWeek)
+            assertTrue(start <= first && start.plusDays(days - 1L) >= first.plusMonths(1).minusDays(1))
+        }
+        val today = LocalDate.of(2026, 12, 6)
+        assertEquals(LocalDate.of(2027, 1, 21), calendarStep(CalendarView.DAY, jan, 1, today))
+        assertEquals(LocalDate.of(2027, 1, 13), calendarStep(CalendarView.WEEK, jan, -1, today))
+        assertEquals("a month lands on its 1st", LocalDate.of(2027, 2, 1), calendarStep(CalendarView.MONTH, LocalDate.of(2027, 1, 31), 1, today))
+        assertEquals(LocalDate.of(2026, 12, 1), calendarStep(CalendarView.MONTH, jan, -1, today))
+        CalendarView.entries.forEach { assertEquals(today, calendarStep(it, jan, 0, today)) }
     }
 
     @Test fun newWeekSelectsTodayWhenContainedOtherwiseItsFirstDay() {

@@ -26,6 +26,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -150,8 +152,8 @@ internal val AppSection.icon: Int get() = when (this) {
 }
 
 /** Small Geist Mono capitals, the site's labels: Today's date and section titles. */
-@Composable internal fun MonoLabel(text: String, modifier: Modifier = Modifier) =
-    Text(text.uppercase(), modifier.semantics { heading(); contentDescription = text }, color = MaterialTheme.colorScheme.onSurfaceVariant,
+@Composable internal fun MonoLabel(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) =
+    Text(text.uppercase(), modifier.semantics { heading(); contentDescription = text }, color = color,
         fontFamily = LabelFace, fontWeight = FontWeight.Medium, fontSize = 13.sp)
 
 /** The desktop's Today top, `today_top`: the date, a greeting, when to look at mail next and the way into the Inbox.
@@ -296,15 +298,16 @@ private fun AgendaItem.webLink(): String? = joinUrl?.takeIf { it.startsWith("htt
     }
 }
 
-/** One schedule line, desktop `agenda_view`: time, a bar, the title, and a meeting link. */
-@Composable private fun EventRow(planner: PlannerModel, event: AgendaItem, now: Long, column: Dp, accent: Color) {
+/** One schedule line, desktop `agenda_view`: time, a bar, the title, and a meeting link. [onClick] shows its details. */
+@Composable private fun EventRow(planner: PlannerModel, event: AgendaItem, now: Long, column: Dp, accent: Color, onClick: (() -> Unit)? = null) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val title = event.title.ifEmpty { "(No title)" }
     val past = !event.allDay && event.endUnix < now
     val start = clock(event.startUnix)
     val end = clock(maxOf(event.startUnix, event.endUnix))
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (onClick == null) Modifier else Modifier.clickable(onClickLabel = "Show details", onClick = onClick))
+        .semantics(mergeDescendants = true) {
         contentDescription = listOfNotNull(if (event.allDay) "All day" else null, title, event.location?.takeIf { it.isNotEmpty() }).joinToString(", ")
         if (!event.allDay) stateDescription = "$start – $end"
     }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -694,9 +697,10 @@ private const val NEW_LIST = Long.MIN_VALUE
     }
 }
 
-/** A week strip over one day on phones; tablets keep the full week, as on iOS. */
+/** Day, Week and Month, as desktop. Phones open on Day (a week strip over one day's hours), tablets on Week, as iOS. */
 @Composable internal fun CalendarScreen(planner: PlannerModel, model: MailModel, grid: Boolean = false) {
-    WeekGrid(planner, model, oneDay = !grid)
+    LaunchedEffect(Unit) { planner.perform { planner.followToday() } }
+    WeekGrid(planner, model, planner.view ?: if (grid) CalendarView.WEEK else CalendarView.DAY, wide = grid)
 }
 
 /** Builds without Google sign-in: "Show your calendar" lets the system ask once. After a refusal only Settings allows it. */
@@ -746,25 +750,31 @@ private val HourHeight = 60.dp
 /** The hour column: 48 dp, or wider when the locale's clock needs it ("12:00 PM" in a large font). */
 private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
 
-/** iPad's week, desktop `week::week_view`: day columns on an hour grid, all-day events above, the now line across. */
-@Composable private fun WeekGrid(planner: PlannerModel, model: MailModel, oneDay: Boolean) {
-    var selected by remember(planner.weekStart) { mutableStateOf(calendarDay(planner.weekStart, LocalDate.now())) }
-    val week = (0L until 7L).map { planner.weekStart.plusDays(it) }
-    val days = if (oneDay) listOf(selected) else week
+/** Desktop `week::week_view`: Day and Week as day columns on an hour grid, all-day events above, the now line across;
+ *  a phone's Week as a seven-day list; Month as six weeks of days. Day keeps the week strip over its one column. */
+@Composable private fun WeekGrid(planner: PlannerModel, model: MailModel, view: CalendarView, wide: Boolean) {
+    val selected = planner.anchor
+    val week = (0L until 7L).map { planner.rangeStart.plusDays(it) }
+    val days = if (view == CalendarView.DAY) listOf(selected) else week
     val byDay = planner.week.groupBy { it.day }
     var shown by remember { mutableStateOf<AgendaItem?>(null) }
     var creating by rememberSaveable { mutableStateOf<LocalDate?>(null) }
+    // Today scrolls a phone's week list back to today even when the week stays.
+    var todayTaps by remember { mutableIntStateOf(0) }
+    // Steps keep the view unchosen, so the device's own still follows a fold or a rotation.
+    fun show(day: LocalDate, next: CalendarView? = planner.view) { planner.perform { planner.showCalendar(day, next) } }
     // 16 dp as Today and To-do, on phones and tablets alike.
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).then(if (creating != null) Modifier.clearAndSetSemantics {} else Modifier)) {
-        WeekHeader(planner, if (oneDay) selected else planner.weekStart.plusDays(3),
+        WeekHeader(view, if (view == CalendarView.WEEK) planner.rangeStart.plusDays(3) else selected, wide,
             newEvent = {
                 planner.eventAnswer = null
-                creating = if (oneDay) selected else calendarDay(planner.weekStart, LocalDate.now())
-            }.takeIf { planner.eventCalendars.isNotEmpty() }) {
-            selected = LocalDate.now()
-            planner.perform { planner.showWeek(0) }
+                // Desktop `new_event_default`: Week's today or first day, else the day in focus.
+                creating = if (view == CalendarView.WEEK) calendarDay(planner.rangeStart, LocalDate.now()) else selected
+            }.takeIf { planner.eventCalendars.isNotEmpty() }, choose = { show(selected, it) }) { step ->
+            if (step == 0L) todayTaps++
+            show(calendarStep(view, selected, step, LocalDate.now()))
         }
-        if (oneDay) WeekStrip(week, selected) { selected = it }
+        if (view == CalendarView.DAY) WeekStrip(week, selected) { show(it) }
         // Without Google sign-in no Google button can work: the device's calendars are offered instead.
         val device = planner.deviceAccess
         val accounts = if (device == null) planner.calendarAccess + model.accounts.filter { it.googleHostedPassword } else emptyList()
@@ -789,33 +799,50 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
             CalendarAccessButtons(planner, model, accounts, Modifier.padding(top = 8.dp))
             // Beside events an earlier Google sign-in cached.
             DeviceCalendarButton(planner, Modifier.padding(top = 8.dp))
-            if (!oneDay) Row(Modifier.padding(top = 8.dp)) {
-                Spacer(Modifier.width(Gutter))
-                days.forEach { WeekDayHead(it, Modifier.weight(1f)) }
-            }
-            val allDay = days.map { day -> byDay[day.toString()].orEmpty().filter { it.allDay } }
-            // Many all-day events scroll in a band, as desktop's strip, so the hours stay visible.
-            if (allDay.any { it.isNotEmpty() }) Row(Modifier.padding(top = 8.dp).heightIn(max = 110.dp).verticalScroll(rememberScrollState())) {
-                Text("All day", Modifier.width(Gutter), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                allDay.forEachIndexed { index, events ->
-                    Column(Modifier.weight(1f).padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        events.forEach { event ->
-                            WeekEvent(event, compact = true, accent = eventAccent(model.accounts, event.account), past = days[index] < LocalDate.now()) { shown = event }
-                        }
-                    }
+            if (view == CalendarView.MONTH) {
+                MonthGrid(planner.rangeStart, selected, byDay, model.accounts, wide, Modifier.weight(1f).padding(top = 8.dp, bottom = 8.dp),
+                    showEvent = { shown = it }) { show(it, CalendarView.DAY) }
+            } else if (view == CalendarView.WEEK && !wide) {
+                Refreshable(planner, { planner.reloadAgenda() }, Modifier.weight(1f).padding(top = 8.dp)) {
+                    WeekAgenda(planner, model, week, byDay, todayTaps) { shown = it }
                 }
-            }
-            Refreshable(planner, { planner.reloadAgenda() }, Modifier.weight(1f).padding(top = 8.dp)) {
-                HourGrid(days, byDay, model.accounts) { shown = it }
-            }
+            } else HourColumns(planner, model, days, byDay, view == CalendarView.WEEK) { shown = it }
         }
     }
     shown?.let { EventDetails(planner, model, it) { shown = null } }
     creating?.let { NewEventScreen(planner, it) { creating = null } }
 }
 
-/** The selected day's month on phones, the week's Thursday on tablets, its ISO week under it, and the week buttons. */
-@Composable private fun WeekHeader(planner: PlannerModel, month: LocalDate, newEvent: (() -> Unit)?, onToday: () -> Unit) {
+/** Day or Week on the hour grid: a week's day heads, the all-day band, then the hours. */
+@Composable private fun ColumnScope.HourColumns(planner: PlannerModel, model: MailModel, days: List<LocalDate>, byDay: Map<String, List<AgendaItem>>,
+    heads: Boolean, show: (AgendaItem) -> Unit) {
+    if (heads) Row(Modifier.padding(top = 8.dp)) {
+        Spacer(Modifier.width(Gutter))
+        days.forEach { WeekDayHead(it, Modifier.weight(1f)) }
+    }
+    val allDay = days.map { day -> byDay[day.toString()].orEmpty().filter { it.allDay } }
+    // Many all-day events scroll in a band, as desktop's strip, so the hours stay visible.
+    if (allDay.any { it.isNotEmpty() }) Row(Modifier.padding(top = 8.dp).heightIn(max = 110.dp).verticalScroll(rememberScrollState())) {
+        Text("All day", Modifier.width(Gutter), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+        allDay.forEachIndexed { index, events ->
+            Column(Modifier.weight(1f).padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                events.forEach { event ->
+                    WeekEvent(event, compact = true, accent = eventAccent(model.accounts, event.account), past = days[index] < LocalDate.now()) { show(event) }
+                }
+            }
+        }
+    }
+    Refreshable(planner, { planner.reloadAgenda() }, Modifier.weight(1f).padding(top = 8.dp)) {
+        HourGrid(days, byDay, model.accounts, show)
+    }
+}
+
+/** Desktop's calendar header: the month (Week's Thursday, so it matches the ISO week) and a quiet year, "Week N" under
+ *  it outside Month, the period buttons and New event. Tablets keep the views in this row; on a phone the buttons fill
+ *  it, so the views take a line of their own under it. */
+@Composable private fun WeekHeader(view: CalendarView, month: LocalDate, wide: Boolean, newEvent: (() -> Unit)?, choose: (CalendarView) -> Unit,
+    step: (Long) -> Unit) {
+    val unit = view.title.lowercase()
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }) {
@@ -826,13 +853,126 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
                 year?.let { Text(it, maxLines = 1, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             // Desktop's "Week N" in mono; under the month, so a phone's month never gives way to it.
-            Text(weekLabel(month), color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = LabelFace, fontSize = TextSize.small, maxLines = 1)
+            if (view != CalendarView.MONTH) Text(weekLabel(month), color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = LabelFace,
+                fontSize = TextSize.small, maxLines = 1)
         }
-        LagomIconButton("Previous week", R.drawable.ic_chevron_left) { planner.perform { planner.showWeek(-1) } }
-        HouseButton("Today", onClick = onToday)
-        LagomIconButton("Next week", R.drawable.ic_chevron_right) { planner.perform { planner.showWeek(1) } }
+        if (wide) ViewPicker(view, choose = choose)
+        LagomIconButton("Previous $unit", R.drawable.ic_chevron_left) { step(-1) }
+        HouseButton("Today") { step(0) }
+        LagomIconButton("Next $unit", R.drawable.ic_chevron_right) { step(1) }
         // The create action as every page's: a plain icon at the bar's end.
         newEvent?.let { LagomIconButton("New event", R.drawable.ic_new_event, onClick = it) }
+    }
+    if (!wide) ViewPicker(view, Modifier.fillMaxWidth().padding(top = 4.dp), choose)
+}
+
+/** Day, Week and Month as Material's segmented buttons, in the house's small radius, hairline and selection fill. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun ViewPicker(view: CalendarView, modifier: Modifier = Modifier, choose: (CalendarView) -> Unit) {
+    val c = lagom
+    val views = CalendarView.entries
+    SingleChoiceSegmentedButtonRow(modifier) {
+        views.forEachIndexed { index, option ->
+            SegmentedButton(option == view, { choose(option) }, SegmentedButtonDefaults.itemShape(index, views.size, RoundedCornerShape(Radius.control)),
+                colors = SegmentedButtonDefaults.colors(activeContainerColor = c.sel, activeContentColor = c.ink, activeBorderColor = c.line,
+                    inactiveContainerColor = c.bg, inactiveContentColor = c.ink2, inactiveBorderColor = c.line),
+                label = { Text(option.title, maxLines = 1) })
+        }
+    }
+}
+
+/** A phone's Week as a seven-day list. At 412 dp seven hour columns get about 47 dp each, too narrow for a title; a
+ *  list keeps each event's time, title and place readable, as Today's schedule. Today's heading is in the accent and
+ *  holds the now line. Entering a week, or Today, scrolls to today when the week has it, else to its Monday; a refresh
+ *  keeps the place. */
+@Composable private fun WeekAgenda(planner: PlannerModel, model: MailModel, days: List<LocalDate>, byDay: Map<String, List<AgendaItem>>,
+    todayTaps: Int, show: (AgendaItem) -> Unit) {
+    val now = nowSeconds()
+    val column = timeColumn()
+    val today = LocalDate.now()
+    val words = DateWords()
+    val state = rememberLazyListState()
+    // Until the week has loaded an empty day may still have events.
+    val loaded = planner.loadedStart == days.first()
+    // Each earlier day is its heading, then its events or one "Nothing scheduled." line.
+    val todayItem = days.indexOf(today).takeIf { it >= 0 }?.let { i -> days.take(i).sumOf { 1 + maxOf(1, byDay[it.toString()].orEmpty().size) } }
+    LaunchedEffect(days.first(), loaded, todayTaps) { if (loaded) state.scrollToItem(todayItem ?: 0) }
+    LazyColumn(Modifier.fillMaxSize(), state) {
+        days.forEach { day ->
+            val events = byDay[day.toString()].orEmpty()
+            item(key = "day-$day") {
+                MonoLabel(words.dayTitle(day.toString()), Modifier.padding(top = 16.dp, bottom = 4.dp),
+                    if (day == today) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (events.isEmpty()) item(key = "free-$day") { Quiet(if (loaded) "Nothing scheduled." else "") }
+            // As Today: the now line before the first timed event still to start.
+            val nowIndex = if (day != today) -1 else events.indexOfFirst { !it.allDay && it.startUnix > now }.let { if (it < 0) events.size else it }
+            // Events have no id: a key from what they are, counted for exact repeats, so a new event moves no other row's key.
+            val seen = mutableMapOf<String, Int>()
+            events.forEachIndexed { index, event ->
+                val id = "${event.account}|${event.calendar}|${event.startUnix}|${event.endUnix}|${event.title}"
+                val repeat = seen.merge(id, 1, Int::plus)
+                item(key = "event-$day-$id-$repeat") {
+                    Column {
+                        if (index == nowIndex) NowLine(now, column)
+                        EventRow(planner, event, now, column, eventAccent(model.accounts, event.account)) { show(event) }
+                        if (index == events.lastIndex && nowIndex == events.size) NowLine(now, column)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Desktop `calendar_month`: six weeks from the Monday on or before the 1st. Weekends on the quiet fill, other months'
+ *  days in quiet ink, today in the accent circle, past days' events receded. Tablets list up to three titles and
+ *  "+N more"; a phone's cell, about 54 dp wide, has a dot for each of up to three and "+N". A tap opens the day. */
+@Composable private fun MonthGrid(start: LocalDate, anchor: LocalDate, byDay: Map<String, List<AgendaItem>>, accounts: List<MailAccount>,
+    wide: Boolean, modifier: Modifier, showEvent: (AgendaItem) -> Unit, open: (LocalDate) -> Unit) {
+    val c = lagom
+    val colors = MaterialTheme.colorScheme
+    val today = LocalDate.now()
+    val small = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+    Column(modifier.fillMaxWidth()) {
+        Row(Modifier.clearAndSetSemantics {}) {
+            (0L until 7L).forEach {
+                Text(localDate(start.plusDays(it), if (wide) "EEE" else "EEEEE"), Modifier.weight(1f).padding(vertical = 6.dp), color = c.ink2,
+                    fontFamily = LabelFace, fontSize = TextSize.small, textAlign = TextAlign.Center, maxLines = 1)
+            }
+        }
+        (0 until 6).forEach { row ->
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                (0 until 7).forEach { col ->
+                    val date = start.plusDays(row * 7L + col)
+                    val events = byDay[date.toString()].orEmpty()
+                    val past = date < today
+                    Column(Modifier.weight(1f).fillMaxHeight().border(0.5.dp, c.line).background(if (col >= 5) c.subtle else c.bg).clipToBounds()
+                        .clickable(onClickLabel = "Open day") { open(date) }
+                        .semantics { contentDescription = listOfNotNull("Today".takeIf { date == today }, localDate(date, "EEEEdMMMM"),
+                            events.size.takeIf { it > 0 }?.let { if (it == 1) "1 event" else "$it events" }).joinToString(", ") }
+                        .padding(3.dp), horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Box(Modifier.size(24.dp).background(if (date == today) colors.primary else Color.Transparent, CircleShape).clearAndSetSemantics {},
+                            contentAlignment = Alignment.Center) {
+                            Text(date.dayOfMonth.toString(), style = small, color = when {
+                                date == today -> colors.onPrimary
+                                date.month == anchor.month -> c.ink
+                                else -> c.ink2
+                            })
+                        }
+                        val more = events.size - 3
+                        if (wide) {
+                            events.take(3).forEach { event -> WeekEvent(event, compact = true, accent = eventAccent(accounts, event.account), past = past) { showEvent(event) } }
+                            if (more > 0) Text("+$more more", Modifier.clearAndSetSemantics {}, color = c.ink2, fontFamily = LabelFace, fontSize = TextSize.small, maxLines = 1)
+                        } else if (events.isNotEmpty()) Row(Modifier.graphicsLayer { alpha = if (past) 0.55f else 1f }.clearAndSetSemantics {},
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            events.take(3).forEach { Box(Modifier.size(6.dp).background(eventAccent(accounts, it.account), CircleShape)) }
+                            if (more > 0) Text("+$more", color = c.ink2, style = small, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
