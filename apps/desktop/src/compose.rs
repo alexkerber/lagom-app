@@ -769,10 +769,13 @@ impl Compose {
                     )
                     .child(sheet_title(if self.reply.is_some() { "Reply" } else { "New message" })),
             )
+            // The fields, body and quote scroll between the fixed header and footer, so a short window clips neither.
+            .child(div().id("compose-scroll").flex_1().min_h(px(0.)).flex().flex_col().overflow_y_scroll()
             .child(
                 div()
                     .flex()
                     .flex_col()
+                    .flex_shrink_0()
                     .px(px(24.))
                     .child(field("From").child(self.from.clone()))
                     .child(field("To").child(self.address_field(0, window, cx)).when(!self.show_cc, |d| {
@@ -786,14 +789,15 @@ impl Compose {
                     .child(field("Subject").child(grow(&self.subject).font_weight(FontWeight::SEMIBOLD))),
             )
             .when(self.forward_source.is_some() || !self.attachments.is_empty(), |d| d.child(
-                div().px(px(16.)).py(px(6.)).text_size(px(size::SMALL)).child(
+                div().flex_shrink_0().px(px(16.)).py(px(6.)).text_size(px(size::SMALL)).child(
                     if self.forward_source.is_some() { "Loading attachments…".to_string() }
                     else { self.attachments.iter().map(|a| a.filename.as_str()).collect::<Vec<_>>().join(", ") }
                 )))
             .child(
                 div()
                     .flex_1()
-                    .min_h(px(0.))
+                    // Four lines stay open to write in; past that the sheet scrolls.
+                    .min_h(px(120.))
                     .px(px(24.))
                     .py(px(20.))
                     .text_size(px(size::BODY))
@@ -801,7 +805,7 @@ impl Compose {
                     .child(self.body.clone()),
             )
             .when(self.quoted.is_some(), |d| d.child(self.quote_row(cx)))
-            .when(self.quote_open, |d| d.children(self.quote_preview()))
+            .when(self.quote_open, |d| d.children(self.quote_preview())))
             .child(
                 div()
                     .h(px(64.))
