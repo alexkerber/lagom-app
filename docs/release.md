@@ -289,6 +289,11 @@ or a write token:
 `scripts/package-windows.ps1 [version]` builds and packs in one go. `-BuildOnly` stops at
 `target\release\lagom.exe`. `-PackageOnly` packs that exe and runs no cargo. Not verified: a tag run.
 
+`.github/workflows/windows-start.yml` starts the release `lagom.exe` on pull requests that change the
+desktop app: a first start, the demo, an HTML message and the installed copy
+(`scripts/windows-start.ps1`). Run it by hand with `release` set to a tag to start that release's
+installer. It has no secrets.
+
 | Secret                                                                              | Content                                                                            |
 | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `WINDOWS_CERTIFICATE`                                                               | Base64 of the code signing .pfx. A secret of the `release` environment.            |
