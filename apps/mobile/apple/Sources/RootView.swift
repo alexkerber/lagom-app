@@ -78,7 +78,8 @@ struct RootView: View {
                             self.page(page)
                                 .background(Theme.background.ignoresSafeArea())
                                 // A message reads full height; its back button returns to the list and the bar.
-                                .toolbar(page == .mail && model.selectedID != nil ? .hidden : .visible, for: .tabBar)
+                                // Choosing rows puts their actions where the bar was, as an open message does.
+                                .toolbar(page == .mail && (model.selectedID != nil || model.chosen != nil) ? .hidden : .visible, for: .tabBar)
                         } label: {
                             Label { Text(page.title) } icon: { Image(uiImage: tabIcon(page.icon)) }
                         }
