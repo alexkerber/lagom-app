@@ -199,6 +199,8 @@ Defaults in the code until the maintainer decides (Figma "Lagom · Folders", fra
   - [x] Owner decision: sheets (Compose, New event) drop their shadow and keep the hairline border.
   - [x] Owner decision: the Android tablet sidebar and rail dim while a full-screen form or Compose is open.
   - [x] Owner decision: Today keeps New task as plain text in the header, without a plus.
+  - [ ] Desktop sheets: in `scripts/shots.sh` captures the week grid shows faintly through New event and Compose, before and after the shadow change. Not verified on screen; the arrival fade may stop short of full opacity in an off-screen window.
+  - [ ] Android tablet: before/after screenshots of the dimmed sidebar missing; compile and unit tests only.
   - [ ] Desktop compose at a 600 pt window: before/after screenshots missing (the capture failed while the screen was locked); a GPUI test covers it.
 - [x] Mail list: day headings ("Today", "Yesterday", then the date) between rows on desktop.
   - Verified: GPUI tests (headings at day changes, j/k land on mail rows) and demo screenshots on macOS. Not verified: Windows and Linux by hand, live mail.
