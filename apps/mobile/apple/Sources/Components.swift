@@ -339,7 +339,8 @@ struct SheetScaffold<Content: View, Footer: View>: View {
         if railInset == 0 {
             NavigationStack {
                 VStack(spacing: 0) {
-                    content
+                    // The last row of a scrolling sheet stops clear of the bottom edge and its rounded corners.
+                    content.contentMargins(.bottom, 16, for: .scrollContent)
                     if Footer.self != EmptyView.self { footerBar }
                 }
                 .foregroundStyle(Theme.ink)
@@ -419,6 +420,30 @@ struct FieldRow<Content: View>: View {
         }
         .frame(minHeight: 50)
         .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
+    }
+}
+
+/// A FieldRow's choice: a Menu around a Picker, as Compose's From, so the value lines up with the text fields.
+/// A bare menu-style Picker adds its own leading inset.
+struct MenuPicker<Value: Hashable, Options: View>: View {
+    let title: String
+    let value: String
+    @Binding var selection: Value
+    @ViewBuilder var options: Options
+
+    var body: some View {
+        Menu {
+            Picker(title, selection: $selection) { options }
+        } label: {
+            HStack(spacing: 4) {
+                Text(value).lineLimit(1)
+                Icon("chevron", size: 14).foregroundStyle(Theme.secondary)
+            }
+            .foregroundStyle(Theme.ink)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
     }
 }
 

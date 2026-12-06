@@ -189,13 +189,14 @@ fn open_main_window(demo: bool, cx: &mut App) -> anyhow::Result<gpui::WindowHand
         return Ok(handle);
     }
     // Demo captures can exercise narrow layouts without reading saved window preferences.
-    let width = if demo {
-        std::env::var("LAGOM_DEMO_WIDTH").ok().and_then(|v| v.parse::<f32>().ok())
-            .filter(|v| v.is_finite()).unwrap_or(1440.).max(main_window::MIN_WINDOW.0)
-    } else { 1440. };
+    let demo_size = |key: &str, default: f32, min: f32| if demo {
+        std::env::var(key).ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(default).max(min)
+    } else { default };
+    let width = demo_size("LAGOM_DEMO_WIDTH", 1440., main_window::MIN_WINDOW.0);
+    let height = demo_size("LAGOM_DEMO_HEIGHT", 900., main_window::MIN_WINDOW.1);
     let saved = if demo { None } else { main_window::saved_window(cx) };
     let display_id = saved.map(|(_, display)| display);
-    let bounds = saved.map_or_else(|| WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(900.)), cx)), |(bounds, _)| bounds);
+    let bounds = saved.map_or_else(|| WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx)), |(bounds, _)| bounds);
     cx.open_window(
         WindowOptions {
             window_bounds: Some(bounds),

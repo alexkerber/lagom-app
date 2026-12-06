@@ -480,6 +480,8 @@ struct Layout {
     /// Window position of the text's top left, scroll applied.
     origin: Point<Pixels>,
     height: Pixels,
+    /// How far a multi-line field scrolls before its last line shows.
+    scroll_max: Pixels,
     /// How the shown text maps to the source.
     swaps: Rc<[Swap]>,
 }
@@ -905,9 +907,12 @@ impl TextInput {
 
     fn on_scroll(&mut self, e: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(l) = &self.layout else { return };
-        self.scroll -= e.delta.pixel_delta(l.line_height).y;
-        // Prepaint clamps it to the content.
+        let next = (self.scroll - e.delta.pixel_delta(l.line_height).y).clamp(px(0.), l.scroll_max);
+        // At its end the wheel goes on to what holds the field, such as a scrolling compose sheet.
+        if next == self.scroll { return; }
+        self.scroll = next;
         self.autoscroll = false;
+        cx.stop_propagation();
         cx.notify();
     }
 }
@@ -1273,7 +1278,7 @@ impl Element for TextElement {
             }
             start = end + 1;
         }
-        let mut layout = Layout { lines, starts, tops, heights, line_height, origin: bounds.origin, height, swaps: shown.swaps.clone() };
+        let mut layout = Layout { lines, starts, tops, heights, line_height, origin: bounds.origin, height, scroll_max: px(0.), swaps: shown.swaps.clone() };
 
         // Keep the caret in view: sideways for one line, up and down for many.
         let sel = input.buffer.selection();
@@ -1284,7 +1289,8 @@ impl Element for TextElement {
             if input.autoscroll {
                 scroll = scroll.min(caret.y).max(caret.y + caret_h - bounds.size.height);
             }
-            scroll = scroll.clamp(px(0.), (height - bounds.size.height).max(px(0.)));
+            layout.scroll_max = (height - bounds.size.height).max(px(0.));
+            scroll = scroll.clamp(px(0.), layout.scroll_max);
             layout.origin.y -= scroll;
         } else {
             let room = bounds.size.width - px(CARET_WIDTH);
@@ -1355,6 +1361,7 @@ impl Element for TextElement {
             line_height: px(0.),
             origin: bounds.origin,
             height: px(0.),
+            scroll_max: px(0.),
             swaps: Rc::from([]),
         };
         let layout = std::mem::replace(&mut state.layout, empty);

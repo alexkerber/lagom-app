@@ -726,10 +726,9 @@ struct NewTaskView: View {
                 }
                 if planner.lists.count > 1 {
                     FieldRow(label: "List") {
-                        Picker("List", selection: $list) {
+                        MenuPicker(title: "List", value: planner.lists.first { $0.id == list }?.name ?? "", selection: $list) {
                             ForEach(planner.lists, id: \.id) { Text($0.name).tag(Optional($0.id)) }
                         }
-                        .labelsHidden().tint(Theme.ink)
                     }
                 }
                 FieldRow(label: "Due") {
@@ -803,21 +802,9 @@ struct NewEventView: View {
                     toggle("All day", icon: "sun", $allDay)
                     // Alert and Location after All day, in the Mac's order.
                     FieldRow(label: "Alert", labelWidth: 84) {
-                        // A Menu label, as Compose's From, so the value lines up with the text fields.
-                        Menu {
-                            Picker("Alert", selection: $alert) {
-                                ForEach(EventAlert.allCases, id: \.self) { Text($0.title).tag($0) }
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(alert.title).lineLimit(1)
-                                Icon("chevron", size: 14).foregroundStyle(Theme.secondary)
-                            }
-                            .foregroundStyle(Theme.ink)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                        MenuPicker(title: "Alert", value: alert.title, selection: $alert) {
+                            ForEach(EventAlert.allCases, id: \.self) { Text($0.title).tag($0) }
                         }
-                        .accessibilityLabel("Alert")
-                        .accessibilityValue(alert.title)
                     }
                     FieldRow(label: "Location", labelWidth: 84) {
                         TextField("Location (optional)", text: $location).textContentType(.fullStreetAddress).accessibilityLabel("Location")
@@ -826,11 +813,11 @@ struct NewEventView: View {
                     let current = target
                     if calendars.count > 1 || current == nil {
                         FieldRow(label: "Calendar", labelWidth: 84) {
-                            Picker("Calendar", selection: Binding(get: { current }, set: { choice = $0 })) {
+                            MenuPicker(title: "Calendar", value: current?.label ?? "Choose a calendar",
+                                       selection: Binding(get: { current }, set: { choice = $0 })) {
                                 if current == nil { Text("Choose a calendar").tag(EventCalendar?.none) }
                                 ForEach(calendars, id: \.self) { Text($0.label).tag(Optional($0)) }
                             }
-                            .labelsHidden().tint(Theme.ink)
                         }
                     } else if let only = calendars.first {
                         FieldRow(label: "Calendar", labelWidth: 84) { Text(only.label).foregroundStyle(Theme.secondary).lineLimit(1) }
