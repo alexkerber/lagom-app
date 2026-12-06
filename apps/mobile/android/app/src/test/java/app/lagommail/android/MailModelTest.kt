@@ -1321,7 +1321,14 @@ internal class FakeCore : LagomCoreInterface {
     }
     override suspend fun addTodoList(name: String): TodoList =
         TodoList((todoLists.maxOf { it.id }) + 1, name, false).also { todoLists += it }
-    override suspend fun agenda(startDay: String, days: UInt): List<AgendaItem> { agendaCalls += startDay to days; return events }
+    /** Holds the next agenda call until completed; [agendaFailure] then throws it. */
+    var agendaGate: CompletableDeferred<Unit>? = null
+    var agendaFailure: String? = null
+    override suspend fun agenda(startDay: String, days: UInt): List<AgendaItem> {
+        agendaCalls += startDay to days
+        agendaGate?.let { gate -> agendaGate = null; gate.await(); agendaFailure?.let { error(it) } }
+        return events
+    }
     override suspend fun calendarConnected(): Boolean = connected
     var calendarAccess: List<MailAccount> = emptyList()
     override suspend fun calendarAccessNeeded(): List<MailAccount> = calendarAccess

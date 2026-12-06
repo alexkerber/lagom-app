@@ -33,7 +33,13 @@ Local source changes:
   Core Text (seen with an emoji in a clamped mail preview). Headless tests
   use a no-op text system and cannot reach that slice.
 
-Both keep the Linux release binary in its 30 MB budget
+- `src/platform/windows/directx_renderer.rs`: the DirectComposition target sits
+  behind the window's child windows (`CreateTargetForHwnd(hwnd, false)`).
+  Upstream puts it on top, so GPUI's frame covered Lagom's WebView2 child and
+  HTML mail showed an empty body. `.github/workflows/windows-start.yml` checks
+  on a Windows runner that the demo newsletter is on screen.
+
+The `image` and `oo7` changes keep the Linux release binary in its 30 MB budget
 (`docs/performance.md`).
 
 The desktop regressions dispatch Close Window, assert no quit request, and

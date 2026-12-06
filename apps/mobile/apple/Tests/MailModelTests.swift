@@ -490,6 +490,25 @@ extension MailModelTests {
         if failRead { throw MailError.Failed(reason: "flag refused") }
         mail[mail.firstIndex { $0.id == id }!].unread = !read
     }
+    var doneCalls: [[Int64]] = []
+    var refuseAccount: String?
+    var archived: [MailRow] = []
+    var undone: [MailChange] = []
+    override func done(ids: [Int64]) async throws -> [MailChange] {
+        doneCalls.append(ids)
+        let rows = mail.filter { !Set(ids).isDisjoint(with: $0.messageIds) }
+        if rows.contains(where: { $0.account == refuseAccount }) { throw MailError.Failed(reason: "login refused") }
+        archived += rows
+        mail.removeAll { rows.map(\.id).contains($0.id) }
+        return ids.map { id in MailChange(id: id, account: rows.first { $0.messageIds.contains(id) }!.account, headerId: "<\(id)>",
+                                          fromFolder: 1, toFolder: 2, snoozedUntil: nil) }
+    }
+    override func undo(changes: [MailChange]) async throws {
+        undone += changes
+        let back = archived.filter { !Set(changes.map(\.id)).isDisjoint(with: $0.messageIds) }
+        archived.removeAll { back.map(\.id).contains($0.id) }
+        mail = (mail + back).sorted { $0.id < $1.id }
+    }
     var unsubscribed: [Int64] = []
     override func unsubscribe(messageId: Int64) async throws {
         if messageId == 2 { throw MailError.Failed(reason: "the list could not be reached") }
@@ -968,5 +987,74 @@ extension MailModelTests {
         XCTAssertTrue(model.messages.isEmpty)
         XCTAssertTrue(model.expandedIDs.isEmpty)
         XCTAssertTrue(model.remoteImagesIDs.isEmpty)
+    }
+}
+
+extension MailModelTests {
+    @MainActor func testChosenRowsActPerAccountWithOneUndo() async {
+        let core = DailyFixtureCore(noHandle: .init())
+        // A conversation row carries a second message; the batch moves both.
+        core.mail[2].messageIds = [3, 206]
+        core.mail[2].messageCount = 2
+        let model = MailModel(); model.core = core
+        await model.reload()
+        model.selectedID = 2
+        model.chosen = []
+        for row in model.rows.prefix(3) { model.toggleChosen(row) }
+        XCTAssertEqual(model.chosen, [1, 2, 3, 206])
+        let picked = model.rows.filter(model.isChosen)
+        XCTAssertEqual(picked.map(\.id), [1, 2, 3])
+        await model.act(.done, rows: picked)
+        // One call per account, accounts in a fixed order.
+        XCTAssertEqual(core.doneCalls, [[2, 3, 206], [1]])
+        XCTAssertNil(model.chosen)
+        XCTAssertNil(model.selectedID)
+        XCTAssertEqual(model.notice, "Moved to Done")
+        XCTAssertEqual(model.undoChanges.map(\.id), [2, 3, 206, 1])
+        XCTAssertFalse(model.rows.contains { [1, 2, 3].contains($0.id) })
+        await model.undoAction()
+        // Undo runs per account too.
+        XCTAssertEqual(core.undone.map(\.id), [2, 3, 206, 1])
+        XCTAssertEqual(core.undone.map(\.account), ["fixture", "fixture", "fixture", "second"])
+        XCTAssertEqual(Array(model.rows.prefix(3).map(\.id)), [1, 2, 3])
+        XCTAssertNil(model.notice)
+        XCTAssertFalse(model.working)
+        // Nothing chosen does nothing.
+        await model.act(.done, rows: [])
+        XCTAssertEqual(core.doneCalls.count, 2)
+    }
+
+    @MainActor func testOneRefusedAccountKeepsTheOthersUndo() async {
+        let core = DailyFixtureCore(noHandle: .init())
+        core.refuseAccount = "second"
+        let model = MailModel(); model.core = core
+        await model.reload()
+        model.chosen = [1, 2]
+        await model.act(.done, rows: model.rows.filter(model.isChosen))
+        XCTAssertEqual(core.doneCalls, [[2], [1]])
+        XCTAssertEqual(model.undoChanges.map(\.id), [2])
+        XCTAssertTrue(model.error?.contains("login refused") == true)
+        XCTAssertEqual(model.rows.first?.id, 1)
+        XCTAssertFalse(model.working)
+    }
+
+    @MainActor func testChosenRowsMarkReadOnlyWhatChangesAndStayChosen() async {
+        let core = DailyFixtureCore(noHandle: .init())
+        core.mail[0].unread = true
+        core.mail[2].unread = true
+        let model = MailModel(); model.core = core
+        await model.reload()
+        model.chosen = [1, 2, 3]
+        var picked: [MailRow] { model.rows.filter(model.isChosen) }
+        await model.setRead(rows: picked, read: true)
+        XCTAssertEqual(core.flags.map(\.0), [1, 3])
+        XCTAssertFalse(picked.contains(where: \.unread))
+        XCTAssertEqual(model.chosen, [1, 2, 3])
+        await model.setRead(rows: picked, read: false)
+        XCTAssertEqual(core.flags.map(\.0), [1, 3, 1, 2, 3])
+        XCTAssertTrue(picked.allSatisfy(\.unread))
+        XCTAssertFalse(model.working)
+        await model.changeScope()
+        XCTAssertNil(model.chosen)
     }
 }

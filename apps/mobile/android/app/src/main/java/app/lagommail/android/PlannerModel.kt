@@ -81,9 +81,13 @@ internal class PlannerModel : ViewModel() {
     var calendarGranted by mutableStateOf(false); private set
     /** Google accounts with Calendar but without Google Tasks: To-do offers Tasks again. */
     var tasksAccess by mutableStateOf<List<MailAccount>>(emptyList()); private set
-    /** Calendar's week: its Monday and that week's events. */
-    // shortcut: a time zone change keeps the old Monday until Today is tapped, as on iOS.
-    var weekStart by mutableStateOf(monday(LocalDate.now())); private set
+    /** Calendar's day in focus, as desktop's `anchor`. */
+    // shortcut: a time zone change keeps the old day until Today is tapped, as on iOS.
+    var anchor by mutableStateOf(LocalDate.now()); private set
+    /** The view chosen in Calendar's bar; null keeps the device's own (Day on phones, Week on tablets). */
+    var view by mutableStateOf<CalendarView?>(null); private set
+    /** The first day Calendar loads, and the events from it on: the anchor's week, or Month's six weeks. */
+    var rangeStart by mutableStateOf(monday(LocalDate.now())); private set
     var week by mutableStateOf<List<AgendaItem>>(emptyList()); private set
     var error by mutableStateOf<String?>(null)
     /** Calendars New event can write to; empty hides New event. A demo store gets the Mac's demo calendar. */
@@ -197,15 +201,35 @@ internal class PlannerModel : ViewModel() {
     suspend fun reloadWeek() {
         val core = core ?: return
         val request = ++weekRevision
-        val start = weekStart
-        guard { withDevice(core.agenda(start.toString(), 7u), start, 7).let { if (request == weekRevision) week = it } }
+        val (start, days) = calendarRange(view, anchor)
+        // Only the newest request lands, its failure too: an older range's error must not cover the one shown.
+        try {
+            val items = withDevice(core.agenda(start.toString(), days.toUInt()), start, days)
+            if (request == weekRevision) { week = items; loadedStart = start }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { if (request == weekRevision) error = e.mailMessage() }
     }
 
-    /** Moves the week by `weeks`; 0 goes back to this week. */
-    suspend fun showWeek(weeks: Long) {
-        weekStart = if (weeks == 0L) monday(LocalDate.now()) else weekStart.plusWeeks(weeks)
+    /** The first day of the range whose events have loaded; until it is [rangeStart] an empty day is not yet a free one. */
+    var loadedStart by mutableStateOf<LocalDate?>(null); private set
+    /** The day Calendar last took as today; while the anchor still is it, a new day moves Calendar on. */
+    private var followed: LocalDate? = anchor
+
+    /** Shows [day] in [view]. Loads only when the range changes, so a phone's week strip moves without a reload. */
+    suspend fun showCalendar(day: LocalDate, view: CalendarView? = this.view) {
+        val before = calendarRange(this.view, anchor)
+        anchor = day
+        followed = day.takeIf { it == LocalDate.now() }
+        this.view = view
+        val range = calendarRange(view, day)
+        if (range == before) return
+        rangeStart = range.first
         week = emptyList()
         reloadWeek()
+    }
+
+    /** On entering Calendar: a page left on today moves to [today] after midnight; a day picked by hand stays. */
+    suspend fun followToday(today: LocalDate = LocalDate.now()) {
+        if (anchor == followed && anchor != today) { showCalendar(today); followed = today }
     }
 
     /** Desktop `save_new_event`: null once Google (or the demo store) has the event and the week shows it, else core's words. */
@@ -296,6 +320,22 @@ internal class PlannerModel : ViewModel() {
         /** The week's Monday; Sunday belongs to the week before. */
         fun monday(day: LocalDate): LocalDate = day.minusDays(day.dayOfWeek.value - 1L)
     }
+}
+
+/** Calendar's views, as desktop's `View`. */
+internal enum class CalendarView(val title: String) { DAY("Day"), WEEK("Week"), MONTH("Month") }
+
+/** Desktop `View::start` and `days`: Day and Week (or no choice yet) load the anchor's Monday-first week, so a phone's
+ *  Day strip has its days; Month loads six weeks from the Monday on or before the 1st. */
+internal fun calendarRange(view: CalendarView?, anchor: LocalDate): Pair<LocalDate, Int> =
+    if (view == CalendarView.MONTH) PlannerModel.monday(anchor.withDayOfMonth(1)) to 42 else PlannerModel.monday(anchor) to 7
+
+/** Desktop `move_week`: back or on by a day, a week or a month (a month lands on its 1st); 0 goes to today. */
+internal fun calendarStep(view: CalendarView, anchor: LocalDate, delta: Long, today: LocalDate): LocalDate = when {
+    delta == 0L -> today
+    view == CalendarView.MONTH -> anchor.withDayOfMonth(1).plusMonths(delta)
+    view == CalendarView.WEEK -> anchor.plusWeeks(delta)
+    else -> anchor.plusDays(delta)
 }
 
 /** Desktop `week_label`: the day's ISO week, "Week 49". */

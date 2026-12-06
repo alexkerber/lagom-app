@@ -7,6 +7,26 @@ pub(super) struct View {
     clip: objc2::rc::Retained<objc2_app_kit::NSView>,
 }
 
+/// The GPUI window a web view becomes a child of, for a task that holds no `Window`.
+#[cfg(target_os = "windows")]
+pub(super) struct Parent(wry::raw_window_handle::RawWindowHandle);
+
+#[cfg(target_os = "windows")]
+impl Parent {
+    pub(super) fn of(window: &gpui::Window) -> Option<Self> {
+        Some(Self(wry::raw_window_handle::HasWindowHandle::window_handle(window).ok()?.as_raw()))
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl wry::raw_window_handle::HasWindowHandle for Parent {
+    fn window_handle(&self) -> Result<wry::raw_window_handle::WindowHandle<'_>, wry::raw_window_handle::HandleError> {
+        // SAFETY: an HWND is an identifier, not a pointer. The window was open when `of` read it,
+        // just before; if it closes while WebView2 starts, Windows rejects the handle.
+        Ok(unsafe { wry::raw_window_handle::WindowHandle::borrow_raw(self.0) })
+    }
+}
+
 impl std::ops::Deref for View {
     type Target = wry::WebView;
     fn deref(&self) -> &Self::Target { &self.web }

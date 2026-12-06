@@ -52,6 +52,6 @@ imap-proto = { path = "vendor/imap-proto" }
 # shortcut: bound attributes per tag so tokenizing mail HTML stays linear; drop when upstream checks duplicates in constant time.
 html5ever = { path = "vendor/html5ever" }
 
-# shortcut: GPUI 0.2.2 filters Dock reopen, cannot observe test quit and has no letter spacing (`tracking`, applied after shaping;
-# the truncation measure ignores it); drop when upstream fixes all three.
+# shortcut: GPUI 0.2.2 filters Dock reopen, cannot observe test quit, has no letter spacing (`tracking`, applied after shaping;
+# the truncation measure ignores it) and draws over child windows on Windows (the mail web view); drop when upstream fixes all four.
 gpui = { path = "vendor/gpui" }
