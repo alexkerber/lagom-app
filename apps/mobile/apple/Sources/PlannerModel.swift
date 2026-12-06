@@ -19,6 +19,8 @@ final class PlannerModel {
     /// The first loaded day; `range` holds the events of the `span.days` days from it.
     var rangeStart: Date { span.start(anchor) }
     var range: [AgendaItem] = []
+    /// The first day and day count `range` holds, set only by a load that succeeded, so a failed one is tried again.
+    @ObservationIgnored private var loaded: (start: Date, days: Int)?
     var calendarConnected = false
     /// Google accounts that still need calendar access: Calendar and Today offer it.
     var calendarAccess: [MailAccount] = []
@@ -139,7 +141,7 @@ final class PlannerModel {
         let (start, days) = (rangeStart, span.days)
         do {
             let items = try await core.agenda(startDay: DateWords().coreDay(start), days: UInt32(days))
-            if load == rangeLoad { range = withDevice(items, from: start, days: days) } // only the latest request lands
+            if load == rangeLoad { range = withDevice(items, from: start, days: days); loaded = (start, days) } // only the latest request lands
         } catch { if load == rangeLoad { self.error = error.localizedDescription } }
     }
 
@@ -160,7 +162,7 @@ final class PlannerModel {
     /// Shows `day` in `span`; loads again only when the loaded days change.
     func show(_ span: CalendarSpan, at day: Date) async {
         let day = Calendar.current.startOfDay(for: day)
-        let same = span.start(day) == rangeStart && span.days == self.span.days
+        let same = loaded.map { $0 == (span.start(day), span.days) } ?? false
         self.span = span
         anchor = day
         if same { return }
@@ -215,7 +217,8 @@ final class PlannerModel {
     nonisolated static func monday(_ date: Date, calendar: Calendar = .current) -> Date {
         let day = calendar.startOfDay(for: date)
         let sinceMonday = (calendar.component(.weekday, from: day) + 5) % 7
-        return calendar.date(byAdding: .day, value: -sinceMonday, to: day) ?? day
+        // Again at midnight: where a day starts at 01:00 (a clock change at midnight), its week starts at 00:00.
+        return calendar.startOfDay(for: calendar.date(byAdding: .day, value: -sinceMonday, to: day) ?? day)
     }
 
     /// Returns false, without asking core, for a blank title.

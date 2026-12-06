@@ -1169,8 +1169,11 @@ struct CalendarView: View {
 
     /// A day's heading, which opens Day, over its events as Today lists them, with the now line in today's.
     private func dayEvents(_ day: Date, _ events: [AgendaItem]) -> some View {
-        let now = Date()
-        let today = calendar.isDateInToday(day)
+        TimelineView(.everyMinute) { context in dayEvents(day, events, now: context.date) }
+    }
+
+    private func dayEvents(_ day: Date, _ events: [AgendaItem], now: Date) -> some View {
+        let today = calendar.isDate(day, inSameDayAs: now)
         // Before the first timed event still to start, as on Today.
         let nowIndex = today ? events.firstIndex { !$0.allDay && Date(timeIntervalSince1970: TimeInterval($0.startUnix)) > now } ?? events.count : nil
         return VStack(alignment: .leading, spacing: 4) {
@@ -1191,7 +1194,7 @@ struct CalendarView: View {
             }
             ForEach(Array(zip(eventKeys(events), events.indices)), id: \.0) { _, i in
                 if i == nowIndex { NowLine(now: now) }
-                AgendaRow(event: events[i], model: model, openMail: openMail)
+                AgendaRow(event: events[i], now: now, model: model, openMail: openMail)
             }
             if nowIndex == events.count && !events.isEmpty { NowLine(now: now) }
         }
@@ -1254,7 +1257,9 @@ struct CalendarView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
-        .accessibilityValue(events.isEmpty ? "No events" : events.count == 1 ? "1 event" : "\(events.count) events")
+        // The titles the cell shows, as a sighted user scans them.
+        .accessibilityValue(events.isEmpty ? "No events"
+            : (cell.lines.map { $0.title.isEmpty ? "(No title)" : $0.title } + (cell.more > 0 ? ["\(cell.more) more"] : [])).joined(separator: ", "))
         .accessibilityHint("Opens the day")
     }
 
@@ -1307,13 +1312,14 @@ struct CalendarView: View {
 /// A list line, `EventRow`, that opens the event's details as a block on the grid does.
 private struct AgendaRow: View {
     let event: AgendaItem
+    let now: Date
     let model: MailModel
     let openMail: () -> Void
     @State private var shown = false
 
     var body: some View {
         // The row's own Join link keeps its tap; the rest of the row opens the details.
-        EventRow(event: event, accent: accountAccent(model.accounts, event.account))
+        EventRow(event: event, accent: accountAccent(model.accounts, event.account), now: now)
             .contentShape(Rectangle())
             .onTapGesture { shown = true }
             .accessibilityAddTraits(.isButton)

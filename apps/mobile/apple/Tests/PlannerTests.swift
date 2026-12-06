@@ -147,6 +147,13 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(CalendarSpan.week.grid(day(2026, 3, 25), calendar: calendar), (23...29).map { day(2026, 3, $0) })
         XCTAssertTrue(CalendarSpan.month.grid(day(2026, 3, 1), calendar: calendar).allSatisfy { calendar.component(.hour, from: $0) == 0 })
 
+        // In Santiago, Sunday 6 September 2026 starts at 01:00; its week still starts at Monday's midnight.
+        var santiago = Calendar(identifier: .gregorian)
+        santiago.timeZone = TimeZone(identifier: "America/Santiago")!
+        let saturday = santiago.date(from: DateComponents(year: 2026, month: 9, day: 5))!
+        let sunday = santiago.startOfDay(for: santiago.date(byAdding: .day, value: 1, to: saturday)!)
+        XCTAssertEqual(CalendarSpan.week.start(sunday, calendar: santiago), CalendarSpan.week.start(saturday, calendar: santiago))
+
         XCTAssertEqual(CalendarSpan.day.moved(wednesday, by: -1, calendar: calendar), day(2026, 12, 8))
         XCTAssertEqual(CalendarSpan.week.moved(wednesday, by: 1, calendar: calendar), day(2026, 12, 16))
         XCTAssertEqual(CalendarSpan.month.moved(day(2026, 1, 31), by: 1, calendar: calendar), day(2026, 2, 1), "the 1st, never 3 March")
@@ -221,7 +228,12 @@ final class PresentationTests: XCTestCase {
     override func todoMail(id: Int64) async throws -> Int64? { mail[id] }
     /// Each agenda load as "first day, day count".
     var ranges: [String] = []
-    override func agenda(startDay: String, days: UInt32) async throws -> [AgendaItem] { ranges.append("\(startDay) \(days)"); return [] }
+    var refuseAgenda = false
+    override func agenda(startDay: String, days: UInt32) async throws -> [AgendaItem] {
+        ranges.append("\(startDay) \(days)")
+        if refuseAgenda { throw MailError.Failed(reason: "database is locked") }
+        return []
+    }
     override func calendarConnected() async throws -> Bool { false }
     /// Google accounts that would be offered calendar and Tasks access.
     var googleAccess: [MailAccount] = []
@@ -283,6 +295,13 @@ extension PresentationTests {
         await planner.move(1)
         XCTAssertEqual(core.ranges, ["2030-01-07 7", "2029-12-31 42", "2030-01-28 42"])
         XCTAssertEqual(planner.anchor, words.day("2030-02-01"))
+
+        core.refuseAgenda = true
+        await planner.move(1)
+        XCTAssertNotNil(planner.error)
+        core.refuseAgenda = false
+        await planner.show(.month, at: words.day("2030-03-15")!)
+        XCTAssertEqual(core.ranges.suffix(2), ["2030-02-25 42", "2030-02-25 42"], "a failed load is tried again")
     }
 
     @MainActor func testPlannerSavesEventsThroughCoreAndReloadsTheWeek() async {
