@@ -210,6 +210,9 @@ type Placement = (Bounds<Pixels>, Bounds<Pixels>, f32);
 pub(crate) struct Web {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     view: Option<Rc<native::View>>,
+    /// Windows: the web view is on its way, or could not start. Either way no second one starts.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    creating: bool,
     /// Set just before the app loads a document: the one navigation the web view may make.
     ours: Rc<std::cell::Cell<bool>>,
     /// The document asked for last.
@@ -328,7 +331,7 @@ impl Web {
             // on an empty page, so the first HTML message opens as fast as the rest.
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             if self.view.is_none() {
-                self.view = Self::create(self.ours.clone(), self.inline.clone(), theme, window, cx).map(Rc::new);
+                self.create(theme, window, cx);
                 if let Some(view) = &self.view {
                     self.ours.set(view.load_html("<!DOCTYPE html><title></title>").is_ok());
                 }
@@ -345,9 +348,7 @@ impl Web {
         if self.shown != Some(key) {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             {
-                if self.view.is_none() {
-                    self.view = Self::create(self.ours.clone(), self.inline.clone(), theme, window, cx).map(Rc::new);
-                }
+                if self.view.is_none() { self.create(theme, window, cx); }
                 let Some(view) = self.view.clone() else { return };
                 let message = m.store.unwrap_or(-(id as i64) - 1);
                 *self.inline.lock().unwrap() = Some((message, m.inline.clone()));
@@ -536,22 +537,62 @@ impl Web {
         cx.notify();
     }
 
-    /// The web view, hidden and unfocused, with page scripts, navigation and downloads off and
-    /// nothing kept on disk.
+    /// Starts the window's web view. macOS has it on return. Windows gets it from a task, so a
+    /// frame draws without it first: wry creates WebView2 inside a nested message loop, which runs
+    /// GPUI's tasks and window events. Those borrow the app, so the loop must start where nothing
+    /// holds that borrow. A frame and `update` hold it; a task between its `update` calls does not.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    fn create<T: WebHost>(ours: Rc<std::cell::Cell<bool>>, inline: Inline, theme: &Theme, window: &mut Window, cx: &mut Context<T>) -> Option<native::View> {
+    fn create<T: WebHost>(&mut self, theme: &Theme, window: &mut Window, cx: &mut Context<T>) {
         // GPUI's test windows have no native handle.
-        if cfg!(test) {
-            return None;
-        }
+        if cfg!(test) || self.creating { return; }
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        #[cfg(target_os = "macos")]
+        { self.view = Self::build(window, self.ours.clone(), self.inline.clone(), rgba8(theme.bg), tx).map(Rc::new); }
+        #[cfg(target_os = "windows")]
+        let (ours, inline, background) = (self.ours.clone(), self.inline.clone(), rgba8(theme.bg));
+        #[cfg(target_os = "windows")]
+        { self.creating = true; }
+        cx.spawn_in(window, async move |this, cx| {
+            #[cfg(target_os = "windows")]
+            {
+                // The window can close before this task runs.
+                let Ok(Some(parent)) = cx.update(|window, _| native::Parent::of(window)) else { return };
+                let view = Self::build(&parent, ours, inline, background, tx).map(Rc::new);
+                let stored = this.update(cx, |this, cx| {
+                    let web = this.web();
+                    // No web view: the reading view shows the text part.
+                    web.failed = view.is_none();
+                    web.view = view;
+                    // The slot kept the bounds it drew without a view: place this one.
+                    web.place.set(None);
+                    cx.notify();
+                });
+                if stored.is_err() {
+                    // wry's loop takes a quit message for itself, and GPUI quits with its last window.
+                    let _ = gpui::AsyncApp::update(cx, |cx| if cx.windows().is_empty() { cx.quit() });
+                    return;
+                }
+            }
+            while let Some(msg) = rx.recv().await {
+                if this.update_in(cx, |this, window, cx| Self::event(this, msg, window, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The web view, hidden and unfocused, with page scripts, navigation and downloads off and
+    /// nothing kept on disk. `tx` gets its events.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn build(parent: &impl wry::raw_window_handle::HasWindowHandle, ours: Rc<std::cell::Cell<bool>>, inline: Inline, background: (u8, u8, u8, u8), tx: tokio::sync::mpsc::UnboundedSender<Msg>) -> Option<native::View> {
         let (load_tx, ipc_tx) = (tx.clone(), tx);
         let view = wry::WebViewBuilder::new()
             .with_javascript_disabled()
             .with_incognito(true)
             .with_focused(false)
             .with_visible(false)
-            .with_background_color(rgba8(theme.bg))
+            .with_background_color(background)
             .with_custom_protocol("lagom-cid".into(), move |_, request| {
                 let state = inline.lock().unwrap();
                 let part = state.as_ref().and_then(|(message, parts)| {
@@ -594,16 +635,8 @@ impl Web {
                 };
                 let _ = ipc_tx.send(msg);
             })
-            .build_as_child(window)
+            .build_as_child(parent)
             .ok()?;
-        cx.spawn_in(window, async move |this, cx| {
-            while let Some(msg) = rx.recv().await {
-                if this.update_in(cx, |this, window, cx| Self::event(this, msg, window, cx)).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
         native::View::new(view)
     }
 }
