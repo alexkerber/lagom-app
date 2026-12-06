@@ -354,7 +354,8 @@ internal class MailModel(
             this.folders = folders
             this.failures = failures
             rows = (if (append) old + page else page).distinctBy { it.id }.filter { row -> row.messageIds.none { it in demoHidden } }
-            if (chosen.isNotEmpty()) chosen = keptChoice(old, rows, chosen)
+            // Against the shown rows, so a row the filter now hides leaves the selection and no empty bar stays.
+            if (chosen.isNotEmpty()) chosen = keptChoice(old, visibleRows, chosen)
             this.hasMore = hasMore
             appliedRevision = request
             openPendingShare()
@@ -566,10 +567,11 @@ internal class MailModel(
             try {
                 // An open conversation shows the new flags too.
                 val selection = selectionRevision
-                val updated = messages.map { if (it.row.id in ids) withContext(Dispatchers.IO) { core.message(it.row.id) } else it }
+                val updated = messages.filter { it.row.id in ids }.associate { it.row.id to withContext(Dispatchers.IO) { core.message(it.row.id) } }
+                // Merged into the list as it is now: a body that loaded meanwhile stays.
                 if (selection == selectionRevision) {
-                    messages = updated
-                    message = message?.let { open -> updated.firstOrNull { it.row.id == open.row.id } ?: open }
+                    messages = messages.map { updated[it.row.id] ?: it }
+                    message = message?.let { updated[it.row.id] ?: it }
                 }
             // Busy until the list shows the flags, as for one row.
             } finally { try { reload() } finally { readingIds -= ids.toSet() } }
@@ -579,8 +581,9 @@ internal class MailModel(
         val rows = chosenRows
         if (rows.isEmpty() || working) return
         chosen = emptySet()
-        // One call per account, so one account's refusal keeps Undo for the others.
-        change(rows.groupBy { it.account }.values.map { group -> group.flatMap { it.messageIds } }, text, run)
+        // One call per row: the core drops Undo for a call's moved members when a later one fails, so a refusal
+        // costs at most its own conversation's Undo, as for one row, and other rows and accounts keep theirs.
+        change(rows.map { it.messageIds }, text, run)
     }
     /** "Move to" a folder of the message's account, with Undo like Done. */
     suspend fun move(id: Long, to: MailFolder, conversation: Boolean = true) =
@@ -601,16 +604,19 @@ internal class MailModel(
         actingId = ids.firstOrNull() ?: return
         try {
             var failure: Exception? = null
+            val moved = mutableListOf<Long>()
             val changes = if (demo) {
                 // The fixture store has no server: the row leaves in memory, and Undo brings it back, as on desktop.
                 demoHidden = demoHidden + ids
+                moved += ids
                 ids.map { MailChange(it, "", "", 0, 0, null) }
             } else groups.flatMap { group ->
-                try { run(core, group) } catch (e: CancellationException) { throw e }
+                try { run(core, group).also { moved += group } } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { if (failure == null) failure = e; emptyList() }
             }
             if (changes.isEmpty()) failure?.let { throw it }
-            if (selectedId in ids || messages.any { it.row.id in ids }) clearSelection()
+            // A refused row's open conversation stays open.
+            if (selectedId in moved || messages.any { it.row.id in moved }) clearSelection()
             offerUndo(changes, text)
             failure?.let { throw it }
         // Busy until the list shows the result, so a swiped row never comes back before it leaves.
@@ -669,7 +675,14 @@ internal class MailModel(
         notice = null
         actingId = changes.first().id
         if (demo) { demoHidden = demoHidden - changes.map { it.id }.toSet(); try { reload() } finally { actingId = null }; return }
-        try { core.undo(changes) } finally { try { reload() } finally { actingId = null } }
+        try {
+            // Per account: the core stops at its first failure, and one account out of reach must not keep a batch's others.
+            var failure: Exception? = null
+            for (account in changes.groupBy { it.account }.values) {
+                try { core.undo(account) } catch (e: CancellationException) { throw e } catch (e: Exception) { if (failure == null) failure = e }
+            }
+            failure?.let { throw it }
+        } finally { try { reload() } finally { actingId = null } }
     }
     /** The reading view's "Unsubscribe from …" line: the run in progress, and what finished this session. */
     var unsubscribingId by mutableStateOf<Long?>(null); private set

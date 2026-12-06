@@ -602,7 +602,8 @@ internal fun swipeStage(dx: Float, rowWidth: Float, reach: Float, canDelete: Boo
             .semantics {
             if (choosing) this.selected = chosen
             stateDescription = if (row.unread) "Unread" else "Read"
-            customActions = listOf(CustomAccessibilityAction("Done") { if (!busy) onAction(MailAction.Done); !busy },
+            // While choosing, the bar acts on the selection; a row's own actions would act beside it.
+            if (!choosing) customActions =listOf(CustomAccessibilityAction("Done") { if (!busy) onAction(MailAction.Done); !busy },
                 CustomAccessibilityAction("Later") { if (!busy) onAction(MailAction.Later); !busy }) +
                 (if (canDelete) listOf(CustomAccessibilityAction("Delete") { if (!busy) onAction(MailAction.Delete); !busy }) else emptyList()) +
                 CustomAccessibilityAction(readLabel) { if (!busy) onRead(); !busy } +
@@ -648,7 +649,8 @@ private data class Reading(val id: Long, val messages: List<MailMessage>)
             if (!single) EmptyState(R.drawable.ic_mail, "No message selected.")
             return@AnimatedContent
         }
-        val back = rememberBackPreview(enabled = shown.id == model.selectedId && model.draft == null && model.accountForm == null) {
+        // Beside the list, Back ends a selection first.
+        val back = rememberBackPreview(enabled = shown.id == model.selectedId && model.draft == null && model.accountForm == null && (single || !model.choosing)) {
             model.clearSelection(); false
         }
         val close = if (single) model::clearSelection else null
@@ -769,19 +771,29 @@ private data class Reading(val id: Long, val messages: List<MailMessage>)
         BarTitle("${rows.size} selected", Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
         LaterButton(model) { until -> model.perform { model.actChosen(MailAction.Later, until) } }
         // Folders belong to one account, so Move needs a selection from one account.
-        val targets = rows.map { it.account }.distinct().singleOrNull()?.let(model::moveTargets).orEmpty()
+        val account = rows.map { it.account }.distinct().singleOrNull()
+        val targets = account?.let(model::moveTargets).orEmpty()
+        // "New folder…" moves one message there, as from the reading bar.
+        val one = rows.singleOrNull()
         val unread = rows.any { it.unread }
         Box {
             var open by remember { mutableStateOf(false) }
             var moving by remember { mutableStateOf(false) }
             HouseButton("More", R.drawable.ic_more, iconOnly = true, enabled = !model.working) { open = true }
             DropdownMenu(expanded = open || moving, onDismissRequest = { open = false; moving = false }) {
-                if (moving) targets.forEach { folder ->
-                    DropdownMenuItem(text = { Text(folder.path) }, onClick = { moving = false; model.perform { model.moveChosen(folder) } })
+                if (moving) {
+                    targets.forEach { folder ->
+                        DropdownMenuItem(text = { Text(folder.path) }, onClick = { moving = false; model.perform { model.moveChosen(folder) } })
+                    }
+                    one?.let { row ->
+                        DropdownMenuItem(text = { Text("New folder…") }, enabled = !model.working, onClick = {
+                            moving = false; model.endChoosing(); model.newFolder = NewFolder(row.account, row.id)
+                        })
+                    }
                 } else {
                     @Composable fun item(label: String, @DrawableRes icon: Int, run: () -> Unit) =
                         DropdownMenuItem(text = { Text(label) }, leadingIcon = { LagomIcon(icon) }, onClick = { open = false; run() })
-                    if (targets.isNotEmpty()) item("Move", R.drawable.ic_move) { moving = true }
+                    if (targets.isNotEmpty() || one != null) item("Move", R.drawable.ic_move) { moving = true }
                     if (model.mailbox != Mailbox.TRASH) item("Delete", R.drawable.ic_trash) { model.perform { model.actChosen(MailAction.Delete) } }
                     item(if (unread) "Mark read" else "Mark unread", if (unread) R.drawable.ic_read else R.drawable.ic_unread) {
                         model.perform { model.setChosenRead() }

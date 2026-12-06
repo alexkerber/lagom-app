@@ -1157,6 +1157,10 @@ class MailModelTest {
         assertFalse(model.choosing)
         model.choose(2); model.unreadOnly = true
         assertFalse("the filter ends the selection", model.choosing)
+        model.choose(2)
+        core.mail =core.mail.map { it.copy(unread = false) }
+        model.reload()
+        assertFalse("a row the filter hides after a sync leaves the selection", model.choosing)
         model.unreadOnly = false
         model.choose(2); model.changeSearch("Mail")
         assertFalse("a search ends the selection", model.choosing)
@@ -1178,7 +1182,7 @@ class MailModelTest {
         val model = model(core); model.start(); model.select(5)
         model.choose(2); model.choose(3); model.choose(5)
         model.actChosen(MailAction.Done)
-        assertEquals("one call per account, every member of a conversation", setOf(listOf(2L), listOf(3L, 1L, 5L)), core.doneCalls.toSet())
+        assertEquals("one call per row, every member of a conversation", listOf(listOf(2L), listOf(3L, 1L), listOf(5L)), core.doneCalls)
         assertFalse(model.choosing); assertNull("the open message left with them", model.selectedId)
         assertEquals("Moved to Done", model.notice)
         assertEquals(setOf(2L, 3L, 1L, 5L), model.undoChanges.map { it.id }.toSet())
@@ -1190,16 +1194,30 @@ class MailModelTest {
 
     @Test fun oneAccountsRefusalKeepsUndoForTheOthers() = runTest(dispatcher) {
         val core = FakeCore().apply { mail = listOf(row(1), row(2, account = "other")); refusedIds = setOf(2) }
-        val model = model(core); model.start()
+        val model = model(core); model.start(); model.select(2)
         model.choose(1); model.choose(2)
         try { model.actChosen(MailAction.Done); fail("expected refusal") } catch (_: IllegalStateException) { }
+        assertEquals("the refused row's message stays open", 2L, model.selectedId)
         assertEquals(listOf(1L), model.undoChanges.map { it.id })
         assertEquals(listOf(2L), model.rows.map { it.id })
         assertFalse(model.working)
-        // Every account refused: no Undo, no notice.
+        // Every row refused: nothing moved, the list stays.
         model.choose(2)
         try { model.actChosen(MailAction.Done); fail("expected refusal") } catch (_: IllegalStateException) { }
         assertEquals(listOf(2L), model.rows.map { it.id })
+    }
+
+    @Test fun undoRunsPerAccountSoOneOutOfReachKeepsTheOthers() = runTest(dispatcher) {
+        val core = FakeCore().apply { mail = listOf(row(1), row(2, account = "other")) }
+        val model = model(core); model.start()
+        model.choose(1); model.choose(2)
+        model.actChosen(MailAction.Done)
+        assertEquals(setOf("fixture", "other"), model.undoChanges.map { it.account }.toSet())
+        core.unreachable = "fixture"
+        try { model.undoAction(); fail("expected refusal") } catch (_: IllegalStateException) { }
+        assertEquals(listOf(2L), core.undone.map { it.id })
+        assertEquals(listOf(2L), model.rows.map { it.id })
+        assertFalse(model.working)
     }
 
     @Test fun batchLaterDeleteAndMoveReuseTheSingleActions() = runTest(dispatcher) {
@@ -1208,7 +1226,8 @@ class MailModelTest {
         val model = model(core); model.start()
         model.choose(1); model.choose(2)
         model.actChosen(MailAction.Later)
-        assertEquals("one tap is tomorrow", listOf(1L, 2L) to 86_400L, core.snoozed)
+        assertEquals("one tap is tomorrow; the last of one call per row", listOf(2L) to 86_400L, core.snoozed)
+        assertEquals(setOf(1L, 2L), model.undoChanges.map { it.id }.toSet())
         assertEquals("Moved to Later", model.notice)
         model.choose(1); model.actChosen(MailAction.Later, until = 18_000)
         assertEquals(listOf(1L) to 18_000L, core.snoozed)
@@ -1495,7 +1514,9 @@ internal class FakeCore : LagomCoreInterface {
     fun change(id: Long) = MailChange(id, "fixture", "m$id@example.test", 1, 2, null)
     val undone = mutableListOf<MailChange>()
     private val removed = mutableListOf<MailRow>()
+    var unreachable: String? = null
     override suspend fun undo(changes: List<MailChange>) {
+        check(changes.none { it.account == unreachable }) { "Fixture account out of reach" }
         undone += changes
         mail = (mail + removed.filter { row -> changes.any { it.id == row.id } }).sortedBy { it.id }
     }
@@ -1513,8 +1534,9 @@ internal class FakeCore : LagomCoreInterface {
     override suspend fun done(ids: List<Long>): List<MailChange> {
         doneCalls += ids
         check(ids.none { it in refusedIds }) { "Fixture account refused" }
+        val owners = mail.flatMap { row -> row.messageIds.map { it to row.account } }.toMap()
         check(!rejectAction); removed += mail.filter { it.id in ids }; mail = mail.filterNot { it.id in ids }
-        return ids.map(::change)
+        return ids.map { change(it).copy(account = owners[it] ?: "fixture") }
     }
     override suspend fun delete(ids: List<Long>): List<MailChange> {
         actionGate?.await()
