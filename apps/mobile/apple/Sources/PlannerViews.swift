@@ -1273,8 +1273,9 @@ struct CalendarView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 LazyVGrid(columns: columns, spacing: 4) {
-                    ForEach(days.prefix(7), id: \.self) { day in
-                        Text(day, format: .dateTime.weekday(.narrow)).lagomFont(.small).foregroundStyle(Theme.secondary).accessibilityHidden(true)
+                    // Column indexes, not dates: the first week's days below share those dates, and a repeated id drops that row.
+                    ForEach(days.prefix(7).indices, id: \.self) { column in
+                        Text(days[column], format: .dateTime.weekday(.narrow)).lagomFont(.small).foregroundStyle(Theme.secondary).accessibilityHidden(true)
                     }
                     ForEach(days, id: \.self) { day in
                         let chosen = calendar.isDate(day, inSameDayAs: planner.anchor)
