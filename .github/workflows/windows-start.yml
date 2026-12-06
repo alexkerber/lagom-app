@@ -2,7 +2,8 @@ name: Windows start
 
 # Starts the release lagom.exe on a Windows runner: a first start with an empty data directory, the
 # demo, the demo on an HTML message (WebView2), and the copy the installer puts in place. Each must
-# still run after 30 s with a responding main window (scripts/windows-start.ps1). The
+# still run after 30 s with a responding main window, and the HTML message must be on screen
+# (scripts/windows-start.ps1). The
 # `windows-start` artifact holds a desktop screenshot and the process output of each start. No
 # secrets: sign-in is not part of a start.
 # By hand with `release`, it tests that release's installer and builds nothing.
@@ -71,11 +72,12 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
         run: scripts/windows-start.ps1 -Exe target\release\lagom.exe -Name demo -Out $env:SHOTS -Environment @{ LAGOM_DEMO = '1' }
-      # Sized to fit the runner's 1024 x 768 screen, so the screenshot shows the message.
+      # Sized to fit the runner's 1024 x 768 screen, so the screenshot shows the message. The colour
+      # is the demo newsletter's logo, which only the web view draws.
       - name: Start the demo on an HTML message
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
-        run: scripts/windows-start.ps1 -Exe target\release\lagom.exe -Name demo-html -Out $env:SHOTS -Environment @{ LAGOM_DEMO = '1'; LAGOM_SCREEN = 'html'; LAGOM_DEMO_WIDTH = '1000'; LAGOM_DEMO_HEIGHT = '700' }
+        run: scripts/windows-start.ps1 -Exe target\release\lagom.exe -Name demo-html -Out $env:SHOTS -Environment @{ LAGOM_DEMO = '1'; LAGOM_SCREEN = 'html'; LAGOM_DEMO_WIDTH = '1000'; LAGOM_DEMO_HEIGHT = '700' } -Pixel '#b03a2e'
       - name: Install and start the installed lagom
         if: ${{ !cancelled() && (steps.build.outcome == 'success' || steps.download.outcome == 'success') }}
         shell: pwsh
