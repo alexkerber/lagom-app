@@ -25,6 +25,11 @@ internal data class RowPresentation(val row: MailRow) {
     val subject = row.subject.ifEmpty { "(No subject)" }
     val date: Instant = Instant.ofEpochSecond(row.dateUnix)
 }
+/** The chosen rows after a reload: those still listed, and a conversation whose newest message changed its row id. */
+internal fun keptChoice(old: List<MailRow>, new: List<MailRow>, chosen: Set<Long>): Set<Long> {
+    val members = old.filter { it.id in chosen }.flatMap { it.messageIds }.toSet()
+    return new.filter { it.id in chosen || it.messageIds.any(members::contains) }.map { it.id }.toSet()
+}
 internal fun draftMessageId(email: String): String =
     "<${UUID.randomUUID().toString().replace("-", "")}@${email.substringAfterLast('@', "localhost")}>"
 
@@ -137,7 +142,11 @@ internal class MailModel(
     var folders by mutableStateOf<List<MailFolder>>(emptyList()); private set
     var emptyingTrash by mutableStateOf(false); private set
     var searchText by mutableStateOf(""); private set
-    var unreadOnly by mutableStateOf(false)
+    private var unreadOnlyState by mutableStateOf(false)
+    /** The filter hides rows, so a change ends the selection rather than act on rows out of sight. */
+    var unreadOnly: Boolean
+        get() = unreadOnlyState
+        set(value) { if (value != unreadOnlyState) chosen = emptySet(); unreadOnlyState = value }
     /** The search field is open: Search in the app bar opens it, the list's row shows it. */
     var searching by mutableStateOf(false)
     // Trash shows Empty Trash instead of the filter, so it lists everything Empty Trash deletes. A search replaces the
@@ -145,6 +154,12 @@ internal class MailModel(
     val visibleRows: List<MailRow> get() =
         if (unreadOnly && !(mailbox == Mailbox.TRASH && folder == null) && searchText.isBlank()) rows.filter { it.unread } else rows
     var selectedId by mutableStateOf<Long?>(null); private set
+    /** Rows picked for a batch action, by row id: a long press starts it, a tap toggles, an action or Close ends it. */
+    var chosen by mutableStateOf<Set<Long>>(emptySet()); private set
+    val choosing: Boolean get() = chosen.isNotEmpty()
+    val chosenRows: List<MailRow> get() = visibleRows.filter { it.id in chosen }
+    fun choose(id: Long) { chosen = if (id in chosen) chosen - id else chosen + id }
+    fun endChoosing() { chosen = emptySet() }
     var message by mutableStateOf<MailMessage?>(null); private set
     var messages by mutableStateOf<List<MailMessage>>(emptyList()); private set
     var expandedIds by mutableStateOf<Set<Long>>(emptySet()); private set
@@ -339,6 +354,8 @@ internal class MailModel(
             this.folders = folders
             this.failures = failures
             rows = (if (append) old + page else page).distinctBy { it.id }.filter { row -> row.messageIds.none { it in demoHidden } }
+            // Against the shown rows, so a row the filter now hides leaves the selection and no empty bar stays.
+            if (chosen.isNotEmpty()) chosen = keptChoice(old, visibleRows, chosen)
             this.hasMore = hasMore
             appliedRevision = request
             openPendingShare()
@@ -412,6 +429,7 @@ internal class MailModel(
         showingDrafts = false
         revision++
         clearSelection()
+        chosen = emptySet()
         accountId = account; mailbox = box; folder = null; rows = emptyList(); hasMore = false
     }
     /** Opens a folder of its account, as desktop's folder group does. */
@@ -429,6 +447,7 @@ internal class MailModel(
         if (searchText == text) return
         revision++
         clearSelection()
+        chosen = emptySet()
         searchText = text; rows = emptyList(); hasMore = false
         reload()
     }
@@ -519,33 +538,87 @@ internal class MailModel(
         } finally { syncing = false; synced = true }
     }
     suspend fun act(action: MailAction, id: Long, conversation: Boolean = true, until: Long? = null) =
-        change(id, conversation, action.notice) { core, ids ->
-            when (action) {
-                MailAction.Done -> core.done(ids)
-                MailAction.Later -> core.later(ids, until ?: core.laterChoices()[1].untilUnix)
-                MailAction.Delete -> core.delete(ids)
-            }
+        change(id, conversation, action.notice) { core, ids -> run(action, core, ids, until) }
+    private suspend fun run(action: MailAction, core: LagomCoreInterface, ids: List<Long>, until: Long?) = when (action) {
+        MailAction.Done -> core.done(ids)
+        MailAction.Later -> core.later(ids, until ?: core.laterChoices()[1].untilUnix)
+        MailAction.Delete -> core.delete(ids)
+    }
+    /** Done, Later or Delete on every chosen row, with one Undo for them all. */
+    suspend fun actChosen(action: MailAction, until: Long? = null) =
+        changeChosen(action.notice) { core, ids -> run(action, core, ids, until) }
+    /** Moves the chosen rows to a folder; the bar offers one only when they share its account. */
+    suspend fun moveChosen(to: MailFolder) {
+        if (chosenRows.any { it.account != to.account }) return
+        changeChosen("Moved to ${to.path}") { core, ids -> core.moveToFolder(ids, to.id) }
+    }
+    /** Mark read when any chosen row is unread, else unread, as desktop. Like the list's own read action, no Undo. */
+    suspend fun setChosenRead() {
+        val core = core?.takeUnless { demo } ?: return
+        val rows = chosenRows
+        if (rows.isEmpty() || working) return
+        val read = rows.any { it.unread }
+        val ids = rows.flatMap { it.messageIds }
+        chosen = emptySet()
+        readingIds += ids
+        try {
+            for (id in ids) core.markRead(id, read)
+        } finally {
+            try {
+                // An open conversation shows the new flags too.
+                val selection = selectionRevision
+                val updated = messages.filter { it.row.id in ids }.associate { it.row.id to withContext(Dispatchers.IO) { core.message(it.row.id) } }
+                // Merged into the list as it is now: a body that loaded meanwhile stays.
+                if (selection == selectionRevision) {
+                    messages = messages.map { updated[it.row.id] ?: it }
+                    message = message?.let { updated[it.row.id] ?: it }
+                }
+            // Busy until the list shows the flags, as for one row.
+            } finally { try { reload() } finally { readingIds -= ids.toSet() } }
         }
+    }
+    private suspend fun changeChosen(text: String, run: suspend (LagomCoreInterface, List<Long>) -> List<MailChange>) {
+        val rows = chosenRows
+        if (rows.isEmpty() || working) return
+        chosen = emptySet()
+        // One call per row: the core drops Undo for a call's moved members when a later one fails, so a refusal
+        // costs at most its own conversation's Undo, as for one row, and other rows and accounts keep theirs.
+        change(rows.map { it.messageIds }, text, run)
+    }
     /** "Move to" a folder of the message's account, with Undo like Done. */
     suspend fun move(id: Long, to: MailFolder, conversation: Boolean = true) =
         change(id, conversation, "Moved to ${to.path}") { core, ids -> core.moveToFolder(ids, to.id) }
     /** List read and unread, as on iOS: the whole visible conversation follows the row. */
     suspend fun setRead(row: MailRow) { for (id in row.messageIds) setRead(id, row.unread) }
     private suspend fun change(id: Long, conversation: Boolean, text: String, run: suspend (LagomCoreInterface, List<Long>) -> List<MailChange>) {
-        val core = core ?: return
-        if (working) return
         // A conversation opened outside the loaded rows (from a notification) takes its loaded messages.
         val ids = if (conversation) rows.firstOrNull { id in it.messageIds }?.messageIds
             ?: messages.map { it.row.id }.takeIf { id in it } ?: listOf(id) else listOf(id)
-        actingId = id
+        change(listOf(ids), text, run)
+    }
+    /** Runs the action once per group and offers one Undo for every change; the first refusal is thrown after. */
+    private suspend fun change(groups: List<List<Long>>, text: String, run: suspend (LagomCoreInterface, List<Long>) -> List<MailChange>) {
+        val core = core ?: return
+        if (working) return
+        val ids = groups.flatten()
+        actingId = ids.firstOrNull() ?: return
         try {
+            var failure: Exception? = null
+            val moved = mutableListOf<Long>()
             val changes = if (demo) {
                 // The fixture store has no server: the row leaves in memory, and Undo brings it back, as on desktop.
                 demoHidden = demoHidden + ids
+                moved += ids
                 ids.map { MailChange(it, "", "", 0, 0, null) }
-            } else run(core, ids)
-            if (selectedId == id || messages.any { it.row.id in ids }) clearSelection()
+            } else groups.flatMap { group ->
+                try { run(core, group).also { moved += group } } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { if (failure == null) failure = e; emptyList() }
+            }
+            if (changes.isEmpty()) failure?.let { throw it }
+            // A refused row's open conversation stays open.
+            if (selectedId in moved || messages.any { it.row.id in moved }) clearSelection()
             offerUndo(changes, text)
+            failure?.let { throw it }
         // Busy until the list shows the result, so a swiped row never comes back before it leaves.
         } finally { try { reload() } finally { actingId = null } }
     }
@@ -602,7 +675,14 @@ internal class MailModel(
         notice = null
         actingId = changes.first().id
         if (demo) { demoHidden = demoHidden - changes.map { it.id }.toSet(); try { reload() } finally { actingId = null }; return }
-        try { core.undo(changes) } finally { try { reload() } finally { actingId = null } }
+        try {
+            // Per account: the core stops at its first failure, and one account out of reach must not keep a batch's others.
+            var failure: Exception? = null
+            for (account in changes.groupBy { it.account }.values) {
+                try { core.undo(account) } catch (e: CancellationException) { throw e } catch (e: Exception) { if (failure == null) failure = e }
+            }
+            failure?.let { throw it }
+        } finally { try { reload() } finally { actingId = null } }
     }
     /** The reading view's "Unsubscribe from …" line: the run in progress, and what finished this session. */
     var unsubscribingId by mutableStateOf<Long?>(null); private set
@@ -647,6 +727,7 @@ internal class MailModel(
     }
     suspend fun showDrafts() {
         clearSelection()
+        chosen = emptySet()
         showingDrafts = true
         folder = null
         reload()
