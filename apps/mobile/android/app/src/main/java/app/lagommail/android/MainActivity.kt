@@ -438,7 +438,7 @@ private enum class Stage { LOADING, ONBOARDING, HOME }
 /** The folded sidebar: Material's navigation rail with the pages and the button that unfolds it. */
 @Composable private fun LagomRail(section: AppSection, unread: Int, enabled: Boolean, show: () -> Unit, choose: (AppSection) -> Unit) {
     val c = lagom
-    NavigationRail(containerColor = c.sidebar, header = { LagomIconButton("Show sidebar", R.drawable.ic_sidebar, onClick = show) }) {
+    NavigationRail(containerColor = c.sidebar, header = { LagomIconButton("Show sidebar", R.drawable.ic_sidebar, enabled = enabled, onClick = show) }) {
         AppSection.entries.forEach { page ->
             NavigationRailItem(page == section, { choose(page) }, enabled = enabled,
                 modifier = Modifier.semantics { if (page == AppSection.MAIL && unread > 0) stateDescription = "$unread unread" },
