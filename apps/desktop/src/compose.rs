@@ -770,7 +770,8 @@ impl Compose {
                     .child(sheet_title(if self.reply.is_some() { "Reply" } else { "New message" })),
             )
             // The fields, body and quote scroll between the fixed header and footer, so a short window clips neither.
-            .child(div().id("compose-scroll").flex_1().min_h(px(0.)).flex().flex_col().overflow_y_scroll()
+            // The quote's web view hands a wheel at its document's edge to this handle.
+            .child(div().id("compose-scroll").flex_1().min_h(px(0.)).flex().flex_col().overflow_y_scroll().track_scroll(&self.web.scroll)
             .child(
                 div()
                     .flex()
@@ -964,6 +965,23 @@ mod tests {
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         (view, cx)
+    }
+
+    #[gpui::test]
+    fn a_short_window_keeps_send_and_discard_on_screen(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx);
+        let body = (0..60).map(|i| format!("Line {i}")).collect::<Vec<_>>().join("\n");
+        view.update(cx, |v, cx| {
+            v.initialize("cc@example.com", "bcc@example.com", &body, None, cx);
+            v.set_quote(Some(lagom_core::compose::Quoted { text: "Quoted".into(), html: "<p>Quoted</p>".into() }), cx);
+        });
+        cx.simulate_resize(gpui::size(px(1024.), px(crate::main_window::MIN_WINDOW.1)));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        for button in ["Send", "Discard draft"] {
+            let at = cx.debug_bounds(button).unwrap_or_else(|| panic!("{button} not shown"));
+            assert!(at.top() >= px(0.) && at.bottom() <= px(crate::main_window::MIN_WINDOW.1), "{button} outside the window: {at:?}");
+        }
     }
 
     #[gpui::test]
