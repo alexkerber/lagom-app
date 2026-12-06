@@ -3,6 +3,7 @@ package app.lagommail.android
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
@@ -120,10 +121,13 @@ internal fun Mailbox.label(): String = when (this) {
     var menu by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
     Box(if (!twoPane && model.selectedId != null) Modifier.clearAndSetSemantics {} else Modifier) {
+    // Back ends a selection before it leaves the screen.
+    BackHandler(model.choosing) { model.endChoosing() }
     Scaffold(containerColor = lagom.bg, topBar = {
         // The app bar every page shares, as on iOS: the mailbox title and a quiet line at the left
         // open the mailboxes and accounts; Search and New message at the right. The filter follows in the list's row.
-        TopBar(Modifier.statusBarsPadding(), start = 8.dp) {
+        // A selection swaps it for its own bar.
+        if (model.choosing) SelectionBar(model) else TopBar(Modifier.statusBarsPadding(), start = 8.dp) {
             Box(Modifier.weight(1f)) {
                 val title = if (model.showingDrafts) "Drafts" else model.folder?.name ?: model.mailbox.label()
                 val syncing = afterWait(model.syncing)
@@ -295,7 +299,8 @@ internal fun Mailbox.label(): String = when (this) {
                                 onAction = { model.perform { model.act(it, row.id) } },
                                 onRead = { model.perform { model.setRead(row) } },
                                 onMove = { folder -> model.perform { model.move(row.id, folder) } },
-                                onNewFolder = { model.newFolder = NewFolder(row.account, row.id) })
+                                onNewFolder = { model.newFolder = NewFolder(row.account, row.id) },
+                                choosing = model.choosing, chosen = row.id in model.chosen, onChoose = { model.choose(row.id) })
                         }
                     }
                 }
@@ -492,10 +497,9 @@ internal fun swipeStage(dx: Float, rowWidth: Float, reach: Float, canDelete: Boo
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable private fun MailListRow(row: MailRow, busy: Boolean, canDelete: Boolean, targets: List<MailFolder>, mark: Color?, selected: Boolean, onSelect: () -> Unit,
-    onAction: (MailAction) -> Unit, onRead: () -> Unit, onMove: (MailFolder) -> Unit, onNewFolder: () -> Unit) {
-    // A long press opens what iOS's context menu has: Mark read or unread, and Move to.
-    var menu by remember { mutableStateOf(false) }
-    var moving by remember { mutableStateOf(false) }
+    onAction: (MailAction) -> Unit, onRead: () -> Unit, onMove: (MailFolder) -> Unit, onNewFolder: () -> Unit,
+    choosing: Boolean, chosen: Boolean, onChoose: () -> Unit) {
+    // A long press starts a selection, the Material idiom; its bar holds Mark read or unread and Move.
     val readLabel = if (row.unread) "Mark read" else "Mark unread"
     val currentAction by rememberUpdatedState(onAction)
     val currentBusy by rememberUpdatedState(busy)
@@ -524,8 +528,9 @@ internal fun swipeStage(dx: Float, rowWidth: Float, reach: Float, canDelete: Boo
     }
     val view = RowPresentation(row)
     Box(Modifier.clipToBounds().onSizeChanged { width = it.width.toFloat() }
-        .pointerInput(busy, canDelete, reach) {
-            if (busy) return@pointerInput
+        .pointerInput(busy, canDelete, reach, choosing) {
+            // While choosing, a sideways drag must not act on one row.
+            if (busy || choosing) return@pointerInput
             var dx = 0f
             detectHorizontalDragGestures(
                 onDragStart = { dx = offset.value },
@@ -591,8 +596,11 @@ internal fun swipeStage(dx: Float, rowWidth: Float, reach: Float, canDelete: Boo
             }
         }
         Box(Modifier.offset { IntOffset((offset.value * direction).roundToInt(), 0) }) {
-        Column(Modifier.combinedClickable(onLongClickLabel = "More actions", onLongClick = { if (!busy) menu = true }, onClick = onSelect)
+        Column(Modifier.combinedClickable(onClickLabel = if (!choosing) null else if (chosen) "Deselect" else "Select",
+            onLongClickLabel = if (choosing) null else "Select", onLongClick = if (choosing) null else onChoose,
+            onClick = if (choosing) onChoose else onSelect)
             .semantics {
+            if (choosing) this.selected = chosen
             stateDescription = if (row.unread) "Unread" else "Read"
             customActions = listOf(CustomAccessibilityAction("Done") { if (!busy) onAction(MailAction.Done); !busy },
                 CustomAccessibilityAction("Later") { if (!busy) onAction(MailAction.Later); !busy }) +
@@ -601,8 +609,8 @@ internal fun swipeStage(dx: Float, rowWidth: Float, reach: Float, canDelete: Boo
                 targets.map { folder -> CustomAccessibilityAction("Move to ${folder.path}") { if (!busy) onMove(folder); !busy } } +
                 CustomAccessibilityAction("Move to a new folder") { if (!busy) onNewFolder(); !busy }
         }.fillMaxWidth().heightIn(min = RowHeight)
-            // The open message keeps its row marked beside the reading pane, as on iPad and the Mac.
-            .background(if (selected) lagom.sel else lagom.bg).padding(start = 10.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)) {
+            // The open message keeps its row marked beside the reading pane, as on iPad and the Mac; while choosing, the chosen rows are.
+            .background(if (if (choosing) chosen else selected) lagom.sel else lagom.bg).padding(start = 10.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)) {
             // The desktop list row: unread dot, account bar, sender and time; subject and a two-line snippet under them.
             val c = lagom
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -618,16 +626,6 @@ internal fun swipeStage(dx: Float, rowWidth: Float, reach: Float, canDelete: Boo
             Column(Modifier.padding(start = 13.dp, top = 2.dp)) {
                 Text(view.subject, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(row.preview, color = c.ink2, style = MaterialTheme.typography.bodyMedium, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        DropdownMenu(menu || moving, { menu = false; moving = false }) {
-            if (moving) {
-                targets.forEach { folder -> DropdownMenuItem(text = { Text(folder.path) }, onClick = { moving = false; onMove(folder) }) }
-                // Desktop's Move to offers "New folder" too; the message then moves there.
-                DropdownMenuItem(text = { Text("New folder…") }, enabled = !busy, onClick = { moving = false; onNewFolder() })
-            } else {
-                DropdownMenuItem(text = { Text(readLabel) }, onClick = { menu = false; onRead() })
-                DropdownMenuItem(text = { Text("Move to…") }, onClick = { menu = false; moving = true })
             }
         }
         }
@@ -744,6 +742,59 @@ private data class Reading(val id: Long, val messages: List<MailMessage>)
     }
 }
 
+/** Later: one tap is tomorrow, as desktop's L; a long press offers the other times. `act` takes the chosen time, or null. */
+@Composable private fun LaterButton(model: MailModel, act: (Long?) -> Unit) {
+    Box {
+        var choices by remember { mutableStateOf<List<LaterChoice>>(emptyList()) }
+        HouseButton("Later", R.drawable.ic_later, iconOnly = true, enabled = !model.working,
+            onLongClickLabel = "Choose a time", onLongClick = { choices = model.core?.laterChoices().orEmpty() }) { act(null) }
+        DropdownMenu(expanded = choices.isNotEmpty(), onDismissRequest = { choices = emptyList() }) {
+            choices.forEachIndexed { ix, choice ->
+                DropdownMenuItem(text = { Text(choice.label) }, onClick = {
+                    choices = emptyList()
+                    // The time at the tap, as on iOS: an evening chosen after it began would be in the past.
+                    act(model.core?.laterChoices()?.getOrNull(ix)?.untilUnix ?: choice.untilUnix)
+                })
+            }
+        }
+    }
+}
+
+/** The selection's contextual bar: Close and the count, then Later, More and Done filled, the order of the reading
+ *  bar and desktop's selection toolbar. More holds Move, Delete and Mark read or unread. */
+@Composable private fun SelectionBar(model: MailModel) {
+    val rows = model.chosenRows
+    TopBar(Modifier.statusBarsPadding(), start = 4.dp, end = 12.dp) {
+        LagomIconButton("Close selection", R.drawable.ic_close) { model.endChoosing() }
+        BarTitle("${rows.size} selected", Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+        LaterButton(model) { until -> model.perform { model.actChosen(MailAction.Later, until) } }
+        // Folders belong to one account, so Move needs a selection from one account.
+        val targets = rows.map { it.account }.distinct().singleOrNull()?.let(model::moveTargets).orEmpty()
+        val unread = rows.any { it.unread }
+        Box {
+            var open by remember { mutableStateOf(false) }
+            var moving by remember { mutableStateOf(false) }
+            HouseButton("More", R.drawable.ic_more, iconOnly = true, enabled = !model.working) { open = true }
+            DropdownMenu(expanded = open || moving, onDismissRequest = { open = false; moving = false }) {
+                if (moving) targets.forEach { folder ->
+                    DropdownMenuItem(text = { Text(folder.path) }, onClick = { moving = false; model.perform { model.moveChosen(folder) } })
+                } else {
+                    @Composable fun item(label: String, @DrawableRes icon: Int, run: () -> Unit) =
+                        DropdownMenuItem(text = { Text(label) }, leadingIcon = { LagomIcon(icon) }, onClick = { open = false; run() })
+                    if (targets.isNotEmpty()) item("Move", R.drawable.ic_move) { moving = true }
+                    if (model.mailbox != Mailbox.TRASH) item("Delete", R.drawable.ic_trash) { model.perform { model.actChosen(MailAction.Delete) } }
+                    item(if (unread) "Mark read" else "Mark unread", if (unread) R.drawable.ic_read else R.drawable.ic_unread) {
+                        model.perform { model.setChosenRead() }
+                    }
+                }
+            }
+        }
+        HouseButton("Done", R.drawable.ic_done, primary = true, enabled = !model.working) {
+            model.perform { model.actChosen(MailAction.Done) }
+        }
+    }
+}
+
 /** The reading pane's bar: Back, Reply, Later, More and Done filled, the same set and order as Mac and iOS. With
  *  `conversation`, the actions take every message of the grouped row. */
 @Composable private fun MessageBar(model: MailModel, id: Long, account: String, unread: Boolean, conversation: Boolean,
@@ -751,24 +802,7 @@ private data class Reading(val id: Long, val messages: List<MailMessage>)
     TopBar(Modifier.statusBarsPadding(), start = if (close != null) 4.dp else 12.dp, end = 12.dp) {
         close?.let { LagomIconButton("Back", R.drawable.ic_chevron_left, onClick = it) }
         HouseButton("Reply", R.drawable.ic_reply, iconOnly = true, enabled = !model.working) { model.perform { model.reply(id) } }
-        Box {
-            var choices by remember { mutableStateOf<List<LaterChoice>>(emptyList()) }
-            // One tap is tomorrow, as desktop's L; a long press offers the other times.
-            HouseButton("Later", R.drawable.ic_later, iconOnly = true, enabled = !model.working,
-                onLongClickLabel = "Choose a time", onLongClick = { choices = model.core?.laterChoices().orEmpty() }) {
-                model.perform { model.act(MailAction.Later, id, conversation = conversation) }
-            }
-            DropdownMenu(expanded = choices.isNotEmpty(), onDismissRequest = { choices = emptyList() }) {
-                choices.forEachIndexed { ix, choice ->
-                    DropdownMenuItem(text = { Text(choice.label) }, onClick = {
-                        choices = emptyList()
-                        // The time at the tap, as on iOS: an evening chosen after it began would be in the past.
-                        val until = model.core?.laterChoices()?.getOrNull(ix)?.untilUnix ?: choice.untilUnix
-                        model.perform { model.act(MailAction.Later, id, conversation = conversation, until = until) }
-                    })
-                }
-            }
-        }
+        LaterButton(model) { until -> model.perform { model.act(MailAction.Later, id, conversation = conversation, until = until) } }
         val targets = model.moveTargets(account)
         Box {
             var open by remember { mutableStateOf(false) }
