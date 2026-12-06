@@ -195,9 +195,10 @@ Defaults in the code until the maintainer decides (Figma "Lagom · Folders", fra
 - [x] After the desktop pass: the same layout and polish pass on iOS and Android (#320, #321, follow-ups #322).
 - [ ] Layout open items:
   - [ ] iPad Reply: the caret once jumped from line 2 to the end of the quote after the first typed letter. Seen once on the simulator with the software keyboard; not reproduced in 11 scripted runs. Cause unknown.
-  - [ ] Owner decision: inbox zero uses the shared 15 pt empty-state title with the list pane shown; the earlier large centred title is gone.
-  - [ ] Owner decision: sheets keep a drop shadow, although the brand allows one hairline.
-  - [ ] Owner decision: the Android tablet sidebar is disabled but not dimmed beside a full-screen form.
+  - [x] Owner decision: inbox zero keeps the list pane and shows its title at the subject size, larger than other empty states.
+  - [x] Owner decision: sheets (Compose, New event) drop their shadow and keep the hairline border.
+  - [x] Owner decision: the Android tablet sidebar and rail dim while a full-screen form or Compose is open.
+  - [x] Owner decision: Today keeps New task as plain text in the header, without a plus.
   - [ ] Desktop compose at a 600 pt window: before/after screenshots missing (the capture failed while the screen was locked); a GPUI test covers it.
 - [x] Mail list: day headings ("Today", "Yesterday", then the date) between rows on desktop.
   - Verified: GPUI tests (headings at day changes, j/k land on mail rows) and demo screenshots on macOS. Not verified: Windows and Linux by hand, live mail.

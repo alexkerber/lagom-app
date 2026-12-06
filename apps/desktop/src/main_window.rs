@@ -1680,9 +1680,14 @@ pub(crate) fn hint_bar(t: &Theme, hints: &[(&[&str], &str)]) -> Div {
 /// Every empty page and pane: an icon, a short title with a full stop and one quiet line, centred in the space
 /// it is given, a little above the middle. It fades in once, calmly; a fade only, so reduced motion keeps it.
 pub(crate) fn empty_state(t: &Theme, path: &'static str, title: &'static str, line: Option<&'static str>) -> Div {
+    empty_state_sized(t, path, title, line, size::TITLE)
+}
+
+/// An empty state with a larger title: only the empty inbox, the goal of the app.
+pub(crate) fn empty_state_sized(t: &Theme, path: &'static str, title: &'static str, line: Option<&'static str>, title_size: f32) -> Div {
     let content = div().flex().flex_col().items_center().text_center().gap(px(6.))
         .child(div().mb(px(10.)).child(icon(path, t.ink2, 32.)))
-        .child(div().font_family(font::DISPLAY).font_weight(FontWeight::BOLD).text_size(px(size::TITLE)).text_color(t.ink).child(title))
+        .child(div().font_family(font::DISPLAY).font_weight(FontWeight::BOLD).text_size(px(title_size)).text_color(t.ink).child(title))
         .children(line.map(|line| div().text_color(t.ink2).child(line)))
         .with_animation(title, Animation::new(crate::theme::motion::EMPTY).with_easing(ease_out_quint()), |el, delta| el.opacity(delta));
     div().debug_selector(|| "empty-state".into()).flex_1().min_w(px(0.)).flex().flex_col().items_center().justify_center()
@@ -2513,7 +2518,9 @@ impl MainWindow {
                 (None, true, true) => ("icons/unread.svg", "No unread messages in loaded mail.", None),
                 (None, true, false) => ("icons/unread.svg", "No unread messages.", None),
             };
-            return empty_state(t, path, title, line).debug_selector(|| "empty-mailbox".into())
+            let inbox_zero = mailbox.is_some() && self.inbox.open.is_none();
+            let title_size = if inbox_zero { size::SUBJECT } else { size::TITLE };
+            return empty_state_sized(t, path, title, line, title_size).debug_selector(|| "empty-mailbox".into())
                 .when(self.inbox.unread_only && more, |d| d.child(button(t, "Load more", None)
                     .on_click(cx.listener(|this, _, _, cx| this.load_more(cx)))));
         };
