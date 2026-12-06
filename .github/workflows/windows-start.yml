@@ -1,0 +1,91 @@
+name: Windows start
+
+# Starts the release lagom.exe on a Windows runner: a first start with an empty data directory, the
+# demo, and the copy the installer puts in place. Each must still run after 30 s with a responding
+# main window (scripts/windows-start.ps1). The `windows-start` artifact holds a desktop screenshot
+# and the process output of each start. No secrets: sign-in is not part of a start.
+# By hand with `release`, it tests that release's installer and builds nothing.
+on:
+  pull_request:
+    paths:
+      - apps/desktop/**
+      - crates/lagom-core/**
+      - brand/app-icon/**
+      - vendor/**
+      - Cargo.toml
+      - Cargo.lock
+      - scripts/package-windows.*
+      - scripts/windows-start.ps1
+      - .github/workflows/windows-start.yml
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Test the installer of this release (a tag such as v1.2.3) and build nothing
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    name: Start lagom.exe ${{ matrix.release }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['', v0.1.30-beta.13]
+    env:
+      RELEASE: ${{ inputs.release || matrix.release }}
+      SHOTS: ${{ github.workspace }}\target\windows-start
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
+        if: ${{ !env.RELEASE }}
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ !env.RELEASE }}
+      - name: Build lagom.exe and the installer
+        id: build
+        if: ${{ !env.RELEASE }}
+        shell: pwsh
+        run: scripts/package-windows.ps1
+      - name: Download the release installer
+        id: download
+        if: ${{ env.RELEASE }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download $env:RELEASE --repo $env:GITHUB_REPOSITORY --pattern lagom-windows-x64-setup.exe --dir target/windows
+      # The screenshots depend on it: hosted runners have no GPU, so Direct3D runs on WARP.
+      - name: Show the Windows version and display adapter
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption, Version, OSArchitecture
+          Get-CimInstance Win32_VideoController | Format-List Name, DriverVersion, VideoModeDescription
+      - name: First start with an empty data directory
+        if: ${{ !env.RELEASE }}
+        shell: pwsh
+        run: scripts/windows-start.ps1 -Exe target\release\lagom.exe -Name first-start -Out $env:SHOTS -Environment @{ LAGOM_DATA_DIR = "$env:RUNNER_TEMP\lagom-first-start" }
+      # The starts are independent: one that fails does not skip the next.
+      - name: Start the demo
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: scripts/windows-start.ps1 -Exe target\release\lagom.exe -Name demo -Out $env:SHOTS -Environment @{ LAGOM_DEMO = '1' }
+      - name: Install and start the installed lagom
+        if: ${{ !cancelled() && (steps.build.outcome == 'success' || steps.download.outcome == 'success') }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force $env:SHOTS | Out-Null
+          $installer = (Get-Item target\windows\lagom-*-setup.exe).FullName
+          $setup = Start-Process $installer -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$env:SHOTS\install.log"
+          if ($setup.ExitCode -ne 0) { throw "The installer exited with code $($setup.ExitCode)" }
+          scripts/windows-start.ps1 -Exe "$env:LOCALAPPDATA\Programs\lagom\lagom.exe" -Name installed -Out $env:SHOTS
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-start${{ matrix.release && format('-{0}', matrix.release) }}
+          path: target/windows-start
+          if-no-files-found: error
