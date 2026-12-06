@@ -58,9 +58,10 @@ enum Storage {
     }
 
     /// DEBUG builds launched with `-LagomDemoCalendarView Day|Week|Month` open Calendar's view on that one, for screenshots without taps.
-    static var calendarView: CalendarSpan? {
+    /// A raw name: CI compiles this file without `PlannerModel.swift`.
+    static var calendarView: String? {
         #if DEBUG
-        demo ? UserDefaults.standard.string(forKey: "LagomDemoCalendarView").flatMap(CalendarSpan.init(rawValue:)) : nil
+        demo ? UserDefaults.standard.string(forKey: "LagomDemoCalendarView") : nil
         #else
         nil
         #endif

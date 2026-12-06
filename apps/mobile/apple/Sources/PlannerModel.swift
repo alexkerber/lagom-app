@@ -12,7 +12,7 @@ final class PlannerModel {
     var todos: [Int64: [Todo]] = [:]
     var agenda: [AgendaItem] = []
     /// Calendar's Day, Week or Month. A phone opens on Day and an iPad on Week, as they did before Month.
-    var span: CalendarSpan = Storage.calendarView ?? (UIDevice.current.userInterfaceIdiom == .pad ? .week : .day)
+    var span: CalendarSpan = Storage.calendarView.flatMap(CalendarSpan.init(rawValue:)) ?? (UIDevice.current.userInterfaceIdiom == .pad ? .week : .day)
     /// The day Calendar is on: Day's day, a day in Week's week or Month's month.
     // shortcut: a time zone change keeps the old midnight's instant until Today is tapped; re-anchor on NSSystemTimeZoneDidChange if travellers report it.
     var anchor = Calendar.current.startOfDay(for: Date())
