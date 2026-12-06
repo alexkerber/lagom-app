@@ -47,7 +47,7 @@ Values: **yes**, **partial** (the note says what is missing) or **no**.
 | Feature    | Desktop                     | iOS                                                           | Android                                                                                                                                       |
 | ---------- | --------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | Today page | yes, `main_window/home.rs`  | yes, `PlannerViews.swift:10`                                  | yes (android/planner), `PlannerScreen.kt:118`; page bar `MainActivity.kt:214`                                                                 |
-| Calendar   | yes, `main_window/week.rs`  | partial: needs a Google account, `PlannerViews.swift:368,404` | partial (round 3): the phone day list, `PlannerScreen.kt:390`; the iPad week grid on tablets, `PlannerScreen.kt:438`; same Google empty state |
+| Calendar   | yes, `main_window/week.rs`  | partial: Day, Week and Month, `PlannerViews.swift:905`; iPad grids, phone Week list and Month dots; needs a Google account or device calendars | partial (round 3): the phone day list, `PlannerScreen.kt:390`; the iPad week grid on tablets, `PlannerScreen.kt:438`; same Google empty state |
 | Todo lists | yes, `main_window/tasks.rs` | yes, `PlannerViews.swift:231,312`                             | yes (android/planner), `PlannerScreen.kt:236`                                                                                                 |
 
 ## Gaps, ranked by daily impact

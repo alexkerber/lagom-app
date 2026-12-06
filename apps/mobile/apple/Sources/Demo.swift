@@ -57,6 +57,15 @@ enum Storage {
         #endif
     }
 
+    /// DEBUG builds launched with `-LagomDemoCalendarView Day|Week|Month` open Calendar's view on that one, for screenshots without taps.
+    static var calendarView: CalendarSpan? {
+        #if DEBUG
+        demo ? UserDefaults.standard.string(forKey: "LagomDemoCalendarView").flatMap(CalendarSpan.init(rawValue:)) : nil
+        #else
+        nil
+        #endif
+    }
+
     /// DEBUG `-LagomDemo -LagomMockSignIn ok|cancel|error`: the intro on an empty store, and "Continue with Google"
     /// without its page (Microsoft stays real): ok adds the demo's accounts, cancel is a closed page, error a failed exchange.
     static var mockSignIn: String? {

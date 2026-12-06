@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 /// Today, Todo, Calendar and mailbox counts. Core owns the task and event rules; this holds what the pages show.
 @MainActor @Observable
@@ -10,10 +11,14 @@ final class PlannerModel {
     /// Each list's tasks, open first, as core orders them.
     var todos: [Int64: [Todo]] = [:]
     var agenda: [AgendaItem] = []
-    /// iPad Calendar's week: its Monday and that week's events.
-    // shortcut: a time zone change keeps the old Monday's instant until Today is tapped; re-anchor on NSSystemTimeZoneDidChange if travellers report it.
-    var weekStart = PlannerModel.monday(Date())
-    var week: [AgendaItem] = []
+    /// Calendar's Day, Week or Month. A phone opens on Day and an iPad on Week, as they did before Month.
+    var span: CalendarSpan = Storage.calendarView ?? (UIDevice.current.userInterfaceIdiom == .pad ? .week : .day)
+    /// The day Calendar is on: Day's day, a day in Week's week or Month's month.
+    // shortcut: a time zone change keeps the old midnight's instant until Today is tapped; re-anchor on NSSystemTimeZoneDidChange if travellers report it.
+    var anchor = Calendar.current.startOfDay(for: Date())
+    /// The first loaded day; `range` holds the events of the `span.days` days from it.
+    var rangeStart: Date { span.start(anchor) }
+    var range: [AgendaItem] = []
     var calendarConnected = false
     /// Google accounts that still need calendar access: Calendar and Today offer it.
     var calendarAccess: [MailAccount] = []
@@ -122,19 +127,20 @@ final class PlannerModel {
                 : device == nil ? try await core.eventCalendars() : []
             self.agenda = agenda
         } catch { self.error = error.localizedDescription }
-        await reloadWeek()
+        await reloadRange()
     }
 
-    private var weekLoad = 0
+    private var rangeLoad = 0
 
-    func reloadWeek() async {
+    func reloadRange() async {
         guard let core else { return }
-        weekLoad += 1
-        let load = weekLoad
+        rangeLoad += 1
+        let load = rangeLoad
+        let (start, days) = (rangeStart, span.days)
         do {
-            let week = try await core.agenda(startDay: DateWords().coreDay(weekStart), days: 7)
-            if load == weekLoad { self.week = withDevice(week, from: weekStart, days: 7) } // only the latest request lands
-        } catch { if load == weekLoad { self.error = error.localizedDescription } }
+            let items = try await core.agenda(startDay: DateWords().coreDay(start), days: UInt32(days))
+            if load == rangeLoad { range = withDevice(items, from: start, days: days) } // only the latest request lands
+        } catch { if load == rangeLoad { self.error = error.localizedDescription } }
     }
 
     /// Core's events with the device's for the same days, once the device's calendars are allowed.
@@ -151,11 +157,20 @@ final class PlannerModel {
         await reload()
     }
 
-    /// Moves the week by `weeks`; 0 goes back to this week.
-    func showWeek(_ weeks: Int) async {
-        weekStart = weeks == 0 ? Self.monday(Date()) : Calendar.current.date(byAdding: .day, value: 7 * weeks, to: weekStart) ?? weekStart
-        week = []
-        await reloadWeek()
+    /// Shows `day` in `span`; loads again only when the loaded days change.
+    func show(_ span: CalendarSpan, at day: Date) async {
+        let day = Calendar.current.startOfDay(for: day)
+        let same = span.start(day) == rangeStart && span.days == self.span.days
+        self.span = span
+        anchor = day
+        if same { return }
+        range = []
+        await reloadRange()
+    }
+
+    /// Previous or next day, week or month; 0 goes back to today.
+    func move(_ delta: Int) async {
+        await show(span, at: delta == 0 ? Date() : span.moved(anchor, by: delta))
     }
 
     /// Saves a new event; nil on success, else the core's words for the form. Google's copy is cached,
@@ -249,6 +264,40 @@ final class PlannerModel {
         guard let core, !name.isEmpty else { return }
         do { _ = try await core.addTodoList(name: name) } catch { self.error = error.localizedDescription }
         await reloadTodos()
+    }
+}
+
+/// Calendar's views, desktop `week::View`.
+enum CalendarSpan: String, CaseIterable, Identifiable {
+    case day = "Day", week = "Week", month = "Month"
+
+    var id: Self { self }
+
+    /// The first loaded day. Day loads its whole week, for the week strip above it; Month loads its 6 × 7 grid
+    /// from the Monday on or before the 1st, as desktop `View::start`.
+    func start(_ anchor: Date, calendar: Calendar = .current) -> Date {
+        switch self {
+        case .day, .week: PlannerModel.monday(anchor, calendar: calendar)
+        case .month: PlannerModel.monday(calendar.dateInterval(of: .month, for: anchor)?.start ?? anchor, calendar: calendar)
+        }
+    }
+
+    /// Days loaded from `start`: a week, or Month's six.
+    var days: Int { self == .month ? 42 : 7 }
+
+    /// Each loaded day at local midnight.
+    func grid(_ anchor: Date, calendar: Calendar = .current) -> [Date] {
+        let start = start(anchor, calendar: calendar)
+        return (0..<days).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+    }
+
+    /// Previous and next, desktop `move_week`: a day, a week, or a month, which lands on its 1st.
+    func moved(_ anchor: Date, by delta: Int, calendar: Calendar = .current) -> Date {
+        switch self {
+        case .day: calendar.date(byAdding: .day, value: delta, to: anchor) ?? anchor
+        case .week: calendar.date(byAdding: .day, value: 7 * delta, to: anchor) ?? anchor
+        case .month: calendar.date(byAdding: .month, value: delta, to: calendar.dateInterval(of: .month, for: anchor)?.start ?? anchor) ?? anchor
+        }
     }
 }
 
