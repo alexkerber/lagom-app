@@ -239,7 +239,7 @@ impl MainWindow {
                 .child(editor.fields[index].clone()));
         let mut sheet = div().id("new-event-sheet").debug_selector(|| "new-event-sheet".into())
             .key_context("NewEvent").relative().occlude().w(px(SHEET_W)).max_h(relative(0.9)).overflow_y_scroll().p(px(20.))
-            .rounded(px(radius::PANEL)).border_1().border_color(t.line).bg(t.raised).shadow_lg()
+            .rounded(px(radius::PANEL)).border_1().border_color(t.line).bg(t.raised)
             .flex().flex_col().gap(px(12.))
             .on_action(|_: &crate::text_input::FocusNext, window, _| window.focus_next())
             .on_action(|_: &crate::text_input::FocusPrev, window, _| window.focus_prev())

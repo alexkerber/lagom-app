@@ -747,7 +747,6 @@ impl Compose {
             .border_1()
             .border_color(t.line)
             .rounded(px(radius::PANEL))
-            .shadow_lg()
             .overflow_hidden()
             // The fading sheet keeps its hitboxes: a click must not refocus a field and take ⌘Z.
             .when(self.phase == Phase::Sent, |d| d.capture_any_mouse_down(|_, _, cx| cx.stop_propagation()))

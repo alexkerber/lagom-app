@@ -33,7 +33,7 @@ internal fun List<MailCounts>.sidebarCount(box: Mailbox, account: String? = null
     // Top 4 dp: the toggle sits where the folded rail has it, level with the page title.
     Column(Modifier.width(240.dp).fillMaxHeight().padding(horizontal = 12.dp).padding(top = 4.dp)) {
         // No logo, as the iPad sidebar: its toggle, then the pages.
-        LagomIconButton("Hide sidebar", R.drawable.ic_sidebar, Modifier.offset(x = (-4).dp), onClick = hide)
+        LagomIconButton("Hide sidebar", R.drawable.ic_sidebar, Modifier.offset(x = (-4).dp), enabled = enabled, onClick = hide)
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 AppSection.entries.forEach { page ->

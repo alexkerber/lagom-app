@@ -20,6 +20,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.*
 import androidx.compose.animation.core.EaseOut
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
@@ -33,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -384,11 +386,14 @@ class MainActivity : ComponentActivity() {
         bottomBar = { if (!sidebar && bar) LagomBar(section, planner.unreadCount, ::choose) }) { padding ->
         Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             if (sidebar) {
-                AnimatedVisibility(sidebarOpen, enter = expandHorizontally(), exit = shrinkHorizontally()) {
-                    LagomSidebar(model, section, planner.unreadCount, enabled = !mailOpen && !formOpen, hide = { openSidebar(false) }, choose = ::choose)
+                val navEnabled = !mailOpen && !formOpen
+                // Dimmed while it cannot be used, so it reads as out of reach beside a full-screen form.
+                val navAlpha by animateFloatAsState(if (navEnabled) 1f else 0.4f, label = "nav-alpha")
+                AnimatedVisibility(sidebarOpen, Modifier.alpha(navAlpha), enter = expandHorizontally(), exit = shrinkHorizontally()) {
+                    LagomSidebar(model, section, planner.unreadCount, enabled = navEnabled, hide = { openSidebar(false) }, choose = ::choose)
                 }
-                AnimatedVisibility(!sidebarOpen, enter = expandHorizontally(), exit = shrinkHorizontally()) {
-                    LagomRail(section, planner.unreadCount, enabled = !mailOpen && !formOpen, show = { openSidebar(true) }, choose = ::choose)
+                AnimatedVisibility(!sidebarOpen, Modifier.alpha(navAlpha), enter = expandHorizontally(), exit = shrinkHorizontally()) {
+                    LagomRail(section, planner.unreadCount, enabled = navEnabled, show = { openSidebar(true) }, choose = ::choose)
                 }
             }
             // The page meets the sidebar at a straight edge and runs to the screen's edges, as desktop and iPad.
@@ -433,7 +438,7 @@ private enum class Stage { LOADING, ONBOARDING, HOME }
 /** The folded sidebar: Material's navigation rail with the pages and the button that unfolds it. */
 @Composable private fun LagomRail(section: AppSection, unread: Int, enabled: Boolean, show: () -> Unit, choose: (AppSection) -> Unit) {
     val c = lagom
-    NavigationRail(containerColor = c.sidebar, header = { LagomIconButton("Show sidebar", R.drawable.ic_sidebar, onClick = show) }) {
+    NavigationRail(containerColor = c.sidebar, header = { LagomIconButton("Show sidebar", R.drawable.ic_sidebar, enabled = enabled, onClick = show) }) {
         AppSection.entries.forEach { page ->
             NavigationRailItem(page == section, { choose(page) }, enabled = enabled,
                 modifier = Modifier.semantics { if (page == AppSection.MAIL && unread > 0) stateDescription = "$unread unread" },
