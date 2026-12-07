@@ -83,9 +83,10 @@ class MailModelTest {
         assertEquals(0, core.syncs)
         model.finishSignIn("com.googleusercontent.apps.fixture:/oauth2redirect?state=pending", planner); runCurrent()
         assertEquals(listOf("fixture"), core.googleSyncs)
+        assertEquals(listOf("fixture"), core.mailOnlySyncs)
         assertTrue(model.signingIn)
         model.setForeground(true)
-        assertEquals(0, core.syncs)
+        assertEquals(1, core.syncs)
         google.complete(Unit); runCurrent()
         assertNotNull(planner.today)
         assertFalse(model.signingIn)
@@ -1493,6 +1494,11 @@ internal class FakeCore : LagomCoreInterface {
     var googleGate: CompletableDeferred<Unit>? = null
     val googleSyncs = mutableListOf<String>()
     override suspend fun syncGoogle(accountId: String) { googleSyncs += accountId; googleGate?.await() }
+    val mailOnlySyncs = mutableListOf<String>()
+    override suspend fun syncMailWithProgress(accountId: String, progress: InboxProgress) {
+        mailOnlySyncs += accountId
+        syncAllWithProgress(progress)
+    }
     override suspend fun sync(accountId: String) = syncAll()
     var conversationIds = emptyList<Long>()
     override suspend fun conversation(messageId: Long) = (conversationIds.ifEmpty { listOf(messageId) }).map { message(it) }

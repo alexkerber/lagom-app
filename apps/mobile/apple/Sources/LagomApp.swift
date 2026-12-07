@@ -37,6 +37,7 @@ struct LagomApp: App {
                 case .app: RootView(model: model, planner: planner).transition(.opacity)
                 }
             }
+            .environment(planner)
             .animation(Motion.move(reduceMotion), value: stage)
             // After the intro the app opens on Mail's unified Inbox, whatever the last account left behind.
             .onChange(of: stage) { _, stage in

@@ -234,7 +234,8 @@ struct Stores { path: std::path::PathBuf, local: Mutex<Store>,
 
 impl LagomCore {
     async fn install_sign_in(&self, signed: lagom_core::oauth::SignedIn, grant: Option<String>) -> Result<SignInResult> {
-        let calendar_grant = grant.is_some();
+        let calendar_grant = signed.account.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google)
+            && (lagom_core::oauth::calendar_allowed(&signed.scopes) || lagom_core::oauth::tasks_allowed(&signed.scopes));
         let account = if let Some(target) = grant {
             self.run_stores(move |stores| {
                 let _removal = stores.removal.write().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -362,7 +363,7 @@ async fn add(store: &Store, account: Account, password: Zeroizing<String>) -> la
     let _ = session.logout().await;
     Ok(account.into())
 }
-/// Sent after an account's Inbox is committed and the folder lock has been released.
+/// Signals committed Inbox rows. Read them asynchronously on the local connection.
 #[uniffi::export(callback_interface)]
 pub trait InboxProgress: Send + Sync {
     fn inbox_synced(&self);
@@ -400,7 +401,9 @@ fn sync_account(stores: &Stores, a: &Account, progress: Option<&dyn InboxProgres
         let mut store = stores.folder_lock();
         let result = network(async {
             if session.is_none() { session = Some(ImapSync::login(a, &password).await?); }
-            session.as_mut().unwrap().sync_folder(&mut store, folder.id, DEFAULT_LIMIT).await
+            session.as_mut().unwrap().sync_folder_with_progress(&mut store, folder.id, DEFAULT_LIMIT, || {
+                if let Some(progress) = progress { progress.inbox_synced(); }
+            }).await
         });
         drop(store);
         if folder.role == FolderRole::Inbox && result.is_ok() {
@@ -417,13 +420,12 @@ fn sync_account(stores: &Stores, a: &Account, progress: Option<&dyn InboxProgres
     if let Some(error) = first { return Err(error); }
     match error { Some(error) => Err(error), None => Ok(()) }
 }
-/// Mail, then Calendar and Google Tasks, which run even when mail failed.
+/// Refresh the planner before IMAP backfill. A planner failure still allows mail to sync.
 fn sync_with_google(stores: &Stores, a: &Account, progress: Option<&dyn InboxProgress>) -> lagom_core::Result<()> {
-    let mail = sync_account(stores, a, progress);
-    if a.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google) {
-        let _ = sync_google(stores, &a.id);
-    }
-    mail
+    let planner = if a.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google) {
+        sync_google(stores, &a.id)
+    } else { Ok(()) };
+    sync_account(stores, a, progress).and(planner)
 }
 /// Both granted services get a turn, even if the first fetch fails; either failure is reported.
 fn sync_google(stores: &Stores, id: &str) -> lagom_core::Result<()> {
@@ -563,6 +565,13 @@ impl LagomCore {
     }
     pub async fn sync(&self, account_id: String) -> Result<()> {
         self.run_sync(move |stores| { let a = account(&stores.folder_lock(), &account_id)?; sync_with_google(stores, &a, None) }).await
+    }
+    /// Mail for a newly authorized account whose planner is already refreshing independently.
+    pub async fn sync_mail_with_progress(&self, account_id: String, progress: Box<dyn InboxProgress>) -> Result<()> {
+        self.run_sync(move |stores| {
+            let a = account(&stores.folder_lock(), &account_id)?;
+            sync_account(stores, &a, Some(progress.as_ref()))
+        }).await
     }
     /// Calendar and Google Tasks for one account. It waits for no mail sync: its own lock serializes it.
     pub async fn sync_google(&self, account_id: String) -> Result<()> {

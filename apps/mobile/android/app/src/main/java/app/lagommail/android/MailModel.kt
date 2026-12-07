@@ -253,6 +253,8 @@ internal class MailModel(
                 sync()
                 return@perform
             }
+            perform { sync(mailOnlyFor = result.account.id) }
+            reload()
             planner.refreshGrant(core, result.account.id)
         } catch (e: Exception) {
             // The redirect held back the foreground sync; a failed sign-in must not leave mail unsynced.
@@ -262,8 +264,6 @@ internal class MailModel(
             redirects--
             if (redirects == 0) { form?.connecting = false; signingIn = false }
         }
-        perform { sync() }
-        reload()
     }
     /** The redirect and planner refresh keep the grant button busy. */
     var signingIn by mutableStateOf(false); private set
@@ -300,7 +300,7 @@ internal class MailModel(
         wake?.cancel(); wake = null
         if (active) {
             start(); reload()
-            // Returning from consent starts mail sync after the planner refresh.
+            // The consent callback starts its own mail sync.
             if (!redirectPending && !signingIn) sync()
             // The one-time store cleanup after an upgrade, started only while visible; false tries again next start.
             if (foreground && !storeClean) storeClean = try { core?.cleanUpStore() ?: false }
@@ -521,18 +521,20 @@ internal class MailModel(
         perform { if (syncing) reload() }
     }
 
-    suspend fun sync() {
+    suspend fun sync(mailOnlyFor: String? = null) {
         val core = core?.takeUnless { demo } ?: return
         if (syncing) { syncAgain = true; return }
         syncing = true
+        var account = mailOnlyFor
         try {
             do {
                 syncAgain = false
                 try {
-                    core.syncAllWithProgress(this)
+                    if (account == null) core.syncAllWithProgress(this) else core.syncMailWithProgress(account, this)
                     syncState = SyncState.Synced(now() / 1000)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { syncState = SyncState.Failed; error = e.mailMessage() }
+                account = null
                 reload()
             } while (syncAgain)
         } finally { syncing = false; synced = true }

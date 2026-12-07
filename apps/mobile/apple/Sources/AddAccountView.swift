@@ -112,7 +112,7 @@ struct AddAccountView: View {
         error = nil
         defer { connecting = false }
         do {
-            guard try await model.signIn(.microsoft, browser: browser, exchanging: { connecting = true }) else { return }
+            guard try await model.signIn(.microsoft, browser: browser, exchanging: { connecting = true }) != nil else { return }
             dismiss()
             await model.sync()
         } catch { self.error = error.localizedDescription }
@@ -153,48 +153,48 @@ struct AddAccountView: View {
 extension MailAccount: Identifiable {}
 
 extension MailModel {
-    /// Signs in on the provider's own page and adds the account; false when the user closed the page.
+    /// Signs in on the provider's own page and adds the account; nil when the user closed the page.
     /// `exchanging` runs once the page has returned, while the core trades its code for tokens.
-    func signIn(_ provider: SignInProvider, browser: WebAuthenticationSession, exchanging: () -> Void) async throws -> Bool {
-        guard let core else { return false }
+    func signIn(_ provider: SignInProvider, browser: WebAuthenticationSession, exchanging: () -> Void) async throws -> SignInResult? {
+        guard let core else { return nil }
         if Storage.review { throw MailError.Failed(reason: Storage.reviewOnly) }
         if let mock = Storage.mockSignIn, provider == .google { return try await mockSignIn(mock, exchanging: exchanging) }
         return try await authenticate(core.beginSignIn(provider: provider), browser: browser, exchanging: exchanging)
     }
 
-    /// Adds Google Calendar and Tasks to a Google account on Google's own page; false when the user closed it.
-    func allowCalendar(_ account: String, browser: WebAuthenticationSession, exchanging: () -> Void) async throws -> Bool {
-        guard let core else { return false }
-        // No mailbox reload here: the planner refreshes first and the mail sync that follows reloads.
+    /// Adds Google Calendar and Tasks to a Google account on Google's own page; nil when the user closed it.
+    func allowCalendar(_ account: String, browser: WebAuthenticationSession, exchanging: () -> Void) async throws -> SignInResult? {
+        guard let core else { return nil }
+        // No mailbox reload here: the mail sync after consent reloads.
         return try await authenticate(core.beginCalendarAccess(accountId: account), browser: browser, exchanging: exchanging, reload: false)
     }
 
     /// `Storage.mockSignIn`: page and exchange take two seconds; ok seeds the demo's
     /// Google accounts (mail scopes only, so Calendar offers its grant).
-    private func mockSignIn(_ outcome: String, exchanging: () -> Void) async throws -> Bool {
+    private func mockSignIn(_ outcome: String, exchanging: () -> Void) async throws -> SignInResult? {
         // At once, unlike the real page: the page's modal sheet is what keeps Back and the rows from a second tap.
         exchanging()
         try await Task.sleep(for: .seconds(2))
-        if outcome == "cancel" { return false }
+        if outcome == "cancel" { return nil }
         if outcome == "error" { throw MailError.Failed(reason: "Google did not accept the sign-in. Try again.") }
         try seedDemoWithoutCalendar(dataDir: Storage.directory().path, state: "google")
         await reload()
-        return true
+        return accounts.first.map { SignInResult(account: $0, calendarGrant: false) }
     }
 
-    private func authenticate(_ start: SignInStart, browser: WebAuthenticationSession, exchanging: () -> Void, reload reloads: Bool = true) async throws -> Bool {
-        guard let core else { return false }
-        guard let url = URL(string: start.url) else { return false }
+    private func authenticate(_ start: SignInStart, browser: WebAuthenticationSession, exchanging: () -> Void, reload reloads: Bool = true) async throws -> SignInResult? {
+        guard let core else { return nil }
+        guard let url = URL(string: start.url) else { return nil }
         let redirect: URL
         do {
             // Ephemeral: no cookies shared with Safari and no system prompt. The core checks the redirect's state.
             redirect = try await browser.authenticate(using: url, callback: .customScheme(start.callbackScheme),
                 preferredBrowserSession: .ephemeral, additionalHeaderFields: [:])
-        } catch let stopped as ASWebAuthenticationSessionError where stopped.code == .canceledLogin { return false }
+        } catch let stopped as ASWebAuthenticationSessionError where stopped.code == .canceledLogin { return nil }
         exchanging()
-        _ = try await core.finishSignIn(callbackUrl: redirect.absoluteString)
+        let result = try await core.finishSignIn(callbackUrl: redirect.absoluteString)
         if reloads { await reload() }
-        return true
+        return result
     }
 }
 

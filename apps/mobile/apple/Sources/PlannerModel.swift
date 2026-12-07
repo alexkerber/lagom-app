@@ -68,6 +68,15 @@ final class PlannerModel {
     /// Lists are loaded and none has an open task: To-do shows its clear-day sentence.
     var allClear: Bool { !lists.isEmpty && lists.allSatisfy { todos[$0.id]?.contains { !$0.done } == false } }
 
+    func syncAfterSignIn(_ result: SignInResult?, mail: MailModel) async {
+        guard let result, result.calendarGrant, let core = mail.core else { await mail.sync(); return }
+        self.core = core
+        Task { await mail.sync(mailOnlyFor: result.account.id) }
+        do { try await core.syncGoogle(accountId: result.account.id) }
+        catch { self.error = error.localizedDescription }
+        await reload()
+    }
+
     func reload() async {
         await reloadMail()
         await reloadTodos()

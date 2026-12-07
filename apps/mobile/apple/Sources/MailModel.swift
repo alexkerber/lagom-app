@@ -433,7 +433,7 @@ final class MailModel: InboxProgress {
         if !active, let draft = composeDraft { await keep(draft) }
         if active {
             await reload()
-            // Returning from consent starts mail sync after the planner refresh.
+            // The consent callback starts its own mail sync.
             if !grantingCalendar { await sync() }
         }
     }
@@ -607,21 +607,27 @@ final class MailModel: InboxProgress {
         }
     }
 
-    func sync() async {
+    func sync(mailOnlyFor grantedAccount: String? = nil) async {
         guard let core, !demo else { return }
         if syncing { syncAgain = true; return }
         syncing = true
         // A sync before the first account says nothing about that account's list.
         defer { syncing = false; if !accounts.isEmpty { synced = true } }
+        var mailOnly = grantedAccount
         repeat {
             syncAgain = false
             do {
-                try await core.syncAllWithProgress(progress: self)
+                if let account = mailOnly {
+                    try await core.syncMailWithProgress(accountId: account, progress: self)
+                } else {
+                    try await core.syncAllWithProgress(progress: self)
+                }
                 syncState = .synced(at: Int64(Date().timeIntervalSince1970))
             } catch {
                 syncState = .failed
                 self.error = error.localizedDescription
             }
+            mailOnly = nil
             await reload()
         } while syncAgain
     }

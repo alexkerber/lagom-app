@@ -252,7 +252,13 @@ async fn folder_failure_keeps_inbox_first_and_reconnects_for_remaining_folders()
                             let header = "From: sender@example.test\r\nSubject: Fixture\r\nMessage-ID: <fixture@example.test>\r\nContent-Type: text/plain\r\n\r\n";
                             format!("* 1 FETCH (UID 1 FLAGS () RFC822.SIZE 200 BODYSTRUCTURE (\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 4 1) BODY[HEADER]<0> {{{}}}\r\n{header})\r\n", header.len())
                         } else if cmd == "UID FETCH 1 (UID BODY.PEEK[TEXT])" { "* 1 FETCH (UID 1 BODY[TEXT] {4}\r\nbody)\r\n".into() }
-                        else if cmd == "UID FETCH 1 (UID FLAGS)" { "* 1 FETCH (UID 1 FLAGS ())\r\n".into() }
+                        else if cmd == "UID FETCH 1 (UID FLAGS)" {
+                            if all && selected.last().is_some_and(|(_, name)| name == "\"INBOX\"") {
+                                progress.try_recv().expect("first committed Inbox row before flag reconciliation");
+                                assert_eq!(reader.inbox(10, 0).await.unwrap().len(), 1);
+                            }
+                            "* 1 FETCH (UID 1 FLAGS ())\r\n".into()
+                        }
                         else if cmd == "LOGOUT" { "* BYE bye\r\n".into() }
                         else { panic!("unexpected command {cmd}"); };
                         socket.get_mut().write_all(format!("{data}{tag} OK done\r\n").as_bytes()).await.unwrap();
@@ -2016,6 +2022,22 @@ fn rotated_token_waits_for_credential_replacement() {
         done.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
     });
     assert_eq!(account.password().unwrap().as_str(), "fixture");
+}
+
+#[tokio::test]
+async fn new_google_sign_in_uses_the_returned_planner_scopes() {
+    for (scopes, granted) in [("https://mail.google.com/", false), (lagom_core::oauth::GOOGLE_TASKS_SCOPE, true),
+        ("https://www.googleapis.com/auth/calendar.readonly", true)] {
+        let (_dir, core) = fixture();
+        let server = ServerConfig { host: "imap.gmail.com".into(), port: 993, username: "grant@example.test".into(), security: Security::Tls };
+        let mut a = Account::new(server.username.clone(), server.clone(), server).unwrap();
+        a.auth = lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google);
+        a.provider_subject = Some("subject".into());
+        let signed = lagom_core::oauth::SignedIn { email: a.email.clone(), display_name: a.display_name.clone(),
+            account: a, scopes: scopes.into(), refresh_token: Zeroizing::new("new".into()),
+            access_token: Zeroizing::new("access".into()), expires_in: 3600 };
+        assert_eq!(core.install_sign_in(signed, None).await.unwrap().calendar_grant, granted);
+    }
 }
 
 #[tokio::test]

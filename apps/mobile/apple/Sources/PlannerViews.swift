@@ -228,17 +228,14 @@ private struct CalendarAccessButton: View {
     }
 
     private func allow() async {
-        guard let core = model.core, !model.grantingCalendar else { return }
+        guard model.core != nil, !model.grantingCalendar else { return }
         model.grantingCalendar = true
-        // Mail syncs after the planner, also when the grant was cancelled or failed: the foreground sync waited for it.
-        defer { connecting = false; model.grantingCalendar = false; Task { await model.sync() } }
+        defer { connecting = false; model.grantingCalendar = false }
         do {
-            let finished = try await model.allowCalendar(account.id, browser: browser, exchanging: { connecting = true })
-            guard finished else { return }
-            do { try await core.syncGoogle(accountId: account.id) }
-            catch { planner.error = error.localizedDescription }
-            await planner.reload()
-        } catch { planner.error = error.localizedDescription }
+            let result = try await model.allowCalendar(account.id, browser: browser, exchanging: { connecting = true })
+            if let result { await planner.syncAfterSignIn(result, mail: model) }
+            else { Task { await model.sync() } }
+        } catch { planner.error = error.localizedDescription; Task { await model.sync() } }
     }
 }
 
