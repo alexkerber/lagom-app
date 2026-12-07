@@ -808,7 +808,8 @@ pub struct Folder {
     pub unread: u64,
 }
 impl Folder {
-    /// No sync of this folder has finished since it was listed or its UIDVALIDITY changed.
+    /// No sync has stored a checkpoint since the folder was listed or its UIDVALIDITY changed. An empty
+    /// folder on a server that omits UIDNEXT looks the same.
     pub fn never_synced(&self) -> bool {
         self.last_uid == 0 && self.uidnext.is_none()
     }

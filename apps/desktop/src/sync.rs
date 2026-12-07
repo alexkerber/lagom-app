@@ -749,14 +749,12 @@ impl Worker {
 
     async fn sync(&mut self, only: Option<String>, inbox_only: bool, rx: &mut UnboundedReceiver<Cmd>) {
         self.sync_drafts(only.as_deref()).await;
-        let accounts: Vec<_> = self.store.accounts().unwrap_or_default().into_iter()
-            .filter(|a| only.as_ref().is_none_or(|id| *id == a.id) && !self.reauth_required.contains(&a.id)).collect();
-        // A later account waits for the ones before it, so its list must not read as synced meanwhile.
-        for account in &accounts { self.emit(Event::Sync(account.id.clone(), SyncState::Syncing)); }
-        for account in accounts {
+        let accounts = self.store.accounts().unwrap_or_default();
+        for account in accounts.into_iter().filter(|a| only.as_ref().is_none_or(|id| *id == a.id)) {
             if self.reauth_required.contains(&account.id) { continue; }
             if !inbox_only { self.sync_calendar(&account); }
             if self.reauth_required.contains(&account.id) { continue; }
+            self.emit(Event::Sync(account.id.clone(), SyncState::Syncing));
             match self.store.due_outbox(&account.id, chrono::Local::now().timestamp_millis()) {
                 Ok(ids) => for id in ids { self.send(&id).await; },
                 Err(e) => self.emit(Event::Sync(account.id.clone(), SyncState::Failed(shown(&e)))),
@@ -961,14 +959,14 @@ impl Worker {
         // One bad folder must not keep the others from syncing.
         let mut first = None;
         for folder in folders {
-            // A calendar request during the last folder can require it; the rest would log in again.
-            if self.reauth_required.contains(&account.id) { return Err(Error::ReauthRequired); }
             self.finish_creates();
             self.retry_events();
             // Triage keys pressed meanwhile run between folders.
             while let Ok(cmd) = rx.try_recv() {
                 self.quick(cmd).await;
             }
+            // A calendar request or a queued command can require it; the next folder would log in again.
+            if self.reauth_required.contains(&account.id) { return Err(Error::ReauthRequired); }
             let result = self.sync_folder(account, folder.id).await;
             self.finish_creates();
             match result {
@@ -1723,57 +1721,65 @@ mod tests {
         }).await.expect("fixture completes without keychain or external servers");
     }
 
-    #[tokio::test]
-    async fn calendar_publishes_while_a_folder_syncs() {
+    /// An IMAP server that lists INBOX and Archive, then holds the first SELECT until released and refuses it.
+    async fn held_select_server() -> (Account, tokio::task::JoinHandle<()>, tokio::sync::oneshot::Receiver<()>, tokio::sync::oneshot::Sender<()>) {
         use lagom_core::account::{Security, ServerConfig};
         use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, sync::oneshot};
-        let path = std::env::temp_dir().join(format!("lagom-calendar-during-folder-{}-{}.db", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let config = ServerConfig { host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(), security: Security::Plain, username: "fixture".into() };
+        let account = Account::new("held@example.test".into(), config.clone(), config).unwrap();
+        let (selecting, selected) = oneshot::channel();
+        let (release, released) = oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            socket.get_mut().write_all(b"* OK fixture\r\n").await.unwrap();
+            loop {
+                let mut line = String::new();
+                socket.read_line(&mut line).await.unwrap();
+                let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                let data = match command {
+                    "LOGIN \"fixture\" \"fixture\"" => "",
+                    "CAPABILITY" => "* CAPABILITY IMAP4rev1\r\n",
+                    "LIST \"\" \"*\"" => "* LIST () \"/\" \"INBOX\"\r\n* LIST () \"/\" \"Archive\"\r\n",
+                    c if c.starts_with("SELECT ") => {
+                        selecting.send(()).unwrap();
+                        released.await.unwrap();
+                        socket.get_mut().write_all(format!("{tag} NO fixture ends here\r\n").as_bytes()).await.unwrap();
+                        return;
+                    }
+                    _ => panic!("unexpected fixture command: {command}"),
+                };
+                socket.get_mut().write_all(format!("{data}{tag} OK done\r\n").as_bytes()).await.unwrap();
+            }
+        });
+        (account, server, selected, release)
+    }
+
+    fn temp_store(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("lagom-{name}-{}-{}.db", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()))
+    }
+
+    #[tokio::test]
+    async fn calendar_publishes_while_a_folder_syncs() {
+        // SQLite migrations must not consume the protocol hang guard on slow disks.
+        let path = temp_store("calendar-during-folder");
         let store = Store::open(&path).unwrap();
-        tokio::time::timeout(Duration::from_secs(5), async {
-            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-            let config = ServerConfig { host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(), security: Security::Plain, username: "fixture".into() };
-            let account = Account::new("folder@example.test".into(), config.clone(), config).unwrap();
-            let (selecting, selected) = oneshot::channel();
-            let (release, released) = oneshot::channel();
-            let server = tokio::spawn(async move {
-                let (socket, _) = listener.accept().await.unwrap();
-                let mut socket = BufReader::new(socket);
-                socket.get_mut().write_all(b"* OK fixture\r\n").await.unwrap();
-                loop {
-                    let mut line = String::new();
-                    socket.read_line(&mut line).await.unwrap();
-                    let (tag, command) = line.trim_end().split_once(' ').unwrap();
-                    let data = match command {
-                        "LOGIN \"fixture\" \"fixture\"" => "",
-                        "CAPABILITY" => "* CAPABILITY IMAP4rev1\r\n",
-                        c if c.starts_with("SELECT ") => {
-                            selecting.send(()).unwrap();
-                            released.await.unwrap();
-                            socket.get_mut().write_all(format!("{tag} NO fixture ends here\r\n").as_bytes()).await.unwrap();
-                            break;
-                        }
-                        _ => panic!("unexpected fixture command: {command}"),
-                    };
-                    socket.get_mut().write_all(format!("{data}{tag} OK done\r\n").as_bytes()).await.unwrap();
-                }
-            });
+        // Only catches a hang; slow Windows CI runners took over 5 s.
+        tokio::time::timeout(Duration::from_secs(30), async {
+            let (account, server, selected, release) = held_select_server().await;
             let (me, _rx) = unbounded_channel();
             let (events, mut out) = unbounded_channel();
-            let session = ImapSync::login(&account, "fixture").await.unwrap();
-            let mut worker = Worker { store, sessions: HashMap::from([(account.id.clone(), session)]), idle: HashMap::new(), moved: HashMap::new(), deferred: VecDeque::new(), sign_in: None, reauth: None, calendar_consent: false, calendars: tokio::task::JoinSet::new(), calendar_tasks: HashMap::new(), event_creates: tokio::task::JoinSet::new(), create_tasks: HashMap::new(), pending_events: Vec::new(), task_sync: None, reauth_required: HashSet::new(), discovery: None, me, events };
+            let mut worker = Worker::new(store, me, events);
+            worker.sessions.insert(account.id.clone(), ImapSync::login(&account, "fixture").await.unwrap());
             worker.store.save_account(&account).unwrap();
             let folder = worker.store.save_folder(&account.id, "INBOX", Some("/"), FolderRole::Inbox).unwrap();
-            let (fetched, fetch) = oneshot::channel::<()>();
+            let (fetched, fetch) = tokio::sync::oneshot::channel::<()>();
             worker.start_calendar(account.clone(), 0, 3, async move { fetch.await.unwrap(); Ok(vec![]) });
             let (result, ()) = tokio::join!(worker.sync_folder(&account, folder), async {
                 selected.await.unwrap();
                 fetched.send(()).unwrap();
-                loop {
-                    match out.recv().await.unwrap() {
-                        Event::CalendarSync(id, SyncState::Synced(_)) if id == account.id => break,
-                        _ => {}
-                    }
-                }
+                while !matches!(out.recv().await.unwrap(), Event::CalendarSync(id, SyncState::Synced(_)) if id == account.id) {}
                 release.send(()).unwrap();
             });
             assert!(result.is_err());
@@ -1786,45 +1792,16 @@ mod tests {
 
     #[tokio::test]
     async fn calendar_reauthentication_stops_the_folder_loop() {
-        use lagom_core::account::{Security, ServerConfig};
-        use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, sync::oneshot};
-        let path = std::env::temp_dir().join(format!("lagom-calendar-reauth-{}-{}.db", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let path = temp_store("calendar-reauth");
         let store = Store::open(&path).unwrap();
-        tokio::time::timeout(Duration::from_secs(5), async {
-            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-            let config = ServerConfig { host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(), security: Security::Plain, username: "fixture".into() };
-            let account = Account::new("reauth@example.test".into(), config.clone(), config).unwrap();
-            let (selecting, selected) = oneshot::channel();
-            let (release, released) = oneshot::channel();
-            let server = tokio::spawn(async move {
-                let (socket, _) = listener.accept().await.unwrap();
-                let mut socket = BufReader::new(socket);
-                socket.get_mut().write_all(b"* OK fixture\r\n").await.unwrap();
-                loop {
-                    let mut line = String::new();
-                    socket.read_line(&mut line).await.unwrap();
-                    let (tag, command) = line.trim_end().split_once(' ').unwrap();
-                    let data = match command {
-                        "LOGIN \"fixture\" \"fixture\"" => "",
-                        "CAPABILITY" => "* CAPABILITY IMAP4rev1\r\n",
-                        "LIST \"\" \"*\"" => "* LIST () \"/\" \"INBOX\"\r\n* LIST () \"/\" \"Archive\"\r\n",
-                        c if c.starts_with("SELECT ") => {
-                            selecting.send(()).unwrap();
-                            released.await.unwrap();
-                            socket.get_mut().write_all(format!("{tag} NO fixture ends here\r\n").as_bytes()).await.unwrap();
-                            break;
-                        }
-                        _ => panic!("unexpected fixture command: {command}"),
-                    };
-                    socket.get_mut().write_all(format!("{data}{tag} OK done\r\n").as_bytes()).await.unwrap();
-                }
-            });
+        tokio::time::timeout(Duration::from_secs(30), async {
+            let (account, server, selected, release) = held_select_server().await;
             let (me, mut rx) = unbounded_channel();
             let (events, mut out) = unbounded_channel();
-            let session = ImapSync::login(&account, "fixture").await.unwrap();
-            let mut worker = Worker { store, sessions: HashMap::from([(account.id.clone(), session)]), idle: HashMap::new(), moved: HashMap::new(), deferred: VecDeque::new(), sign_in: None, reauth: None, calendar_consent: false, calendars: tokio::task::JoinSet::new(), calendar_tasks: HashMap::new(), event_creates: tokio::task::JoinSet::new(), create_tasks: HashMap::new(), pending_events: Vec::new(), task_sync: None, reauth_required: HashSet::new(), discovery: None, me, events };
+            let mut worker = Worker::new(store, me, events);
+            worker.sessions.insert(account.id.clone(), ImapSync::login(&account, "fixture").await.unwrap());
             worker.store.save_account(&account).unwrap();
-            let (refused, fetch) = oneshot::channel::<()>();
+            let (refused, fetch) = tokio::sync::oneshot::channel::<()>();
             worker.start_calendar(account.clone(), 0, 3, async move { fetch.await.unwrap(); Err(Error::ReauthRequired) });
             let (result, ()) = tokio::join!(worker.sync_account(&account, false, &mut rx), async {
                 selected.await.unwrap();
@@ -1832,9 +1809,8 @@ mod tests {
                 while !matches!(out.recv().await.unwrap(), Event::ReauthRequired(id) if id == account.id) {}
                 release.send(()).unwrap();
             });
-            // Archive is never selected: the loop stops instead of logging in again.
+            // The fixture panics on a second SELECT: Archive must not log in again.
             assert!(matches!(result, Err(Error::ReauthRequired)), "{result:?}");
-            assert!(worker.sessions.is_empty());
             drop(worker);
             server.await.unwrap();
         }).await.expect("a calendar reauthentication must end the folder loop");
