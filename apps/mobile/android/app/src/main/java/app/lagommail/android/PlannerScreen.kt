@@ -799,9 +799,13 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
             CalendarAccessButtons(planner, model, accounts, Modifier.padding(top = 8.dp))
             // Beside events an earlier Google sign-in cached.
             DeviceCalendarButton(planner, Modifier.padding(top = 8.dp))
-            if (view == CalendarView.MONTH) {
-                MonthGrid(planner.rangeStart, selected, byDay, model.accounts, wide, Modifier.weight(1f).padding(top = 8.dp, bottom = 8.dp),
+            if (view == CalendarView.MONTH && wide) {
+                MonthGrid(planner.rangeStart, selected, byDay, model.accounts, Modifier.weight(1f).padding(top = 8.dp, bottom = 8.dp),
                     showEvent = { shown = it }) { show(it, CalendarView.DAY) }
+            } else if (view == CalendarView.MONTH) {
+                Refreshable(planner, { planner.reloadAgenda() }, Modifier.weight(1f).padding(top = 8.dp)) {
+                    MonthList(planner, model, byDay, show = { shown = it }) { day -> if (day == selected) show(day, CalendarView.DAY) else show(day) }
+                }
             } else if (view == CalendarView.WEEK && !wide) {
                 Refreshable(planner, { planner.reloadAgenda() }, Modifier.weight(1f).padding(top = 8.dp)) {
                     WeekAgenda(planner, model, week, byDay, todayTaps) { shown = it }
@@ -924,11 +928,11 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
     }
 }
 
-/** Desktop `calendar_month`: six weeks from the Monday on or before the 1st. Weekends on the quiet fill, other months'
- *  days in quiet ink, today in the accent circle, past days' events receded. Tablets list up to three titles and
- *  "+N more"; a phone's cell, about 54 dp wide, has a dot for each of up to three and "+N". A tap opens the day. */
+/** Desktop `calendar_month` on a tablet: six weeks from the Monday on or before the 1st. Weekends on the quiet fill,
+ *  other months' days in quiet ink, today in the accent circle, past days' events receded, up to three titles and
+ *  "+N more". A tap opens the day. */
 @Composable private fun MonthGrid(start: LocalDate, anchor: LocalDate, byDay: Map<String, List<AgendaItem>>, accounts: List<MailAccount>,
-    wide: Boolean, modifier: Modifier, showEvent: (AgendaItem) -> Unit, open: (LocalDate) -> Unit) {
+    modifier: Modifier, showEvent: (AgendaItem) -> Unit, open: (LocalDate) -> Unit) {
     val c = lagom
     val colors = MaterialTheme.colorScheme
     val today = LocalDate.now()
@@ -936,7 +940,7 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.clearAndSetSemantics {}) {
             (0L until 7L).forEach {
-                Text(localDate(start.plusDays(it), if (wide) "EEE" else "EEEEE"), Modifier.weight(1f).padding(vertical = 6.dp), color = c.ink2,
+                Text(localDate(start.plusDays(it), "EEE"), Modifier.weight(1f).padding(vertical = 6.dp), color = c.ink2,
                     fontFamily = LabelFace, fontSize = TextSize.small, textAlign = TextAlign.Center, maxLines = 1)
             }
         }
@@ -950,8 +954,7 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
                         .clickable(onClickLabel = "Open day") { open(date) }
                         .semantics { contentDescription = listOfNotNull("Today".takeIf { date == today }, localDate(date, "EEEEdMMMM"),
                             events.size.takeIf { it > 0 }?.let { if (it == 1) "1 event" else "$it events" }).joinToString(", ") }
-                        .padding(3.dp), horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        .padding(3.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Box(Modifier.size(24.dp).background(if (date == today) colors.primary else Color.Transparent, CircleShape).clearAndSetSemantics {},
                             contentAlignment = Alignment.Center) {
                             Text(date.dayOfMonth.toString(), style = small, color = when {
@@ -961,18 +964,98 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
                             })
                         }
                         val more = events.size - 3
-                        if (wide) {
-                            events.take(3).forEach { event -> WeekEvent(event, compact = true, accent = eventAccent(accounts, event.account), past = past) { showEvent(event) } }
-                            if (more > 0) Text("+$more more", Modifier.clearAndSetSemantics {}, color = c.ink2, fontFamily = LabelFace, fontSize = TextSize.small, maxLines = 1)
-                        } else if (events.isNotEmpty()) Row(Modifier.graphicsLayer { alpha = if (past) 0.55f else 1f }.clearAndSetSemantics {},
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                            events.take(3).forEach { Box(Modifier.size(6.dp).background(eventAccent(accounts, it.account), CircleShape)) }
-                            if (more > 0) Text("+$more", color = c.ink2, style = small, maxLines = 1)
-                        }
+                        events.take(3).forEach { event -> WeekEvent(event, compact = true, accent = eventAccent(accounts, event.account), past = past) { showEvent(event) } }
+                        if (more > 0) Text("+$more more", Modifier.clearAndSetSemantics {}, color = c.ink2, fontFamily = LabelFace, fontSize = TextSize.small, maxLines = 1)
                     }
                 }
             }
         }
+    }
+}
+
+/** A phone's Month, as iOS: six weeks of day numbers with a dot under each busy day, then the chosen day's events.
+ *  A cell is about 54 dp wide, too narrow for titles. Another day becomes the chosen one; the chosen day again, or
+ *  the day's heading, opens Day. */
+@Composable private fun MonthList(planner: PlannerModel, model: MailModel, byDay: Map<String, List<AgendaItem>>,
+    show: (AgendaItem) -> Unit, pick: (LocalDate) -> Unit) {
+    val c = lagom
+    val colors = MaterialTheme.colorScheme
+    val start = planner.rangeStart
+    val chosen = planner.anchor
+    val today = LocalDate.now()
+    val now = nowSeconds()
+    val column = timeColumn()
+    val events = byDay[chosen.toString()].orEmpty()
+    // Until the month has loaded an empty day may still have events.
+    val loaded = planner.loadedStart == start
+    LazyColumn(Modifier.fillMaxSize()) {
+        item(key = "grid") {
+            Column {
+                Row(Modifier.clearAndSetSemantics {}) {
+                    (0L until 7L).forEach {
+                        Text(localDate(start.plusDays(it), "EEEEE"), Modifier.weight(1f).padding(vertical = 6.dp), color = c.ink2,
+                            fontFamily = LabelFace, fontSize = TextSize.small, textAlign = TextAlign.Center, maxLines = 1)
+                    }
+                }
+                (0 until 6).forEach { row ->
+                    Row(Modifier.fillMaxWidth()) {
+                        (0 until 7).forEach { col ->
+                            val date = start.plusDays(row * 7L + col)
+                            val isChosen = date == chosen
+                            val busy = byDay[date.toString()].orEmpty()
+                            Column(Modifier.weight(1f).heightIn(min = 48.dp)
+                                .clickable(onClickLabel = if (isChosen) "Open day" else "Choose day", role = Role.Button) { pick(date) }
+                                .semantics {
+                                    selected = isChosen
+                                    contentDescription = listOfNotNull("Today".takeIf { date == today }, localDate(date, "EEEEdMMMM"),
+                                        busy.size.takeIf { it > 0 }?.let { if (it == 1) "1 event" else "$it events" }).joinToString(", ")
+                                }
+                                .padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                // Other months' days recede below the quiet weekends, as iOS.
+                                Box(Modifier.size(36.dp).graphicsLayer { alpha = if (isChosen || date.month == chosen.month) 1f else 0.6f }
+                                    .background(if (isChosen) colors.primary else Color.Transparent, CircleShape).clearAndSetSemantics {},
+                                    contentAlignment = Alignment.Center) {
+                                    Text(date.dayOfMonth.toString(), style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"), color = when {
+                                        isChosen -> colors.onPrimary
+                                        date == today -> colors.primary
+                                        date.month == chosen.month && col < 5 -> c.ink
+                                        else -> c.ink2
+                                    })
+                                }
+                                Row(Modifier.height(6.dp).graphicsLayer { alpha = if (date < today) 0.55f else 1f }.clearAndSetSemantics {},
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    busy.take(3).forEach { Box(Modifier.size(6.dp).background(eventAccent(model.accounts, it.account), CircleShape)) }
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(top = 12.dp), 0.5.dp, c.line)
+            }
+        }
+        item(key = "day") {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Open day", role = Role.Button) { pick(chosen) },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MonoLabel(DateWords().dayTitle(chosen.toString()), color = if (chosen == today) colors.primary else colors.onSurfaceVariant)
+                LagomIcon(R.drawable.ic_chevron_right, tint = colors.onSurfaceVariant, size = 14.dp)
+            }
+        }
+        if (events.isEmpty()) item(key = "free") { Quiet(if (loaded) "Nothing scheduled." else "") }
+        // As Week's list: the now line before the first timed event still to start.
+        val nowIndex = if (chosen != today) -1 else events.indexOfFirst { !it.allDay && it.startUnix > now }.let { if (it < 0) events.size else it }
+        val seen = mutableMapOf<String, Int>()
+        events.forEachIndexed { index, event ->
+            val id = "${event.account}|${event.calendar}|${event.startUnix}|${event.endUnix}|${event.title}"
+            val repeat = seen.merge(id, 1, Int::plus)
+            item(key = "event-$chosen-$id-$repeat") {
+                Column {
+                    if (index == nowIndex) NowLine(now, column)
+                    EventRow(planner, event, now, column, eventAccent(model.accounts, event.account)) { show(event) }
+                    if (index == events.lastIndex && nowIndex == events.size) NowLine(now, column)
+                }
+            }
+        }
+        item(key = "end") { Spacer(Modifier.height(16.dp)) }
     }
 }
 
