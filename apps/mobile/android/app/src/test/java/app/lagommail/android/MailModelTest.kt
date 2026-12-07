@@ -45,6 +45,20 @@ class MailModelTest {
         assertFalse(model.syncing)
     }
 
+    @Test fun firstSyncNeedsAnAccountAndStartsOverWhenTheLastIsRemoved() = runTest(dispatcher) {
+        val core = FakeCore().apply { noAccounts = true }
+        val model = model(core)
+        model.start()
+        model.sync()
+        assertFalse("a pass with no account says nothing about the next one", model.synced)
+        core.noAccounts = false
+        model.sync()
+        assertTrue(model.synced)
+        core.noAccounts = true
+        model.reload()
+        assertFalse(model.synced)
+    }
+
     @Test fun signInRedirectIsOnlyOurSchemesOnAViewIntent() {
         val (view, app) = "android.intent.action.VIEW" to "com.example.app"
         val google = "com.googleusercontent.apps.123-abc:/oauth2redirect?code=c&state=s"
@@ -1448,7 +1462,8 @@ internal class FakeCore : LagomCoreInterface {
     val sent = mutableListOf<ComposeDraft>()
     var snoozed: Pair<List<Long>, Long>? = null
     var accountName = "Fixture"
-    override suspend fun accounts() = listOf(MailAccount("fixture", "fixture@example.test", accountName))
+    var noAccounts = false
+    override suspend fun accounts() = if (noAccounts) emptyList() else listOf(MailAccount("fixture", "fixture@example.test", accountName))
     override suspend fun setAccountName(accountId: String, name: String): MailAccount {
         accountName = name.trim().ifEmpty { "fixture@example.test" }
         return accounts().single()

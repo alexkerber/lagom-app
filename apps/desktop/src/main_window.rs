@@ -3330,12 +3330,12 @@ struct Inbox {
     /// `Inbox` starts without one.
     landed: Option<(String, Option<String>, mail::View)>,
     /// The current account's Inbox has never finished a sync, so an empty list is not Inbox Zero.
-    unfinished: bool,
+    first_sync: bool,
 }
 
 impl Inbox {
     fn new(len: usize, later: usize) -> Self {
-        Self { mail: mail::demo(), by_store: HashMap::new(), items: (0..len).collect(), extra: 0, folders: Vec::new(), open: None, selected: 0, chosen: None, anchor: None, unread_only: false, account_filter: None, account_unread: HashMap::new(), date_headers: Vec::new(), keep_unread: HashSet::new(), later, trash: Vec::new(), history: Vec::new(), batches: Vec::new(), group: false, rows: Vec::new(), members: HashMap::new(), landed: None, unfinished: false }
+        Self { mail: mail::demo(), by_store: HashMap::new(), items: (0..len).collect(), extra: 0, folders: Vec::new(), open: None, selected: 0, chosen: None, anchor: None, unread_only: false, account_filter: None, account_unread: HashMap::new(), date_headers: Vec::new(), keep_unread: HashSet::new(), later, trash: Vec::new(), history: Vec::new(), batches: Vec::new(), group: false, rows: Vec::new(), members: HashMap::new(), landed: None, first_sync: false }
     }
 
     /// The sample inbox and folders, with their unread counts.
@@ -3717,6 +3717,7 @@ impl Inbox {
 
     /// Takes a store read. The selection stays on its message where it can.
     fn apply(&mut self, mut snap: mail::Snapshot, seen: &HashSet<i64>, now: chrono::DateTime<chrono::Local>) {
+        self.first_sync = !snap.folders.iter().any(|f| f.role == lagom_core::store::FolderRole::Inbox && !f.never_synced());
         for (rows, slot) in [(&snap.inbox, Some(0)), (&snap.open, match self.open_kind() {
             Some(Kind::Done) => Some(1), Some(Kind::Sent) => Some(2), _ => None,
         })] {

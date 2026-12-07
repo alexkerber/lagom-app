@@ -525,7 +525,6 @@ impl MainWindow {
                 self.reading_dirty = true;
                 self.inbox.group = key.group;
                 let due = snap.next_due;
-                self.inbox.unfinished = !snap.folders.iter().any(|f| f.role == lagom_core::store::FolderRole::Inbox && (f.last_uid > 0 || f.uidnext.is_some()));
                 self.inbox.apply(snap, &live.seen, chrono::Local::now());
                 let (want, jump) = (live.want.take(), live.jump.take_if(|(from, ..)| generation >= *from));
                 self.wake_at(due, cx);
@@ -1304,8 +1303,14 @@ impl MainWindow {
     /// account's Inbox is still on its first sync, so its rows are unknown rather than none.
     pub(super) fn list_loading(&self) -> bool {
         self.demo_loading || self.read_key().is_some_and(|k| self.inbox.landed.as_ref() != Some(&k.list()))
-            || (self.inbox.unfinished && self.inbox.open.is_none() && self.inbox.list().is_empty()
-                && self.live.as_ref().is_some_and(|l| l.account().is_some_and(|a| matches!(l.sync.get(&a.id), Some(SyncState::Syncing | SyncState::SigningIn)))))
+            || self.first_inbox_sync()
+    }
+
+    /// The Inbox is open while the current account's first sync of it runs.
+    fn first_inbox_sync(&self) -> bool {
+        let Some(live) = &self.live else { return false };
+        self.inbox.first_sync && self.inbox.open.is_none()
+            && live.account().is_some_and(|a| matches!(live.sync.get(&a.id), Some(SyncState::Syncing | SyncState::SigningIn)))
     }
 
     pub(super) fn sync_icon(&self) -> &'static str {
@@ -1834,8 +1839,14 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(view.read_with(cx, |v, _| v.list_loading()), "a first sync is not inbox zero");
+        // Without a running sync nothing more arrives: the list is what it is.
+        view.update(cx, |v, cx| v.worker_gone(cx));
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |v, _| v.list_loading()), "a stopped worker ends loading");
         view.update(cx, |v, cx| {
-            let live = v.live.as_ref().unwrap();
+            let live = v.live.as_mut().unwrap();
+            let id = live.account().unwrap().id.clone();
+            live.sync.insert(id, SyncState::Syncing);
             Store::open(live.store.path()).unwrap().finish_sync(folder, &HashSet::new(), 0, Some(1), None).unwrap();
             v.reload(cx);
         });

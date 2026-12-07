@@ -807,6 +807,12 @@ pub struct Folder {
     pub highest_modseq: Option<u64>,
     pub unread: u64,
 }
+impl Folder {
+    /// No sync of this folder has finished since it was listed or its UIDVALIDITY changed.
+    pub fn never_synced(&self) -> bool {
+        self.last_uid == 0 && self.uidnext.is_none()
+    }
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MessageSummary {
     pub id: i64,
