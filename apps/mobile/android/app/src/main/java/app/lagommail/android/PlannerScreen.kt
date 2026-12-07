@@ -1010,8 +1010,10 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
                                     contentDescription = listOfNotNull("Today".takeIf { date == today }, localDate(date, "EEEEdMMMM"),
                                         busy.size.takeIf { it > 0 }?.let { if (it == 1) "1 event" else "$it events" }).joinToString(", ")
                                 }
-                                .padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Box(Modifier.size(36.dp).background(if (isChosen) colors.primary else Color.Transparent, CircleShape).clearAndSetSemantics {},
+                                .padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                // Other months' days recede below the quiet weekends, as iOS.
+                                Box(Modifier.size(36.dp).graphicsLayer { alpha = if (isChosen || date.month == chosen.month) 1f else 0.6f }
+                                    .background(if (isChosen) colors.primary else Color.Transparent, CircleShape).clearAndSetSemantics {},
                                     contentAlignment = Alignment.Center) {
                                     Text(date.dayOfMonth.toString(), style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"), color = when {
                                         isChosen -> colors.onPrimary
