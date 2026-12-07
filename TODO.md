@@ -5,6 +5,16 @@
       OAuth, FFI, desktop Calendar and sign-in tests passed. iOS built for testing. Android debug assembly and JVM tests passed.
       Live Google consent and device timing remain unverified.
 
+- [ ] First sign-in to a large Gmail inbox (measured with a real account, release 0.1.32 desktop, debug iOS simulator and Android emulator):
+      - iOS: the mail list shows placeholders for about 2 minutes (screen recording, consent to first row) while the tab badge already counts unread mail and the header says "500 left · syncing". Show stored messages as they arrive.
+      - Android: the mail list shows the empty state "Nothing left." for about 80 seconds while the header says "syncing". Show placeholders or stored messages instead of the empty state during the first sync.
+      - Desktop: Calendar shows "Not synced this far" until the first full mail sync ends (0 calendars after 10 minutes, 1 159 messages stored). Fetch the calendar before or beside the first mail sync.
+      - iOS and Android Calendar show "Calendar not synced yet." right after sign-in, although sign-in should refresh the planner first (see the item above). Not verified why.
+      - iOS and Android To-do show the lists Work and Private but not My Tasks, which desktop shows for the same account. Not verified why.
+- [ ] iOS Calendar on iPhone 18 Pro: the "Today" button wraps its label ("Toda" / "y").
+- [ ] Desktop New event: the calendar list under Location is clipped; its third row shows only half.
+- [ ] Desktop has no control to delete an event; only an agent can. `docs/google-verification.md` says lagom deletes events. Add the control or narrow the text.
+
 - [ ] Builds without Google sign-in list Gmail first under "Other mail" on iOS, Android and desktop. The row opens the shared address form, where a Gmail address uses an app password. Branch `gmail-app-password-row`; closes with its merged PR.
 
 ## Privacy (audit 2026-11-25, after the T3 Code telemetry case)
