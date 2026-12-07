@@ -202,7 +202,7 @@ struct MailView: View {
                                 .disabled(model.composeBusy || model.preparingCompose)
                         } else if !model.undoChanges.isEmpty {
                             Button("Undo") { Task { await model.undoAction() } }
-                                .padding(.horizontal, 8).frame(minWidth: 44, minHeight: 44).disabled(model.working)
+                                .padding(.horizontal, 8).frame(minWidth: 44, minHeight: 44).disabled(model.folderActionsBusy)
                         } else {
                             Button("Dismiss") { model.notice = nil }.padding(.horizontal, 8).frame(minWidth: 44, minHeight: 44)
                         }
@@ -228,17 +228,19 @@ struct MailView: View {
         .confirmationDialog("Move to", isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } }), presenting: moving) { row in
             ForEach(model.moveTargets(account: row.account), id: \.id) { folder in
                 Button(folder.path) { if let id = row.id { act(.move(folder), id: id) } else { actChosen(.move(folder)) } }
+                    .disabled(model.folderActionsBusy)
             }
             // Desktop's Move to offers "New folder" too; the message then moves there.
             // shortcut: not for chosen rows, which move to an existing folder only; add it if people ask.
             if let id = row.id {
-                Button("New folder…") { newFolder = NewFolderTarget(account: row.account, move: id) }.disabled(model.working)
+                Button("New folder…") { newFolder = NewFolderTarget(account: row.account, move: id) }.disabled(model.folderActionsBusy)
             }
         }
         .modifier(NewFolderAlert(target: $newFolder, model: model) { folder, id in act(.move(folder), id: id) })
         // Desktop's words: the subtitle asks, the button deletes.
         .confirmationDialog("Delete all permanently?", isPresented: $confirmEmptyTrash, titleVisibility: .visible) {
             Button("Delete all", role: .destructive) { Task { await model.emptyTrash() } }
+                .disabled(model.folderActionsBusy)
         }
         .confirmationDialog("Send again? Check Sent first if delivery was uncertain. This can send a duplicate.", isPresented: Binding(get: { retrying != nil }, set: { if !$0 { retrying = nil } })) {
             if let failure = retrying {
@@ -275,6 +277,7 @@ struct MailView: View {
             let picked = chosenRows
             RailGroup {
                 railButton("Later", icon: "later") { actChosen(.later) }.contextMenu { laterTimes { actChosen(.later, until: $0) } }
+                    .disabled(model.folderActionsBusy)
                 Menu { chosenItems(picked) } label: {
                     Icon("more", label: "More").frame(width: 48, height: 48).contentShape(Circle())
                 }
@@ -291,6 +294,7 @@ struct MailView: View {
                 RailGroup {
                 railButton("Reply", icon: "reply") { Task { await model.prepareCompose(id: id, kind: .reply) } }
                 railButton("Later", icon: "later") { act(.later, id: id) }.contextMenu { laterTimes { act(.later, id: id, until: $0) } }
+                    .disabled(model.folderActionsBusy)
                 if let row {
                     Menu { moreItems(row, id: id) } label: {
                         Icon("more", label: "More").frame(width: 48, height: 48).contentShape(Circle())
@@ -315,10 +319,10 @@ struct MailView: View {
     @ViewBuilder private var railBottom: some View {
         if model.chosen != nil {
             railButton("Done", icon: "done", primary: true) { actChosen(.done) }
-                .disabled(model.working || chosenRows.isEmpty)
+                .disabled(model.folderActionsBusy || chosenRows.isEmpty)
         } else if let id = model.selectedID {
             railButton("Done", icon: "done", primary: true) { act(.done, id: id) }
-                .disabled(model.working)
+                .disabled(model.folderActionsBusy)
         }
     }
 
@@ -356,7 +360,7 @@ struct MailView: View {
     @ViewBuilder private var listControl: some View {
         if model.mailbox == .trash && model.folder == nil && !model.accounts.isEmpty {
             HouseButton(title: model.emptyingTrash ? "Emptying…" : "Empty Trash", icon: "empty-trash") { confirmEmptyTrash = true }
-                .disabled(model.rows.isEmpty || model.working)
+                .disabled(model.rows.isEmpty || model.folderActionsBusy)
         } else if !model.accounts.isEmpty && model.mailbox != .drafts { FilterControl(unreadOnly: $unreadOnly) }
     }
 
@@ -407,7 +411,7 @@ struct MailView: View {
                             if model.folder?.id == folder.id { Label(folder.path, systemImage: "checkmark") } else { Text(folder.path) }
                         }
                     }
-                    Button("New folder") { newFolder = NewFolderTarget(account: account.id) }.disabled(model.working)
+                    Button("New folder") { newFolder = NewFolderTarget(account: account.id) }.disabled(model.folderActionsBusy)
                 }
             }
             Picker("Account", selection: Binding(get: { model.accountID }, set: { model.folder = nil; model.accountID = $0 })) {
@@ -571,12 +575,12 @@ struct MailView: View {
                 Button(row.unread ? "Mark read" : "Mark unread") {
                     Task { await model.setRead(row: row) }
                 }.disabled(model.working)
-                Button("Move to…") { moving = (row.account, row.id) }.disabled(model.working)
+                Button("Move to…") { moving = (row.account, row.id) }.disabled(model.folderActionsBusy)
             }
         }
         // How far the row is dragged picks Done, Later or Delete, as on desktop; no small buttons to aim at.
         // No swipe while choosing: a tap chooses, and the bar acts on every chosen row.
-        .modifier(StageSwipe(canDelete: model.mailbox != .trash, enabled: !model.working && model.chosen == nil) { stage in
+        .modifier(StageSwipe(canDelete: model.mailbox != .trash, enabled: !model.folderActionsBusy && model.chosen == nil) { stage in
             switch stage {
             case .done: act(.done, id: row.id)
             case .later: act(.later, id: row.id)
@@ -585,7 +589,7 @@ struct MailView: View {
         })
         // The swipe's moves for VoiceOver, which the drag cannot reach.
         .accessibilityActions {
-            if model.chosen == nil && !model.working {
+            if model.chosen == nil && !model.folderActionsBusy {
                 Button("Done") { act(.done, id: row.id) }
                 Button("Later") { act(.later, id: row.id) }
                 if model.mailbox != .trash { Button("Delete") { act(.delete, id: row.id) } }
@@ -597,7 +601,7 @@ struct MailView: View {
     /// its row leaves while the core works. A refused action brings the row back with the next reload.
     private func act(_ action: MailAction, id: Int64, until: Int64? = nil) {
         // The model refuses while another action or a read flag is in flight; leave the row where it is.
-        guard !model.working else { return }
+        guard !model.folderActionsBusy else { return }
         acted += 1
         if model.selectedID == id { model.selectedID = nil }
         leaving.insert(id)
@@ -615,7 +619,7 @@ struct MailView: View {
     /// Done, Later, Delete or Move for every chosen row: they leave at once, as one row does, and one Undo brings them back.
     private func actChosen(_ action: MailAction, until: Int64? = nil) {
         let picked = chosenRows
-        guard !model.working, !picked.isEmpty else { return }
+        guard !model.folderActionsBusy, !picked.isEmpty else { return }
         acted += 1
         if let open = model.selectedID, picked.contains(where: { $0.id == open || $0.messageIds.contains(open) }) { model.selectedID = nil }
         let ids = picked.map(\.id)
@@ -645,6 +649,7 @@ struct MailView: View {
             if railInset == 0 {
                 HouseButton(title: "Later", icon: "later", iconOnly: iconOnly) { actChosen(.later) }
                     .contextMenu { laterTimes { actChosen(.later, until: $0) } }
+                    .disabled(model.folderActionsBusy)
                 Menu { chosenItems(picked) } label: { ButtonLabel(title: "More", icon: "more", iconOnly: true) }
                     .menuStyle(.button).menuOrder(.fixed).buttonStyle(HouseButtonStyle())
             }
@@ -654,6 +659,7 @@ struct MailView: View {
                 .frame(maxWidth: .infinity)
             if railInset == 0 {
                 HouseButton(title: "Done", icon: "done", primary: true) { actChosen(.done) }
+                    .disabled(model.folderActionsBusy)
             }
         }
         .disabled(model.working || picked.isEmpty)
@@ -741,10 +747,12 @@ extension MailView {
                 .disabled(model.preparingCompose).keyboardShortcut("r", modifiers: [])
             HouseButton(title: "Later", icon: "later", iconOnly: iconOnly) { act(.later, id: id) }
                 .contextMenu { laterTimes { act(.later, id: id, until: $0) } }.keyboardShortcut("l", modifiers: [])
+                .disabled(model.folderActionsBusy)
             Menu { moreItems(message.row, id: id) } label: { ButtonLabel(title: "More", icon: "more", iconOnly: true) }
                 .menuStyle(.button).menuOrder(.fixed).buttonStyle(HouseButtonStyle())
             Spacer(minLength: 0)
             HouseButton(title: "Done", icon: "done", primary: true) { act(.done, id: id) }.keyboardShortcut("e", modifiers: [])
+                .disabled(model.folderActionsBusy)
         }
     }
 
@@ -753,7 +761,11 @@ extension MailView {
         Button { Task { await model.prepareCompose(id: id, kind: .replyAll) } } label: { Label("Reply all", image: "reply-all") }
         Button { Task { await model.prepareCompose(id: id, kind: .forward) } } label: { Label("Forward", image: "forward") }
         Button { moving = (row.account, id) } label: { Label("Move", image: "move") }
-        if model.mailbox != .trash { Button { act(.delete, id: id) } label: { Label("Delete", image: "trash") } }
+            .disabled(model.folderActionsBusy)
+        if model.mailbox != .trash {
+            Button { act(.delete, id: id) } label: { Label("Delete", image: "trash") }
+                .disabled(model.folderActionsBusy)
+        }
         // The row's flag, so the row's members: on the Duo rail it is the grouped list row, not only the selected message.
         Button { Task { await model.setRead(row: row) } } label: {
             Label(row.unread ? "Mark read" : "Mark unread", image: row.unread ? "read" : "unread")
@@ -766,8 +778,12 @@ extension MailView {
         // A folder belongs to one account, so Move needs every chosen row in the same one.
         if accounts.count == 1, let account = accounts.first {
             Button { moving = (account, nil) } label: { Label("Move", image: "move") }
+                .disabled(model.folderActionsBusy)
         }
-        if model.mailbox != .trash { Button { actChosen(.delete) } label: { Label("Delete", image: "trash") } }
+        if model.mailbox != .trash {
+            Button { actChosen(.delete) } label: { Label("Delete", image: "trash") }
+                .disabled(model.folderActionsBusy)
+        }
         // Desktop's rule: any unread row makes it Mark read.
         let unread = picked.contains(where: \.unread)
         Button { Task { await model.setRead(rows: picked, read: unread) } } label: {
@@ -810,7 +826,7 @@ struct NewFolderAlert: ViewModifier {
                     guard let folder = await model.createFolder(typed, account: target.account) else { return }
                     if let id = target.move { created(folder, id) }
                 }
-            }
+            }.disabled(model.folderActionsBusy)
             Button("Cancel", role: .cancel) { name = "" }
         }
     }

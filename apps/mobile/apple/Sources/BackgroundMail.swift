@@ -21,7 +21,7 @@ final class MailAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     }
 
     private func adopt(_ model: MailModel) {
-        model.onPlannerError = { [weak planner] reason in planner?.error = reason }
+        model.onPlannerError = { [weak planner] reason in planner?.reportSyncError(reason) }
         model.keepAlive = {
             var task = UIBackgroundTaskIdentifier.invalid
             task = UIApplication.shared.beginBackgroundTask(withName: "Send mail") { UIApplication.shared.endBackgroundTask(task) }

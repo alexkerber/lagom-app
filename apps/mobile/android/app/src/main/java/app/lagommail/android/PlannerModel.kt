@@ -90,6 +90,12 @@ internal class PlannerModel : ViewModel() {
     var rangeStart by mutableStateOf(monday(LocalDate.now())); private set
     var week by mutableStateOf<List<AgendaItem>>(emptyList()); private set
     var error by mutableStateOf<String?>(null)
+    private val reportedSyncErrors = mutableSetOf<String>()
+
+    fun reportSyncError(reason: String) {
+        if (reportedSyncErrors.add(reason)) error = reason
+    }
+
     /** Calendars New event can write to; empty hides New event. A demo store gets the Mac's demo calendar. */
     var eventCalendars by mutableStateOf<List<EventCalendar>>(emptyList()); private set
     /** A demo store: New event goes into its fixture calendar, never to Google. */

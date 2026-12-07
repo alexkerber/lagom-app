@@ -25,16 +25,37 @@ final class MailModelTests: XCTestCase {
         let core = ComposeFixtureCore(noHandle: .init())
         model.core = core
         let inboxShown = expectation(description: "Inbox rows published during sync")
+        let inboxReleased = expectation(description: "Inbox checkpoint published during sync")
         defer { core.afterInbox = nil }
-        core.afterInbox = {
-            await self.fulfillment(of: [inboxShown], timeout: 5)
+        core.afterInbox = { complete in
+            await self.fulfillment(of: [complete ? inboxReleased : inboxShown], timeout: 5)
             XCTAssertTrue(model.syncing)
-            XCTAssertTrue(model.working)
+            XCTAssertFalse(model.working)
+            XCTAssertEqual(model.folderActionsBusy, !complete)
             XCTAssertEqual(model.rows.map(\.id), [1])
+            if !complete { core.onDraftList = { inboxReleased.fulfill() } }
         }
         // reload reads drafts after it publishes the mailbox rows.
         core.onDraftList = { inboxShown.fulfill() }
         await model.sync()
+    }
+
+    @MainActor func testPlannerFailureReachesThePlannerOncePerReason() async {
+        let mail = MailModel()
+        let planner = PlannerModel()
+        let reason = "Google Calendar and Tasks for one@example.test: sign in again"
+        for attempt in 1...2 {
+            let delivered = expectation(description: "Planner callback \(attempt)")
+            mail.onPlannerError = { message in
+                planner.reportSyncError(message)
+                delivered.fulfill()
+            }
+            mail.plannerFailed(reason: reason)
+            await fulfillment(of: [delivered], timeout: 5)
+            XCTAssertEqual(planner.error, attempt == 1 ? reason : nil)
+            XCTAssertNil(mail.error)
+            planner.error = nil
+        }
     }
 
     func testNotificationContentGroupsAccountsAndTargetsNewestMail() {
@@ -203,13 +224,14 @@ final class MailModelTests: XCTestCase {
 
     var queued: LocalDraft?
     var rejectSync = false
-    var afterInbox: (() async -> Void)?
+    var afterInbox: ((Bool) async -> Void)?
     var onDraftList: (() -> Void)?
-    override func syncAllWithProgress(progress: InboxProgress?) async throws {
+    override func syncAllWithProgress(progress: SyncProgress?) async throws {
         if rejectSync { throw MailError.Failed(reason: "Fixture sync refused") }
-        progress?.inboxSynced(complete: false)
-        await afterInbox?()
-        progress?.inboxSynced(complete: true)
+        for complete in [false, true] {
+            progress?.inboxSynced(complete: complete)
+            await afterInbox?(complete)
+        }
     }
     override func undoSend(id: String) async throws -> Bool {
         guard let queued, queued.id == id else { return false }
@@ -234,8 +256,9 @@ final class MailModelTests: XCTestCase {
         [MailRow(id: 1, account: "fixture", senderName: "Sender", senderAddress: "s@example.test", subject: "Inbox", preview: "", dateUnix: 0, unread: false, hasAttachments: false, threadId: "thread-\(1)", messageCount: 1, messageIds: [1])]
     }
     override func localDrafts() async throws -> [DraftRow] {
-        onDraftList?()
+        let notify = onDraftList
         onDraftList = nil
+        notify?()
         let rows = saved.map(\.row)
         if suspendDraftList { await withCheckedContinuation { draftListGate = $0 } }
         if failDraftList { throw MailError.Failed(reason: "draft list failed") }

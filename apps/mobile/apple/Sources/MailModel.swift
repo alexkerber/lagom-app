@@ -190,7 +190,7 @@ func mailNotices(_ rows: [MailRow]) -> [MailNotice] {
 }
 
 @MainActor @Observable
-final class MailModel: InboxProgress {
+final class MailModel: SyncProgress {
     let attachmentDirectory: URL
     var attachmentURL: URL?
     private(set) var downloadingAttachments: Set<String> = []
@@ -309,7 +309,8 @@ final class MailModel: InboxProgress {
     private var markingRows = false
     private(set) var creatingFolder = false
     private var importingInbox = false
-    var working: Bool { (syncing && importingInbox) || !actingIDs.isEmpty || !readingIDs.isEmpty || markingRows || emptyingTrash || creatingFolder }
+    var folderActionsBusy: Bool { working || (syncing && importingInbox) }
+    var working: Bool { !actingIDs.isEmpty || !readingIDs.isEmpty || markingRows || emptyingTrash || creatingFolder }
     var hasMore = false
     private var revision = 0
     private var syncAgain = false
@@ -603,6 +604,7 @@ final class MailModel: InboxProgress {
     }
 
     @ObservationIgnored var onPlannerError: ((String) -> Void)?
+    // Inbox checkpoints must reach the main queue in order. Planner errors can arrive independently.
     nonisolated func plannerFailed(reason: String) {
         Task { @MainActor in onPlannerError?(reason) }
     }
@@ -661,14 +663,14 @@ final class MailModel: InboxProgress {
     /// account, so a refusal in one account keeps the Undo of the others; a folder belongs to one account, so Move
     /// needs rows of one.
     func act(_ action: MailAction, rows picked: [MailRow], until: Int64? = nil) async {
-        guard core != nil, !working, !picked.isEmpty else { return }
+        guard core != nil, !folderActionsBusy, !picked.isEmpty else { return }
         chosen = nil
         let accounts = Dictionary(grouping: picked, by: \.account).sorted { $0.key < $1.key }
         await act(action, groups: accounts.map { $0.value.flatMap(\.messageIds) }, until: until)
     }
 
     private func act(_ action: MailAction, groups: [[Int64]], until: Int64?) async {
-        guard let core, !working else { return }
+        guard let core, !folderActionsBusy else { return }
         actingIDs = Set(groups.joined())
         defer { actingIDs = [] }
         var changes: [MailChange] = []
@@ -730,7 +732,7 @@ final class MailModel: InboxProgress {
     /// Desktop's "New folder" in `account`. Core checks the name as desktop does; a refusal shows its words.
     /// Busy until it returns, so Move to's move into the new folder runs next, before any other action.
     func createFolder(_ name: String, account: String) async -> MailFolder? {
-        guard let core, !working else { return nil }
+        guard let core, !folderActionsBusy else { return nil }
         creatingFolder = true
         defer { creatingFolder = false }
         do {
@@ -747,7 +749,7 @@ final class MailModel: InboxProgress {
 
     /// Only after the person confirmed: the scope's Trash is deleted for good on the server.
     func emptyTrash() async {
-        guard let core, mailbox == .trash, folder == nil, !working else { return }
+        guard let core, mailbox == .trash, folder == nil, !folderActionsBusy else { return }
         emptyingTrash = true
         defer { emptyingTrash = false }
         // Undo could only point at mail that is gone now.
@@ -768,7 +770,7 @@ final class MailModel: InboxProgress {
 
     /// Undo for the last Done, Later, Delete or Move: each message goes back where it was.
     func undoAction() async {
-        guard let core, !undoChanges.isEmpty, !working else { return }
+        guard let core, !undoChanges.isEmpty, !folderActionsBusy else { return }
         let changes = undoChanges
         undoChanges = []
         notice = nil

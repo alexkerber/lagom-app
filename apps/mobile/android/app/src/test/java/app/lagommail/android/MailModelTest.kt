@@ -94,18 +94,36 @@ class MailModelTest {
         assertTrue(model.syncing)
         mail.complete(Unit); runCurrent()
         assertEquals("the held-back foreground pass also syncs the other account", 2, core.syncs)
+        assertEquals(1, core.mailOnlySyncs.size)
     }
 
     @Test fun declinedPlannerGrantReleasesFormWhileMailIsSyncing() = runTest(dispatcher) {
         val core = FakeCore()
         val mail = CompletableDeferred<Unit>(); core.syncGate = mail
         val model = model(core); model.start()
+        val form = AccountForm(); model.accountForm = form; model.signInForm = form
         model.finishSignIn("com.googleusercontent.apps.fixture:/oauth2redirect?state=pending", PlannerModel())
         runCurrent()
         assertFalse(model.signingIn)
+        assertFalse(form.connecting)
         assertTrue(model.syncing)
         assertTrue(core.googleSyncs.isEmpty())
         mail.complete(Unit); runCurrent()
+    }
+
+    @Test fun plannerSyncReportsEachAccountFailureOnce() = runTest(dispatcher) {
+        val planner = PlannerModel()
+        val model = MailModel(open = { FakeCore() }, attachmentDirectory = temporary.newFolder(), onPlannerError = planner::reportSyncError)
+        val reason = "Google Calendar and Tasks for one@example.test: sign in again"
+        model.plannerFailed(reason); runCurrent()
+        assertEquals(reason, planner.error)
+        assertNull(model.error)
+        planner.error = null
+        model.plannerFailed(reason); runCurrent()
+        assertNull(planner.error)
+        val other = reason.replace("one@", "two@")
+        model.plannerFailed(other); runCurrent()
+        assertEquals(other, planner.error)
     }
 
     @Test fun failedPlannerRefreshShowsErrorAndStartsMail() = runTest(dispatcher) {
@@ -1017,8 +1035,14 @@ class MailModelTest {
             runCurrent()
             assertTrue(model.syncing)
             assertEquals(listOf(1L), model.rows.map { it.id })
-            assertTrue(model.working)
+            assertFalse(model.working)
+            assertTrue(model.folderActionsBusy)
+            model.act(MailAction.Done, 1)
+            assertTrue(core.doneCalls.isEmpty())
+            model.reply(1)
+            assertEquals(1L, model.draft?.replyTo)
             model.inboxSynced(true); runCurrent()
+            assertFalse(model.folderActionsBusy)
             assertFalse(model.working)
             assertTrue(model.syncing)
         } finally { gate.complete(Unit); sync.await() }
@@ -1505,7 +1529,7 @@ internal class FakeCore : LagomCoreInterface {
     override suspend fun cleanUpStore() = true
     override suspend fun backgroundSync(): List<MailRow> { syncAll(); return emptyList() }
     var syncs = 0
-    override suspend fun syncAllWithProgress(progress: InboxProgress?) {
+    override suspend fun syncAllWithProgress(progress: SyncProgress?) {
         progress?.inboxSynced(false)
         try { syncAll() } finally { progress?.inboxSynced(true) }
     }
@@ -1514,7 +1538,7 @@ internal class FakeCore : LagomCoreInterface {
     val googleSyncs = mutableListOf<String>()
     override suspend fun syncGoogle(accountId: String) { googleSyncs += accountId; googleGate?.await() }
     val mailOnlySyncs = mutableListOf<String>()
-    override suspend fun syncMailWithProgress(accountId: String, progress: InboxProgress) {
+    override suspend fun syncMailWithProgress(accountId: String, progress: SyncProgress) {
         mailOnlySyncs += accountId
         syncAllWithProgress(progress)
     }

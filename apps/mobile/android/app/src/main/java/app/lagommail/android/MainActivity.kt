@@ -249,7 +249,7 @@ class MainActivity : ComponentActivity() {
                 override fun <T : ViewModel> create(modelClass: Class<T>): T = MailModel(open = {
                     withContext(Dispatchers.IO) { launch.demo?.let(app::demoCore) ?: app.core }
                 }, attachmentDirectory = File(cacheDir, "attachments"), sendLater = { if (launch.demo == null) SendWorker.schedule(applicationContext) },
-                    demo = launch.demo != null, review = review, onPlannerError = { planner.error = it }) as T
+                    demo = launch.demo != null, review = review, onPlannerError = planner::reportSyncError) as T
             })
             // Without Google sign-in, Calendar reads the device's calendars. The open core has the sign-in configuration.
             LaunchedEffect(model.core) {

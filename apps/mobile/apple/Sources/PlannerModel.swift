@@ -42,6 +42,12 @@ final class PlannerModel {
     private(set) var deviceAccess: DeviceCalendarAccess?
     var counts: [MailCounts] = []
     var error: String?
+    @ObservationIgnored private var reportedSyncErrors = Set<String>()
+
+    func reportSyncError(_ reason: String) {
+        if reportedSyncErrors.insert(reason).inserted { error = reason }
+    }
+
     /// How far ahead Calendar lists cached events.
     static let agendaDays: UInt32 = 14
 

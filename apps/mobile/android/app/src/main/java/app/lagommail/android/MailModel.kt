@@ -129,7 +129,7 @@ internal class MailModel(
     /** The review account opened this demo: adding a real account is refused and Remove account leaves it. */
     val review: Boolean = false,
     private val onPlannerError: (String) -> Unit = {},
-) : ViewModel(), InboxProgress {
+) : ViewModel(), SyncProgress {
     var downloadingAttachments by mutableStateOf<Set<Pair<Long, String>>>(emptySet()); private set
     var core: LagomCoreInterface? = null; private set
     var accounts by mutableStateOf<List<MailAccount>>(emptyList()); private set
@@ -179,7 +179,8 @@ internal class MailModel(
     private var readingIds by mutableStateOf<Set<Long>>(emptySet())
     var creatingFolder by mutableStateOf(false); private set
     private var importingInbox by mutableStateOf(false)
-    val working: Boolean get() = (syncing && importingInbox) || actingId != null || readingIds.isNotEmpty() || emptyingTrash || creatingFolder
+    val folderActionsBusy: Boolean get() = working || (syncing && importingInbox)
+    val working: Boolean get() = actingId != null || readingIds.isNotEmpty() || emptyingTrash || creatingFolder
     var sending by mutableStateOf(false); private set
     var loading by mutableStateOf(true); private set
     var error by mutableStateOf<String?>(null)
@@ -590,7 +591,7 @@ internal class MailModel(
     }
     private suspend fun changeChosen(text: String, run: suspend (LagomCoreInterface, List<Long>) -> List<MailChange>) {
         val rows = chosenRows
-        if (rows.isEmpty() || working) return
+        if (rows.isEmpty() || folderActionsBusy) return
         chosen = emptySet()
         // One call per row: the core drops Undo for a call's moved members when a later one fails, so a refusal
         // costs at most its own conversation's Undo, as for one row, and other rows and accounts keep theirs.
@@ -610,7 +611,7 @@ internal class MailModel(
     /** Runs the action once per group and offers one Undo for every change; the first refusal is thrown after. */
     private suspend fun change(groups: List<List<Long>>, text: String, run: suspend (LagomCoreInterface, List<Long>) -> List<MailChange>) {
         val core = core ?: return
-        if (working) return
+        if (folderActionsBusy) return
         val ids = groups.flatten()
         actingId = ids.firstOrNull() ?: return
         try {
@@ -650,7 +651,7 @@ internal class MailModel(
     /** Busy until the folder exists, so Move to's move into it runs next, before any other action. */
     suspend fun createFolder(request: NewFolder, name: String) {
         val core = core ?: return
-        if (working) return
+        if (folderActionsBusy) return
         creatingFolder = true
         val folder = try {
             core.createFolder(request.account, name).also {
@@ -665,7 +666,7 @@ internal class MailModel(
     /** Only after the person confirmed: the scope's Trash is deleted for good on the server. */
     suspend fun emptyTrash() {
         val core = core ?: return
-        if (mailbox != Mailbox.TRASH || folder != null || working) return
+        if (mailbox != Mailbox.TRASH || folder != null || folderActionsBusy) return
         emptyingTrash = true
         // Undo could only point at mail that is gone now.
         if (undoChanges.isNotEmpty()) { undoChanges = emptyList(); notice = null }
@@ -681,7 +682,7 @@ internal class MailModel(
     suspend fun undoAction() {
         val core = core ?: return
         val changes = undoChanges
-        if (changes.isEmpty() || working) return
+        if (changes.isEmpty() || folderActionsBusy) return
         undoChanges = emptyList()
         notice = null
         actingId = changes.first().id

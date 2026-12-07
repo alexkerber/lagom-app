@@ -208,7 +208,7 @@ async fn imap_fixture_sync_and_rejected_flags_preserve_confirmed_state() {
 #[tokio::test]
 async fn folder_failure_keeps_inbox_first_and_reconnects_for_remaining_folders() {
     struct Progress(tokio::sync::mpsc::UnboundedSender<bool>);
-    impl InboxProgress for Progress {
+    impl SyncProgress for Progress {
         fn inbox_synced(&self, complete: bool) { self.0.send(complete).unwrap(); }
         fn planner_failed(&self, reason: String) { panic!("unexpected planner error: {reason}"); }
     }
@@ -1371,7 +1371,7 @@ fn slow_folder_server(listener: tokio::net::TcpListener, slow: Arc<SlowFolder>) 
 #[tokio::test]
 async fn outbox_precedes_planner_and_planner_failure_does_not_fail_mail() {
     struct Progress(Mutex<Vec<String>>);
-    impl InboxProgress for Progress {
+    impl SyncProgress for Progress {
         fn inbox_synced(&self, _: bool) {}
         fn planner_failed(&self, reason: String) { self.0.lock().unwrap().push(reason); }
     }
@@ -1394,7 +1394,7 @@ async fn outbox_precedes_planner_and_planner_failure_does_not_fail_mail() {
             Err(lagom_core::Error::ReauthRequired)
         });
         assert!(slow.searches.load(std::sync::atomic::Ordering::SeqCst) > 0);
-        assert_eq!(*progress.0.lock().unwrap(), ["Google Calendar and Tasks: sign in again"]);
+        assert_eq!(*progress.0.lock().unwrap(), ["Google Calendar and Tasks for order@example.test: sign in again"]);
         mail
     }).await.unwrap();
 }
