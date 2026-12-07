@@ -1791,29 +1791,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn calendar_reauthentication_stops_the_folder_loop() {
-        let path = temp_store("calendar-reauth");
+    async fn calendar_reauthentication_stops_the_folder_loop() { reauthentication_stops_the_folder_loop(false).await }
+
+    #[tokio::test]
+    async fn queued_reauthentication_stops_the_folder_loop() { reauthentication_stops_the_folder_loop(true).await }
+
+    /// Reauthentication required while INBOX syncs, by a calendar request or a queued command:
+    /// Archive is never selected, so no folder logs in again.
+    async fn reauthentication_stops_the_folder_loop(queued: bool) {
+        let path = temp_store("folder-reauth");
         let store = Store::open(&path).unwrap();
         tokio::time::timeout(Duration::from_secs(30), async {
             let (account, server, selected, release) = held_select_server().await;
             let (me, mut rx) = unbounded_channel();
+            let queue = me.clone();
             let (events, mut out) = unbounded_channel();
             let mut worker = Worker::new(store, me, events);
             worker.sessions.insert(account.id.clone(), ImapSync::login(&account, "fixture").await.unwrap());
             worker.store.save_account(&account).unwrap();
             let (refused, fetch) = tokio::sync::oneshot::channel::<()>();
-            worker.start_calendar(account.clone(), 0, 3, async move { fetch.await.unwrap(); Err(Error::ReauthRequired) });
+            if !queued { worker.start_calendar(account.clone(), 0, 3, async move { fetch.await.unwrap(); Err(Error::ReauthRequired) }); }
             let (result, ()) = tokio::join!(worker.sync_account(&account, false, &mut rx), async {
                 selected.await.unwrap();
-                refused.send(()).unwrap();
-                while !matches!(out.recv().await.unwrap(), Event::ReauthRequired(id) if id == account.id) {}
+                if queued {
+                    queue.send(Cmd::TasksReauth(account.id.clone())).unwrap();
+                } else {
+                    refused.send(()).unwrap();
+                    while !matches!(out.recv().await.unwrap(), Event::ReauthRequired(id) if id == account.id) {}
+                }
                 release.send(()).unwrap();
             });
-            // The fixture panics on a second SELECT: Archive must not log in again.
             assert!(matches!(result, Err(Error::ReauthRequired)), "{result:?}");
             drop(worker);
             server.await.unwrap();
-        }).await.expect("a calendar reauthentication must end the folder loop");
+        }).await.expect("reauthentication must end the folder loop");
         std::fs::remove_file(path).unwrap();
     }
 
