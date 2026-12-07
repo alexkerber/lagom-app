@@ -991,6 +991,7 @@ impl Worker {
                 tokio::select! {
                     result = &mut sync => break result,
                     Some(result) = self.event_creates.join_next_with_id(), if !self.event_creates.is_empty() => self.event_created(result),
+                    Some(result) = self.calendars.join_next_with_id(), if !self.calendars.is_empty() => self.calendar_finished(result),
                 }
             }
         };
@@ -1715,6 +1716,66 @@ mod tests {
             server.await.unwrap();
             std::fs::remove_file(path).unwrap();
         }).await.expect("fixture completes without keychain or external servers");
+    }
+
+    #[tokio::test]
+    async fn calendar_publishes_while_a_folder_syncs() {
+        use lagom_core::account::{Security, ServerConfig};
+        use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, sync::oneshot};
+        let path = std::env::temp_dir().join(format!("lagom-calendar-during-folder-{}-{}.db", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let store = Store::open(&path).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let config = ServerConfig { host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(), security: Security::Plain, username: "fixture".into() };
+            let account = Account::new("folder@example.test".into(), config.clone(), config).unwrap();
+            let (selecting, selected) = oneshot::channel();
+            let (release, released) = oneshot::channel();
+            let server = tokio::spawn(async move {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut socket = BufReader::new(socket);
+                socket.get_mut().write_all(b"* OK fixture\r\n").await.unwrap();
+                loop {
+                    let mut line = String::new();
+                    socket.read_line(&mut line).await.unwrap();
+                    let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                    let data = match command {
+                        "LOGIN \"fixture\" \"fixture\"" => "",
+                        "CAPABILITY" => "* CAPABILITY IMAP4rev1\r\n",
+                        _ => {
+                            selecting.send(()).unwrap();
+                            released.await.unwrap();
+                            socket.get_mut().write_all(format!("{tag} NO fixture ends here\r\n").as_bytes()).await.unwrap();
+                            break;
+                        }
+                    };
+                    socket.get_mut().write_all(format!("{data}{tag} OK done\r\n").as_bytes()).await.unwrap();
+                }
+            });
+            let (me, _rx) = unbounded_channel();
+            let (events, mut out) = unbounded_channel();
+            let session = ImapSync::login(&account, "fixture").await.unwrap();
+            let mut worker = Worker { store, sessions: HashMap::from([(account.id.clone(), session)]), idle: HashMap::new(), moved: HashMap::new(), deferred: VecDeque::new(), sign_in: None, reauth: None, calendar_consent: false, calendars: tokio::task::JoinSet::new(), calendar_tasks: HashMap::new(), event_creates: tokio::task::JoinSet::new(), create_tasks: HashMap::new(), pending_events: Vec::new(), task_sync: None, reauth_required: HashSet::new(), discovery: None, me, events };
+            worker.store.save_account(&account).unwrap();
+            let folder = worker.store.save_folder(&account.id, "INBOX", Some("/"), FolderRole::Inbox).unwrap();
+            let (fetched, fetch) = oneshot::channel::<()>();
+            worker.start_calendar(account.clone(), 0, 3, async move { fetch.await.unwrap(); Ok(vec![]) });
+            let (result, ()) = tokio::join!(worker.sync_folder(&account, folder), async {
+                selected.await.unwrap();
+                fetched.send(()).unwrap();
+                loop {
+                    match out.recv().await.unwrap() {
+                        Event::CalendarSync(id, SyncState::Synced(_)) if id == account.id => break,
+                        _ => {}
+                    }
+                }
+                release.send(()).unwrap();
+            });
+            assert!(result.is_err());
+            assert!(worker.calendar_tasks.is_empty());
+            drop(worker);
+            server.await.unwrap();
+        }).await.expect("a finished calendar fetch must publish before the folder sync ends");
+        std::fs::remove_file(path).unwrap();
     }
 
     fn signed_fixture(mut account: Account, scopes: &str) -> SignedIn {

@@ -1118,7 +1118,8 @@ impl Store {
     }
     pub fn set_flags(&self, folder: i64, uid: u32, seen: bool, flagged: bool) -> Result<()> {
         self.db.execute(
-            "UPDATE messages SET seen=?3,flagged=?4 WHERE folder=?1 AND uid=?2",
+            // An unchanged row is not written: most flag fetches confirm what is stored.
+            "UPDATE messages SET seen=?3,flagged=?4 WHERE folder=?1 AND uid=?2 AND (seen IS NOT ?3 OR flagged IS NOT ?4)",
             params![folder, uid, seen, flagged],
         )?;
         Ok(())

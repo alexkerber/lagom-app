@@ -525,6 +525,7 @@ impl MainWindow {
                 self.reading_dirty = true;
                 self.inbox.group = key.group;
                 let due = snap.next_due;
+                self.inbox.unfinished = snap.folders.iter().any(|f| f.role == lagom_core::store::FolderRole::Inbox && f.last_uid == 0 && f.uidnext.is_none());
                 self.inbox.apply(snap, &live.seen, chrono::Local::now());
                 let (want, jump) = (live.want.take(), live.jump.take_if(|(from, ..)| generation >= *from));
                 self.wake_at(due, cx);
@@ -1295,10 +1296,12 @@ impl MainWindow {
         }
     }
 
-    /// The list on screen has no landed read yet (startup, another account or folder), so its
-    /// rows are unknown rather than none.
+    /// The list on screen has no landed read yet (startup, another account or folder), or a new
+    /// account's Inbox is still on its first sync, so its rows are unknown rather than none.
     pub(super) fn list_loading(&self) -> bool {
         self.demo_loading || self.read_key().is_some_and(|k| self.inbox.landed.as_ref() != Some(&k.list()))
+            || (self.inbox.unfinished && self.inbox.open.is_none() && self.inbox.list().is_empty()
+                && self.live.as_ref().is_some_and(|l| l.account().is_some_and(|a| matches!(l.sync.get(&a.id), Some(SyncState::Syncing | SyncState::SigningIn)))))
     }
 
     pub(super) fn sync_icon(&self) -> &'static str {
@@ -1805,6 +1808,29 @@ mod tests {
         assert_eq!(rows(cx), 3);
         view.read_with(cx, |v, _| assert_eq!(v.live.as_ref().unwrap().shown, v.live.as_ref().unwrap().reads));
         INLINE_READS.set(true);
+    }
+
+    #[gpui::test]
+    fn loading_rows_stand_in_for_inbox_zero_during_a_first_inbox_sync(cx: &mut TestAppContext) {
+        let (view, cx, _rx) = window(cx);
+        let folder = view.update(cx, |v, cx| {
+            v.inbox = Inbox::live();
+            let live = v.live.as_mut().unwrap();
+            let id = live.account().unwrap().id.clone();
+            live.sync.insert(id.clone(), SyncState::Syncing);
+            let folder = live.store.save_folder(&id, "INBOX", Some("/"), lagom_core::store::FolderRole::Inbox).unwrap();
+            v.reload(cx);
+            folder
+        });
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.list_loading()), "a first sync is not inbox zero");
+        view.update(cx, |v, cx| {
+            let live = v.live.as_ref().unwrap();
+            Store::open(live.store.path()).unwrap().finish_sync(folder, &HashSet::new(), 0, Some(1), None).unwrap();
+            v.reload(cx);
+        });
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |v, _| v.list_loading()), "a synced empty inbox is inbox zero, even while syncing again");
     }
 
     #[gpui::test]

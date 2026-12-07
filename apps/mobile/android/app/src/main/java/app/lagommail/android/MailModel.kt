@@ -535,7 +535,11 @@ internal class MailModel(
                 catch (e: Exception) { syncState = SyncState.Failed; error = e.mailMessage() }
                 reload()
             } while (syncAgain)
-        } finally { syncing = false; synced = true }
+        } finally {
+            syncing = false
+            // A pass with no account says nothing about the next one's mail, as on iOS.
+            if (accounts.isNotEmpty()) synced = true
+        }
     }
     suspend fun act(action: MailAction, id: Long, conversation: Boolean = true, until: Long? = null) =
         change(id, conversation, action.notice) { core, ids -> run(action, core, ids, until) }
@@ -708,6 +712,8 @@ internal class MailModel(
     suspend fun remove(account: MailAccount) {
         core?.removeAccount(account.id)
         changeScope(if (accountId == account.id) null else accountId, mailbox)
+        // The next account starts with loading rows, not the last one's "Nothing left.".
+        if (accounts.isEmpty()) synced = false
     }
     suspend fun reply(id: Long, kind: ComposeKind = ComposeKind.REPLY) {
         val core = core ?: return

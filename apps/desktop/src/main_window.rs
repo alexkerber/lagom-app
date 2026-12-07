@@ -3329,11 +3329,13 @@ struct Inbox {
     /// on screen has one, its rows are unknown: loading rows, never "Nothing left.". A new
     /// `Inbox` starts without one.
     landed: Option<(String, Option<String>, mail::View)>,
+    /// The current account's Inbox has never finished a sync, so an empty list is not Inbox Zero.
+    unfinished: bool,
 }
 
 impl Inbox {
     fn new(len: usize, later: usize) -> Self {
-        Self { mail: mail::demo(), by_store: HashMap::new(), items: (0..len).collect(), extra: 0, folders: Vec::new(), open: None, selected: 0, chosen: None, anchor: None, unread_only: false, account_filter: None, account_unread: HashMap::new(), date_headers: Vec::new(), keep_unread: HashSet::new(), later, trash: Vec::new(), history: Vec::new(), batches: Vec::new(), group: false, rows: Vec::new(), members: HashMap::new(), landed: None }
+        Self { mail: mail::demo(), by_store: HashMap::new(), items: (0..len).collect(), extra: 0, folders: Vec::new(), open: None, selected: 0, chosen: None, anchor: None, unread_only: false, account_filter: None, account_unread: HashMap::new(), date_headers: Vec::new(), keep_unread: HashSet::new(), later, trash: Vec::new(), history: Vec::new(), batches: Vec::new(), group: false, rows: Vec::new(), members: HashMap::new(), landed: None, unfinished: false }
     }
 
     /// The sample inbox and folders, with their unread counts.

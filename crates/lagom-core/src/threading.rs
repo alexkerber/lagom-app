@@ -174,7 +174,7 @@ impl Store {
         let mut rows = Vec::new();
         for a in self.accounts()?.into_iter().filter(|a| account.is_none_or(|id| a.id == id)) {
             if let Some(role) = role {
-                for folder in self.folders(&a.id, now)?.into_iter().filter(|f| f.role == role) {
+                for folder in self.folder_metadata(&a.id)?.into_iter().filter(|f| f.role == role) {
                     rows.extend(self.list_conversations(&a.id, Some(folder.id), now, limit)?);
                 }
             } else {

@@ -976,6 +976,8 @@ final class MailModel: InboxProgress {
             try await core.removeAccount(id: account.id)
             if accountID == account.id { accountID = nil }
             await changeScope()
+            // The next account starts with loading rows, not the last one's "Nothing left.".
+            if accounts.isEmpty { synced = false }
         } catch { self.error = error.localizedDescription }
     }
 }
