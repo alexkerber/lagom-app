@@ -233,8 +233,7 @@ private struct CalendarAccessButton: View {
         defer { connecting = false; model.grantingCalendar = false }
         do {
             let result = try await model.allowCalendar(account.id, browser: browser, exchanging: { connecting = true })
-            if let result { await planner.syncAfterSignIn(result, mail: model) }
-            else { Task { await model.sync() } }
+            await planner.syncAfterSignIn(result, mail: model)
         } catch { planner.error = error.localizedDescription; Task { await model.sync() } }
     }
 }

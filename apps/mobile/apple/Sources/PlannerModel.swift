@@ -69,7 +69,10 @@ final class PlannerModel {
     var allClear: Bool { !lists.isEmpty && lists.allSatisfy { todos[$0.id]?.contains { !$0.done } == false } }
 
     func syncAfterSignIn(_ result: SignInResult?, mail: MailModel) async {
-        guard let result, result.calendarGrant, let core = mail.core else { await mail.sync(); return }
+        guard let result, result.calendarGrant, let core = mail.core else {
+            Task { await mail.sync() }
+            return
+        }
         self.core = core
         Task { await mail.sync(mailOnlyFor: result.account.id) }
         do { try await core.syncGoogle(accountId: result.account.id) }

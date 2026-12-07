@@ -128,6 +128,7 @@ internal class MailModel(
     val demo: Boolean = false,
     /** The review account opened this demo: adding a real account is refused and Remove account leaves it. */
     val review: Boolean = false,
+    private val onPlannerError: (String) -> Unit = {},
 ) : ViewModel(), InboxProgress {
     var downloadingAttachments by mutableStateOf<Set<Pair<Long, String>>>(emptySet()); private set
     var core: LagomCoreInterface? = null; private set
@@ -177,7 +178,8 @@ internal class MailModel(
     private var actingId by mutableStateOf<Long?>(null)
     private var readingIds by mutableStateOf<Set<Long>>(emptySet())
     var creatingFolder by mutableStateOf(false); private set
-    val working: Boolean get() = actingId != null || readingIds.isNotEmpty() || emptyingTrash || creatingFolder
+    private var importingInbox by mutableStateOf(false)
+    val working: Boolean get() = (syncing && importingInbox) || actingId != null || readingIds.isNotEmpty() || emptyingTrash || creatingFolder
     var sending by mutableStateOf(false); private set
     var loading by mutableStateOf(true); private set
     var error by mutableStateOf<String?>(null)
@@ -248,14 +250,10 @@ internal class MailModel(
             val result = core.finishSignIn(redirect)
             signInForm = null
             if (accountForm === form) accountForm = null
-            if (!result.calendarGrant) {
-                reload()
-                sync()
-                return@perform
-            }
-            perform { sync(mailOnlyFor = result.account.id) }
             reload()
-            planner.refreshGrant(core, result.account.id)
+            val mailOnly = result.account.id.takeIf { result.calendarGrant }
+            perform { sync(mailOnlyFor = mailOnly) }
+            if (result.calendarGrant) planner.refreshGrant(core, result.account.id)
         } catch (e: Exception) {
             // The redirect held back the foreground sync; a failed sign-in must not leave mail unsynced.
             perform { sync() }
@@ -517,13 +515,23 @@ internal class MailModel(
         // Busy until the list shows the flag, so a list action cannot replace the row between members.
         } finally { try { reload() } finally { readingIds -= id } }
     }
-    override fun inboxSynced() {
-        perform { if (syncing) reload() }
+    override fun plannerFailed(reason: String) {
+        perform { onPlannerError(reason) }
+    }
+
+    override fun inboxSynced(complete: Boolean) {
+        perform {
+            if (syncing) {
+                importingInbox = !complete
+                reload()
+            }
+        }
     }
 
     suspend fun sync(mailOnlyFor: String? = null) {
         val core = core?.takeUnless { demo } ?: return
         if (syncing) { syncAgain = true; return }
+        importingInbox = false
         syncing = true
         var account = mailOnlyFor
         try {
@@ -534,8 +542,9 @@ internal class MailModel(
                     syncState = SyncState.Synced(now() / 1000)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { syncState = SyncState.Failed; error = e.mailMessage() }
-                account = null
                 reload()
+                if (account != null && accounts.size > 1) syncAgain = true
+                account = null
             } while (syncAgain)
         } finally { syncing = false; synced = true }
     }

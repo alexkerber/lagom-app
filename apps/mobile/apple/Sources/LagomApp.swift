@@ -585,7 +585,7 @@ struct MailView: View {
         })
         // The swipe's moves for VoiceOver, which the drag cannot reach.
         .accessibilityActions {
-            if model.chosen == nil {
+            if model.chosen == nil && !model.working {
                 Button("Done") { act(.done, id: row.id) }
                 Button("Later") { act(.later, id: row.id) }
                 if model.mailbox != .trash { Button("Delete") { act(.delete, id: row.id) } }

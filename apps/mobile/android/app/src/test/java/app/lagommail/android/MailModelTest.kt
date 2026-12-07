@@ -87,10 +87,24 @@ class MailModelTest {
         assertTrue(model.signingIn)
         model.setForeground(true)
         assertEquals(1, core.syncs)
+        core.otherAccounts = listOf(MailAccount("other", "other@example.test", "Other"))
         google.complete(Unit); runCurrent()
         assertNotNull(planner.today)
         assertFalse(model.signingIn)
         assertTrue(model.syncing)
+        mail.complete(Unit); runCurrent()
+        assertEquals("the held-back foreground pass also syncs the other account", 2, core.syncs)
+    }
+
+    @Test fun declinedPlannerGrantReleasesFormWhileMailIsSyncing() = runTest(dispatcher) {
+        val core = FakeCore()
+        val mail = CompletableDeferred<Unit>(); core.syncGate = mail
+        val model = model(core); model.start()
+        model.finishSignIn("com.googleusercontent.apps.fixture:/oauth2redirect?state=pending", PlannerModel())
+        runCurrent()
+        assertFalse(model.signingIn)
+        assertTrue(model.syncing)
+        assertTrue(core.googleSyncs.isEmpty())
         mail.complete(Unit); runCurrent()
     }
 
@@ -1003,6 +1017,10 @@ class MailModelTest {
             runCurrent()
             assertTrue(model.syncing)
             assertEquals(listOf(1L), model.rows.map { it.id })
+            assertTrue(model.working)
+            model.inboxSynced(true); runCurrent()
+            assertFalse(model.working)
+            assertTrue(model.syncing)
         } finally { gate.complete(Unit); sync.await() }
     }
 
@@ -1449,7 +1467,8 @@ internal class FakeCore : LagomCoreInterface {
     val sent = mutableListOf<ComposeDraft>()
     var snoozed: Pair<List<Long>, Long>? = null
     var accountName = "Fixture"
-    override suspend fun accounts() = listOf(MailAccount("fixture", "fixture@example.test", accountName))
+    var otherAccounts = emptyList<MailAccount>()
+    override suspend fun accounts() = listOf(MailAccount("fixture", "fixture@example.test", accountName)) + otherAccounts
     override suspend fun setAccountName(accountId: String, name: String): MailAccount {
         accountName = name.trim().ifEmpty { "fixture@example.test" }
         return accounts().single()
@@ -1487,8 +1506,8 @@ internal class FakeCore : LagomCoreInterface {
     override suspend fun backgroundSync(): List<MailRow> { syncAll(); return emptyList() }
     var syncs = 0
     override suspend fun syncAllWithProgress(progress: InboxProgress?) {
-        progress?.inboxSynced()
-        syncAll()
+        progress?.inboxSynced(false)
+        try { syncAll() } finally { progress?.inboxSynced(true) }
     }
     override suspend fun syncAll() { syncs++; syncGate?.await(); check(!rejectSync) { "Fixture sync refused" } }
     var googleGate: CompletableDeferred<Unit>? = null

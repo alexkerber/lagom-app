@@ -308,7 +308,8 @@ final class MailModel: InboxProgress {
     /// A batch Mark read or unread, until its reload shows the new flags.
     private var markingRows = false
     private(set) var creatingFolder = false
-    var working: Bool { !actingIDs.isEmpty || !readingIDs.isEmpty || markingRows || emptyingTrash || creatingFolder }
+    private var importingInbox = false
+    var working: Bool { (syncing && importingInbox) || !actingIDs.isEmpty || !readingIDs.isEmpty || markingRows || emptyingTrash || creatingFolder }
     var hasMore = false
     private var revision = 0
     private var syncAgain = false
@@ -601,15 +602,23 @@ final class MailModel: InboxProgress {
         if again { await reload() }
     }
 
-    nonisolated func inboxSynced() {
-        Task { @MainActor in
-            if syncing { await reload() }
+    @ObservationIgnored var onPlannerError: ((String) -> Void)?
+    nonisolated func plannerFailed(reason: String) {
+        Task { @MainActor in onPlannerError?(reason) }
+    }
+
+    nonisolated func inboxSynced(complete: Bool) {
+        DispatchQueue.main.async { [self] in
+            guard syncing else { return }
+            importingInbox = !complete
+            Task { await reload() }
         }
     }
 
     func sync(mailOnlyFor grantedAccount: String? = nil) async {
         guard let core, !demo else { return }
         if syncing { syncAgain = true; return }
+        importingInbox = false
         syncing = true
         // A sync before the first account says nothing about that account's list.
         defer { syncing = false; if !accounts.isEmpty { synced = true } }
@@ -627,8 +636,9 @@ final class MailModel: InboxProgress {
                 syncState = .failed
                 self.error = error.localizedDescription
             }
-            mailOnly = nil
             await reload()
+            if mailOnly != nil && accounts.count > 1 { syncAgain = true }
+            mailOnly = nil
         } while syncAgain
     }
 

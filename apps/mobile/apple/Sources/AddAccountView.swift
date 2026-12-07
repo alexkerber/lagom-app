@@ -179,7 +179,8 @@ extension MailModel {
         if outcome == "error" { throw MailError.Failed(reason: "Google did not accept the sign-in. Try again.") }
         try seedDemoWithoutCalendar(dataDir: Storage.directory().path, state: "google")
         await reload()
-        return accounts.first.map { SignInResult(account: $0, calendarGrant: false) }
+        guard let account = accounts.first else { throw MailError.Failed(reason: error ?? "Could not load the demo account.") }
+        return SignInResult(account: account, calendarGrant: false)
     }
 
     private func authenticate(_ start: SignInStart, browser: WebAuthenticationSession, exchanging: () -> Void, reload reloads: Bool = true) async throws -> SignInResult? {

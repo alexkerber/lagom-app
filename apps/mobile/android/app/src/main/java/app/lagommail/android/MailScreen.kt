@@ -603,7 +603,7 @@ internal fun swipeStage(dx: Float, rowWidth: Float, reach: Float, canDelete: Boo
             if (choosing) this.selected = chosen
             stateDescription = if (row.unread) "Unread" else "Read"
             // While choosing, the bar acts on the selection; a row's own actions would act beside it.
-            if (!choosing) customActions =listOf(CustomAccessibilityAction("Done") { if (!busy) onAction(MailAction.Done); !busy },
+            if (!choosing && !busy) customActions =listOf(CustomAccessibilityAction("Done") { if (!busy) onAction(MailAction.Done); !busy },
                 CustomAccessibilityAction("Later") { if (!busy) onAction(MailAction.Later); !busy }) +
                 (if (canDelete) listOf(CustomAccessibilityAction("Delete") { if (!busy) onAction(MailAction.Delete); !busy }) else emptyList()) +
                 CustomAccessibilityAction(readLabel) { if (!busy) onRead(); !busy } +

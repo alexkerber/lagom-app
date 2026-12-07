@@ -29,6 +29,7 @@ final class MailModelTests: XCTestCase {
         core.afterInbox = {
             await self.fulfillment(of: [inboxShown], timeout: 5)
             XCTAssertTrue(model.syncing)
+            XCTAssertTrue(model.working)
             XCTAssertEqual(model.rows.map(\.id), [1])
         }
         // reload reads drafts after it publishes the mailbox rows.
@@ -206,8 +207,9 @@ final class MailModelTests: XCTestCase {
     var onDraftList: (() -> Void)?
     override func syncAllWithProgress(progress: InboxProgress?) async throws {
         if rejectSync { throw MailError.Failed(reason: "Fixture sync refused") }
-        progress?.inboxSynced()
+        progress?.inboxSynced(complete: false)
         await afterInbox?()
+        progress?.inboxSynced(complete: true)
     }
     override func undoSend(id: String) async throws -> Bool {
         guard let queued, queued.id == id else { return false }
