@@ -1004,7 +1004,7 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
                             val isChosen = date == chosen
                             val busy = byDay[date.toString()].orEmpty()
                             Column(Modifier.weight(1f).heightIn(min = 48.dp)
-                                .clickable(onClickLabel = if (isChosen) "Open day" else "Choose day") { pick(date) }
+                                .clickable(onClickLabel = if (isChosen) "Open day" else "Choose day", role = Role.Button) { pick(date) }
                                 .semantics {
                                     selected = isChosen
                                     contentDescription = listOfNotNull("Today".takeIf { date == today }, localDate(date, "EEEEdMMMM"),
@@ -1032,7 +1032,7 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
             }
         }
         item(key = "day") {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Open day") { pick(chosen) },
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Open day", role = Role.Button) { pick(chosen) },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 MonoLabel(DateWords().dayTitle(chosen.toString()), color = if (chosen == today) colors.primary else colors.onSurfaceVariant)
                 LagomIcon(R.drawable.ic_chevron_right, tint = colors.onSurfaceVariant, size = 14.dp)

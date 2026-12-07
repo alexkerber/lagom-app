@@ -224,6 +224,8 @@ internal class PlannerModel : ViewModel() {
         if (range == before) return
         rangeStart = range.first
         week = emptyList()
+        // Day and Month can share a Monday: the old range's load must not mark the new one as loaded.
+        loadedStart = null
         reloadWeek()
     }
 

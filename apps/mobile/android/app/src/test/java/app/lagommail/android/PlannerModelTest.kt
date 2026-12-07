@@ -168,6 +168,18 @@ class PlannerModelTest {
         assertEquals(LocalDate.of(2027, 1, 18), planner.loadedStart)
     }
 
+    @Test fun monthFromADayOnTheSameMondayIsNotLoadedUntilItsFetchEnds() = runTest(dispatcher) {
+        val core = FakeCore(); val planner = planner(core)
+        planner.showCalendar(LocalDate.of(2027, 2, 1), CalendarView.DAY)
+        assertEquals(LocalDate.of(2027, 2, 1), planner.loadedStart)
+        val gate = CompletableDeferred<Unit>(); core.agendaGate = gate
+        val month = async { planner.showCalendar(LocalDate.of(2027, 2, 1), CalendarView.MONTH) }
+        runCurrent()
+        assertNull(planner.loadedStart)
+        gate.complete(Unit); month.await()
+        assertEquals(LocalDate.of(2027, 2, 1), planner.loadedStart)
+    }
+
     @Test fun calendarLeftOnTodayFollowsTheNextDayButAPickedDayStays() = runTest(dispatcher) {
         val core = FakeCore(); val planner = planner(core)
         val today = planner.anchor
