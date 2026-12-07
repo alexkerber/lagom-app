@@ -1045,7 +1045,8 @@ struct CalendarView: View {
                 if railInset == 0 {
                     BarButton(title: "Previous \(unit)", icon: "chevron-left") { move(-1) }
                     Button { move(0) } label: {
-                        Text("Today").lagomFont(.base, .medium).padding(.horizontal, 16).frame(minHeight: 44).contentShape(Capsule())
+                        Text("Today").lagomFont(.base, .medium).lineLimit(1).fixedSize()
+                            .padding(.horizontal, 16).frame(minWidth: 44, minHeight: 44).contentShape(Capsule())
                     }
                     .buttonStyle(.plain).foregroundStyle(Theme.ink).modifier(RailGlass(shape: Capsule())).keyboardShortcut("t", modifiers: [])
                     BarButton(title: "Next \(unit)", icon: "chevron-right") { move(1) }
