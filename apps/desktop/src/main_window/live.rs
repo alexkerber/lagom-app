@@ -525,7 +525,7 @@ impl MainWindow {
                 self.reading_dirty = true;
                 self.inbox.group = key.group;
                 let due = snap.next_due;
-                self.inbox.unfinished = snap.folders.iter().any(|f| f.role == lagom_core::store::FolderRole::Inbox && f.last_uid == 0 && f.uidnext.is_none());
+                self.inbox.unfinished = !snap.folders.iter().any(|f| f.role == lagom_core::store::FolderRole::Inbox && (f.last_uid > 0 || f.uidnext.is_some()));
                 self.inbox.apply(snap, &live.seen, chrono::Local::now());
                 let (want, jump) = (live.want.take(), live.jump.take_if(|(from, ..)| generation >= *from));
                 self.wake_at(due, cx);
@@ -936,6 +936,10 @@ impl MainWindow {
     pub(super) fn worker_gone(&mut self, cx: &mut Context<Self>) {
         self.event_worker_gone();
         let Some(live) = &mut self.live else { return };
+        // No worker publishes a finish any more; a sync left "Syncing" would keep loading rows up.
+        for state in live.sync.values_mut() {
+            if matches!(state, SyncState::Syncing | SyncState::SigningIn) { *state = SyncState::Failed("Mail stopped working".into()); }
+        }
         live.pending.borrow_mut().clear();
         live.move_target = None;
         let rollback = live.store.with_short_lock_wait(Store::recover_moves);
@@ -1813,12 +1817,18 @@ mod tests {
     #[gpui::test]
     fn loading_rows_stand_in_for_inbox_zero_during_a_first_inbox_sync(cx: &mut TestAppContext) {
         let (view, cx, _rx) = window(cx);
-        let folder = view.update(cx, |v, cx| {
+        view.update(cx, |v, cx| {
             v.inbox = Inbox::live();
             let live = v.live.as_mut().unwrap();
             let id = live.account().unwrap().id.clone();
-            live.sync.insert(id.clone(), SyncState::Syncing);
-            let folder = live.store.save_folder(&id, "INBOX", Some("/"), lagom_core::store::FolderRole::Inbox).unwrap();
+            live.sync.insert(id, SyncState::Syncing);
+            v.reload(cx);
+        });
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.list_loading()), "folders not listed yet");
+        let folder = view.update(cx, |v, cx| {
+            let live = v.live.as_ref().unwrap();
+            let folder = live.store.save_folder(&live.account().unwrap().id, "INBOX", Some("/"), lagom_core::store::FolderRole::Inbox).unwrap();
             v.reload(cx);
             folder
         });

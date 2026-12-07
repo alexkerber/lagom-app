@@ -324,6 +324,8 @@ internal class MailModel(
             val query = searchText.trim()
             val due = core.nextSnooze()
             val accounts = core.accounts()
+            // With no account left, the next one starts with loading rows, not "Nothing left.".
+            if (accounts.isEmpty()) synced = false
             val counts = core.mailCounts()
             // Every account's: the menu lists them all, and opening one narrows the account.
             val folders = core.folders(null)
@@ -712,8 +714,6 @@ internal class MailModel(
     suspend fun remove(account: MailAccount) {
         core?.removeAccount(account.id)
         changeScope(if (accountId == account.id) null else accountId, mailbox)
-        // The next account starts with loading rows, not the last one's "Nothing left.".
-        if (accounts.isEmpty()) synced = false
     }
     suspend fun reply(id: Long, kind: ComposeKind = ComposeKind.REPLY) {
         val core = core ?: return

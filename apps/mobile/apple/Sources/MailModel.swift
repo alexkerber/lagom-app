@@ -369,6 +369,8 @@ final class MailModel: InboxProgress {
         do {
             let due = try await core.nextSnooze()
             let accounts = try await core.accounts()
+            // With no account left, the next one starts with loading rows, not "Nothing left.".
+            if accounts.isEmpty { synced = false }
             // Every account's: the sidebar lists them all, and opening one narrows the account.
             let folders = try await core.folders(accountId: nil)
             // The folder went from the server, or belongs to another account: the scope change reloads.
@@ -976,8 +978,6 @@ final class MailModel: InboxProgress {
             try await core.removeAccount(id: account.id)
             if accountID == account.id { accountID = nil }
             await changeScope()
-            // The next account starts with loading rows, not the last one's "Nothing left.".
-            if accounts.isEmpty { synced = false }
         } catch { self.error = error.localizedDescription }
     }
 }

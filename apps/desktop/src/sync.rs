@@ -621,7 +621,8 @@ impl Worker {
     fn give<T>(&mut self, account: &str, mut session: ImapSync, result: &lagom_core::Result<T>) {
         if let Some(error) = session.take_refresh_error() {
             self.emit(Event::Sync(account.into(), SyncState::Failed(format!("Mail refresh failed: {error}"))));
-        } else if result.is_ok() {
+        } else if result.is_ok() && !self.reauth_required.contains(account) {
+            // A calendar fetch can require reauthentication while a folder sync holds the session.
             self.sessions.insert(account.into(), session);
         }
     }
