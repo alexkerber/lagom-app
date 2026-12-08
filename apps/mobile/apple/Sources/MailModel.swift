@@ -606,12 +606,12 @@ final class MailModel: SyncProgress {
     }
 
     @ObservationIgnored var onPlannerError: ((String) -> Void)?
-    // Inbox checkpoints must reach the main queue in order. Planner errors can arrive independently.
     nonisolated func plannerFailed(reason: String) {
         Task { @MainActor in onPlannerError?(reason) }
     }
 
     nonisolated func inboxSynced(complete: Bool) {
+        // Inbox checkpoints must reach the main queue in order. Planner errors can arrive independently.
         DispatchQueue.main.async { [self] in
             guard syncing else { return }
             importingInbox = !complete

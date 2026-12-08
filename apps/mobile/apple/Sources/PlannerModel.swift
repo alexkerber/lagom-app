@@ -82,7 +82,7 @@ final class PlannerModel {
         self.core = core
         Task { await mail.sync(mailOnlyFor: result.account.id) }
         do { try await core.syncGoogle(accountId: result.account.id) }
-        catch { self.error = error.localizedDescription }
+        catch { reportSyncError("Google Calendar and Tasks for \(result.account.email): \(error.localizedDescription)") }
         await reload()
     }
 

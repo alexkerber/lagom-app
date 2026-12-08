@@ -145,10 +145,15 @@ class MailModelTest {
         core.calendarGrant = true
         core.googleGate = CompletableDeferred<Unit>().apply { completeExceptionally(IllegalStateException("Planner unavailable")) }
         core.syncGate = CompletableDeferred()
-        val model = model(core); model.start()
         val planner = PlannerModel()
+        val model = MailModel(open = { core }, attachmentDirectory = temporary.newFolder(), onPlannerError = planner::reportSyncError)
+        model.start()
         model.finishSignIn("com.googleusercontent.apps.fixture:/oauth2redirect?state=pending", planner); runCurrent()
-        assertEquals("Planner unavailable", planner.error)
+        val reason = "Google Calendar and Tasks for fixture@example.test: Planner unavailable"
+        assertEquals(reason, planner.error)
+        planner.error = null
+        model.plannerFailed(reason); runCurrent()
+        assertNull(planner.error)
         assertFalse(model.signingIn)
         assertEquals(1, core.syncs)
         core.syncGate?.complete(Unit); runCurrent()

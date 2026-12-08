@@ -255,7 +255,7 @@ internal class MailModel(
             reload()
             val mailOnly = result.account.id.takeIf { result.calendarGrant }
             perform { sync(mailOnlyFor = mailOnly) }
-            if (result.calendarGrant) planner.refreshGrant(core, result.account.id)
+            if (result.calendarGrant) planner.refreshGrant(core, result.account)
         } catch (e: Exception) {
             // The redirect held back the foreground sync; a failed sign-in must not leave mail unsynced.
             perform { sync() }

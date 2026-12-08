@@ -139,9 +139,11 @@ internal class PlannerModel : ViewModel() {
         catch (e: Exception) { error = e.mailMessage() }
     }
 
-    suspend fun refreshGrant(core: LagomCoreInterface, account: String) {
+    suspend fun refreshGrant(core: LagomCoreInterface, account: MailAccount) {
         this.core = core
-        guard { core.syncGoogle(account) }
+        try { core.syncGoogle(account.id) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { reportSyncError("Google Calendar and Tasks for ${account.email}: ${e.mailMessage()}") }
         reload()
     }
 

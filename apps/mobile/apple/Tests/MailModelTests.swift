@@ -54,22 +54,26 @@ final class MailModelTests: XCTestCase {
         await model.sync()
     }
 
-    @MainActor func testPlannerFailureReachesThePlannerOncePerReason() async {
+    @MainActor func testSignInAndFollowUpSyncReportTheSamePlannerErrorOnce() async {
         let mail = MailModel()
+        mail.core = PlannerFixtureCore(noHandle: .init())
+        mail.syncing = true
         let planner = PlannerModel()
-        let reason = "Google Calendar and Tasks for one@example.test: sign in again"
-        for attempt in 1...2 {
-            let delivered = expectation(description: "Planner callback \(attempt)")
-            mail.onPlannerError = { message in
-                planner.reportSyncError(message)
-                delivered.fulfill()
-            }
-            mail.plannerFailed(reason: reason)
-            await fulfillment(of: [delivered], timeout: 5)
-            XCTAssertEqual(planner.error, attempt == 1 ? reason : nil)
-            XCTAssertNil(mail.error)
-            planner.error = nil
+        let account = MailAccount(id: "one", email: "one@example.test", displayName: "One")
+        let reason = "Google Calendar and Tasks for one@example.test: It is no longer here."
+        await planner.syncAfterSignIn(SignInResult(account: account, calendarGrant: true), mail: mail)
+        XCTAssertEqual(planner.error, reason)
+        planner.error = nil
+
+        let delivered = expectation(description: "Follow-up planner callback")
+        mail.onPlannerError = { message in
+            planner.reportSyncError(message)
+            delivered.fulfill()
         }
+        mail.plannerFailed(reason: reason)
+        await fulfillment(of: [delivered], timeout: 5)
+        XCTAssertNil(planner.error)
+        XCTAssertNil(mail.error)
     }
 
     func testNotificationContentGroupsAccountsAndTargetsNewestMail() {
@@ -271,9 +275,8 @@ final class MailModelTests: XCTestCase {
         [MailRow(id: 1, account: "fixture", senderName: "Sender", senderAddress: "s@example.test", subject: "Inbox", preview: "", dateUnix: 0, unread: false, hasAttachments: false, threadId: "thread-\(1)", messageCount: 1, messageIds: [1])]
     }
     override func localDrafts() async throws -> [DraftRow] {
-        let notify = onDraftList
+        onDraftList?()
         onDraftList = nil
-        notify?()
         let rows = saved.map(\.row)
         if suspendDraftList { await withCheckedContinuation { draftListGate = $0 } }
         if failDraftList { throw MailError.Failed(reason: "draft list failed") }

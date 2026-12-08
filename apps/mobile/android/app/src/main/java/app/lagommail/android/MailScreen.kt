@@ -293,7 +293,8 @@ internal fun Mailbox.label(): String = when (this) {
                     }
                     items(groupRows, key = { it.id }) { row ->
                         Box(rowMotion(animate)) {
-                            MailListRow(row, model.folderActionsBusy, !model.working, model.mailbox != Mailbox.TRASH, model.moveTargets(row.account), accountMark(model, row.account),
+                            MailListRow(row, busy = model.folderActionsBusy, readEnabled = !model.working,
+                                canDelete = model.mailbox != Mailbox.TRASH, targets = model.moveTargets(row.account), mark = accountMark(model, row.account),
                                 selected = model.selectedId == row.id,
                                 onSelect = { model.perform { model.select(row.id) } },
                                 onAction = { model.perform { model.act(it, row.id) } },
@@ -604,11 +605,13 @@ internal fun swipeStage(dx: Float, rowWidth: Float, reach: Float, canDelete: Boo
             stateDescription = if (row.unread) "Unread" else "Read"
             // While choosing, the bar acts on the selection; a row's own actions would act beside it.
             if (!choosing) customActions = buildList {
-                if (readEnabled) add(CustomAccessibilityAction(readLabel) { onRead(); true })
                 if (!busy) {
                     add(CustomAccessibilityAction("Done") { onAction(MailAction.Done); true })
                     add(CustomAccessibilityAction("Later") { onAction(MailAction.Later); true })
                     if (canDelete) add(CustomAccessibilityAction("Delete") { onAction(MailAction.Delete); true })
+                }
+                if (readEnabled) add(CustomAccessibilityAction(readLabel) { onRead(); true })
+                if (!busy) {
                     for (folder in targets) add(CustomAccessibilityAction("Move to ${folder.path}") { onMove(folder); true })
                     add(CustomAccessibilityAction("Move to a new folder") { onNewFolder(); true })
                 }

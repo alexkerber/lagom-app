@@ -428,7 +428,9 @@ fn sync_account(stores: &Stores, a: &Account, progress: Option<&dyn SyncProgress
     planner: impl FnOnce() -> lagom_core::Result<()>) -> lagom_core::Result<()> {
     let sent = send_outbox(stores, a);
     if let (Err(e), Some(progress)) = (planner(), progress) {
-        progress.planner_failed(format!("Google Calendar and Tasks for {}: {e}", a.email));
+        // Mobile presents its typed NotFound error with this wording after sign-in.
+        let reason = match e { lagom_core::Error::NotFound => "It is no longer here.".into(), e => e.to_string() };
+        progress.planner_failed(format!("Google Calendar and Tasks for {}: {reason}", a.email));
     }
     sync_folders(stores, a, progress).and(sent)
 }
