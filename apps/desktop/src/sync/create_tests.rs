@@ -126,6 +126,48 @@ async fn create_rate_limit_preserves_calendar_scopes_and_followup_sync() {
 }
 
 #[tokio::test]
+async fn deleted_or_missing_event_cannot_be_restored_by_a_late_meet_lookup() {
+    for gone in [false, true] {
+        let (mut worker, account, mut events, path) = fixture();
+        let created = CreatedEvent { event: draft().event("standup".into()).unwrap(), conference_pending: true };
+        worker.start_create(1, account.clone(), "primary".into(), std::future::ready(Ok(created.clone())));
+        let result = worker.event_creates.join_next_with_id().await.unwrap();
+        worker.event_created(result);
+        worker.pending_events[0].retry_at = tokio::time::Instant::now();
+        worker.retry_events_with(|_, _, _| std::future::ready(Ok(created.clone())));
+        let late = worker.event_creates.join_next_with_id().await.unwrap();
+        while events.try_recv().is_ok() {}
+
+        worker.finish_delete(2, &account, "primary", "standup", if gone { Err(Error::NotFound) } else { Ok(None) });
+        let result = std::iter::from_fn(|| events.try_recv().ok()).find_map(|e| match e {
+            Event::CalendarDeletion { op: 2, result } => Some(result), _ => None,
+        }).unwrap();
+        assert!(matches!((gone, result), (true, DeleteResult::Gone) | (false, DeleteResult::Deleted)));
+        worker.event_created(late);
+        assert!(worker.pending_events.is_empty());
+        assert!(worker.store.today_events("2026-11-09", 0, i64::MAX).unwrap().is_empty());
+        drop(worker);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn unconfirmed_delete_keeps_the_row_and_scope_refusal_recovers_calendar_consent() {
+    let (mut worker, account, mut events, path) = fixture();
+    worker.store.insert_calendar_event(&account.id, "primary", &draft().event("standup".into()).unwrap()).unwrap();
+    worker.finish_delete(1, &account, "primary", "standup", Err(Error::Uncertain));
+    assert!(matches!(events.try_recv().unwrap(), Event::CalendarDeletion { op: 1, result: DeleteResult::Failed(reason) }
+        if reason == "Deletion unconfirmed. Check your calendar before retrying."));
+    assert_eq!(worker.store.today_events("2026-11-09", 0, i64::MAX).unwrap().len(), 1);
+    worker.finish_delete(2, &account, "primary", "standup", Err(Error::CalendarConsent));
+    let scopes = worker.store.account_scopes(&account.id).unwrap();
+    assert!(!oauth::calendar_allowed(&scopes));
+    assert!(scopes.contains("https://mail.google.com/"));
+    drop(worker);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
 async fn create_command_rechecks_calendar_and_scopes_before_network() {
     let (mut worker, account, mut events, path) = fixture();
     worker.quick(Cmd::CreateEvent { op: 1, account: account.id.clone(), calendar: "missing".into(), event: draft() }).await;

@@ -66,7 +66,8 @@ pub(super) struct Week {
     pub(super) days: Vec<Vec<AgendaEvent>>,
     windows: Vec<Option<(i64, i64)>>,
     pub(super) detail: Option<AgendaEvent>,
-    pub(super) deletion: Deletion,
+    pub(super) delete_offered: bool,
+    deletions: Vec<PendingDelete>,
     pub(super) editor: Option<new_event::Editor>,
     pub(super) created: Vec<AgendaEvent>,
     drag: Option<(usize, u32, u32)>,
@@ -81,18 +82,20 @@ impl Default for Week {
         let today = chrono::Local::now().date_naive();
         Self { start: monday(today), anchor: today, view: View::Week, mini_month: today.with_day(1).unwrap(), panel: None,
             guests: vec![], guest_input: None, contacts: Default::default(), contact_account: None, contact_load: None,
-            suggestions: vec![], suggestion: 0, guest_error: None, scroll_to_now: true, days: vec![vec![]; 7], windows: vec![], detail: None, deletion: Deletion::Hidden, editor: None, created: vec![], drag: None, scroll, tick: None, loaded_day: None }
+            suggestions: vec![], suggestion: 0, guest_error: None, scroll_to_now: true, days: vec![vec![]; 7], windows: vec![], detail: None, delete_offered: false, deletions: vec![], editor: None, created: vec![], drag: None, scroll, tick: None, loaded_day: None }
     }
 }
 
-/// The Delete control of the open event.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Deletion {
-    /// Read-only calendar, no write access, or the demo.
-    Hidden,
-    Offered,
-    Confirming,
-    Pending(u64),
+struct PendingDelete {
+    op: u64,
+    entry: AgendaEvent,
+    phase: DeletePhase,
+}
+
+enum DeletePhase { Reading, Confirm { etag: String, changed: bool }, Deleting }
+
+fn same_event(a: &AgendaEvent, b: &AgendaEvent) -> bool {
+    a.account == b.account && a.calendar_id == b.calendar_id && a.event.remote_id == b.event.remote_id
 }
 
 impl Week {
@@ -248,7 +251,8 @@ impl MainWindow {
         match result {
             Ok((days, windows)) => {
                 self.week.detail = self.week.detail.as_ref().and_then(|selected| days.iter().flatten().find(|entry|
-                    entry.account == selected.account && entry.calendar_id == selected.calendar_id && entry.event.remote_id == selected.event.remote_id).cloned());
+                    same_event(entry, selected)).cloned());
+                self.week.delete_offered = self.week.detail.as_ref().is_some_and(|entry| self.can_delete_event(entry));
                 self.week.days = days;
                 self.week.windows = windows;
             }

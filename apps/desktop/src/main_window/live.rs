@@ -656,9 +656,8 @@ impl MainWindow {
                     self.event_created(op, error, window, cx);
                     read = true;
                 }
-                Event::EventDeleted { op, error } => {
-                    self.event_deleted(op, error, cx);
-                    read = true;
+                Event::CalendarDeletion { op, result } => {
+                    self.event_deleted(op, result, cx);
                 }
                 Event::TasksSync(account, state) => {
                     self.today.task_sync.insert(account, state);
@@ -938,6 +937,7 @@ impl MainWindow {
     /// Pending sends remain in the outbox when the worker stops.
     pub(super) fn worker_gone(&mut self, cx: &mut Context<Self>) {
         self.event_worker_gone();
+        let deletion_unconfirmed = self.delete_worker_gone();
         let Some(live) = &mut self.live else { return };
         // No worker publishes a finish any more; a sync left "Syncing" would keep loading rows up.
         for state in live.sync.values_mut() {
@@ -969,6 +969,7 @@ impl MainWindow {
             }
         }
         let mut error = "Mail stopped working. Restart lagom; pending sends are saved in the outbox.".to_string();
+        if deletion_unconfirmed { error.push(' '); error.push_str(crate::sync::DELETE_UNCONFIRMED); }
         if let Err(rollback) = rollback { error.push_str(" The list may be wrong until lagom restarts."); eprintln!("lagom: {rollback:?}"); }
         // A list still loading may wait on a read deferred behind the drained moves: run it now.
         if self.list_loading() { self.reload(cx); }
@@ -2596,7 +2597,7 @@ mod tests {
 
     #[gpui::test]
     fn event_delete_is_offered_on_writable_calendars_confirms_and_reports(cx: &mut TestAppContext) {
-        use crate::main_window::week::Deletion;
+        use crate::sync::DeleteResult;
         let (view, cx, mut rx) = window(cx);
         // The week on screen keeps only its own events open; noon keeps the event inside today.
         let now = chrono::Local::now().date_naive().and_hms_opt(12, 0, 0).unwrap().and_local_timezone(chrono::Local).unwrap();
@@ -2618,9 +2619,10 @@ mod tests {
             }, vec![]));
             live.store.replace_calendar_window(&account.id, 0, i64::MAX, &calendars).unwrap();
             live.store.insert_calendar_event(&account.id, "primary", &entry("primary", &account.id).event).unwrap();
+            live.store.insert_calendar_event(&account.id, "holidays", &entry("holidays", &account.id).event).unwrap();
             v.show_section(2, window, cx);
             v.show_event(entry("holidays", &account.id));
-            assert_eq!(v.week.deletion, Deletion::Hidden, "a read-only calendar offers no Delete");
+            assert!(!v.week.delete_offered, "a read-only calendar offers no Delete");
             v.show_event(entry("primary", &account.id));
             cx.notify();
             account.id
@@ -2631,25 +2633,65 @@ mod tests {
             cx.simulate_click(at, Default::default());
             cx.run_until_parked();
         };
-        click(cx, "Delete event");
-        assert!(rx.try_recv().is_err(), "the first click only asks");
-        click(cx, "Cancel");
-        assert!(view.read_with(cx, |v, _| v.week.deletion == Deletion::Offered));
-        click(cx, "Delete event");
-        click(cx, "Delete");
-        let op = match rx.try_recv().unwrap() {
-            Cmd::DeleteEvent { op, account: a, calendar, id } => { assert_eq!((a.as_str(), calendar.as_str(), id.as_str()), (account.as_str(), "primary", "standup")); op }
-            _ => panic!("expected the delete command"),
+        let mut command = |expected: Option<&str>| {
+            let Cmd::DeleteEvent { op, account: a, calendar, id, etag } = rx.try_recv().unwrap() else { panic!("expected delete command") };
+            assert_eq!((a.as_str(), calendar.as_str(), id.as_str(), etag.as_deref()), (account.as_str(), "primary", "standup", expected));
+            op
         };
+        let preview = |cx: &mut VisualTestContext, op, title: &str, etag: &str| {
+            let mut event = entry("primary", &account).event;
+            event.title = title.into();
+            let snapshot = lagom_core::google::EventSnapshot { event, etag: etag.into(), description: None, attendees: vec![] };
+            view.update_in(cx, |v, window, cx| {
+                v.on_events(vec![Event::CalendarDeletion { op, result: DeleteResult::Confirm(Box::new(snapshot)) }], window, cx);
+                assert_eq!(v.displayed_event().unwrap().event.title, title);
+            });
+            cx.run_until_parked();
+        };
+        click(cx, "Delete event");
+        preview(cx, command(None), "Moved standup", r#""v1""#);
+        click(cx, "Cancel");
+        click(cx, "Delete event");
+        let failed = command(None);
         view.update_in(cx, |v, window, cx| {
-            assert_eq!(v.week.deletion, Deletion::Pending(op));
-            v.on_events(vec![Event::EventDeleted { op, error: Some("Fixture refused".into()) }], window, cx);
-            assert_eq!(v.week.deletion, Deletion::Offered, "a failed delete can be tried again");
-            assert!(v.week.detail.is_some());
-            v.week.deletion = Deletion::Pending(op + 1);
-            v.on_events(vec![Event::EventDeleted { op: op + 1, error: None }], window, cx);
-            assert!(v.week.detail.is_none(), "the deleted event leaves the panel");
-            assert_eq!(v.week.deletion, Deletion::Hidden);
+            v.on_events(vec![Event::CalendarDeletion { op: failed, result: DeleteResult::Failed("Calendar unavailable".into()) }], window, cx);
+            assert_eq!(v.toast.as_ref().unwrap().0, "Calendar unavailable");
+        });
+        cx.run_until_parked();
+        click(cx, "Delete event");
+        preview(cx, command(None), "Moved standup", r#""v1""#);
+        click(cx, "Delete");
+        let first = command(Some(r#""v1""#));
+        preview(cx, first, "Changed again", r#""v2""#);
+        click(cx, "Delete");
+        let retry = command(Some(r#""v2""#));
+        assert_ne!(retry, first);
+
+        view.update_in(cx, |v, window, cx| {
+            v.show_event(entry("holidays", &account));
+            v.show_event(entry("primary", &account));
+            v.on_events(vec![Event::CalendarDeletion { op: first, result: DeleteResult::Deleted }], window, cx);
+            assert_eq!(v.displayed_event().unwrap().event.title, "Changed again", "reselection and a late completion must keep the pending revision");
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("event-deleting").is_some(), "reselecting the event keeps its delete pending");
+        view.update_in(cx, |v, window, cx| {
+            v.show_event(entry("holidays", &account));
+            v.on_events(vec![Event::CalendarDeletion { op: retry, result: DeleteResult::Deleted }], window, cx);
+            assert_eq!(v.week.detail.as_ref().unwrap().calendar_id, "holidays", "finishing the delete must leave the other event open");
+            assert_eq!(v.toast.as_ref().unwrap().0, "Event deleted");
+            v.show_event(entry("primary", &account));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        click(cx, "Delete event");
+        preview(cx, command(None), "Another attempt", r#""v3""#);
+        click(cx, "Delete");
+        command(Some(r#""v3""#));
+        view.update(cx, |v, cx| {
+            v.worker_gone(cx);
+            assert!(v.toast.as_ref().unwrap().0.contains(crate::sync::DELETE_UNCONFIRMED));
+            assert_eq!(v.displayed_event().unwrap().event.title, "Standup", "the worker stop clears the pending revision");
         });
     }
 

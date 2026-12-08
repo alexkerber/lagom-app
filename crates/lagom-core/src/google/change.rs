@@ -37,6 +37,10 @@ fn valid_etag(tag: &str) -> bool {
         s.bytes().all(|b| b.is_ascii_graphic() && b != b'"'))
 }
 
+fn check_write_etag(etag: &str) -> Result<()> {
+    if valid_etag(etag) { Ok(()) } else { Err(Error::Invalid("read the event again before changing it")) }
+}
+
 #[derive(Debug)]
 pub struct EventSnapshot {
     pub event: Event,
@@ -146,29 +150,14 @@ pub async fn change_event_checked(store: &Store, account: &Account, calendar: &s
 pub async fn change_with<F, Fut>(store: &Store, account: &str, base: &str, calendar: &str, id: &str,
     etag: &str, draft: Option<&NewEvent>, mut token: F) -> Result<()>
 where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<String>>> {
-    if !valid_etag(etag) { return Err(Error::Invalid("read the event again before changing it")); }
+    check_write_etag(etag)?;
     if !store.calendars(account)?.iter().any(|c| c.remote_id == calendar) {
         return Err(Error::NotFound);
     }
-    let mut url = event_url(base, calendar, id)?;
-    let client = oauth::http(Duration::from_secs(30))?;
+    let url = event_url(base, calendar, id)?;
     let body = draft.map(NewEvent::patch_body).transpose()?;
     let remove_cached = || store.delete_calendar_event(account, calendar, id);
-    let change = async {
-        let mut check = url.clone();
-        check.query_pairs_mut().append_pair("fields", "id,status,recurrence,recurringEventId,etag");
-        let target: WriteTarget = get(&client, check, &mut token).await?;
-        if target.revision.checked_etag(id, &target.id, &target.status)? != etag { return Err(Error::Conflict); }
-        url.query_pairs_mut().append_pair("sendUpdates", "all");
-        if body.is_some() { url.query_pairs_mut().append_pair("conferenceDataVersion", "1"); }
-        write_event(&mut token, |access| {
-            let request = match &body {
-                Some(body) => client.patch(url.clone()).header("Content-Type", "application/json").body(body.clone()),
-                None => client.delete(url.clone()),
-            };
-            request.bearer_auth(access).header("If-Match", etag)
-        }).await
-    }.await;
+    let change = change_remote(url, id, etag, body, &mut token).await;
     let response = match change {
         Err(Error::NotFound) => {
             log_cache_error(remove_cached());
@@ -192,6 +181,32 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
     } else { remove_cached() };
     log_cache_error(cached);
     Ok(())
+}
+
+/// Performs the Google deletion only. The caller publishes the change to its cache.
+pub async fn delete_remote_event(account: &Account, calendar: &str, id: &str, etag: &str) -> Result<()> {
+    check_write_etag(etag)?;
+    change_remote(event_url(BASE, calendar, id)?, id, etag, None, &mut |rejected: Option<String>| async move {
+        oauth::access_token(account, rejected.as_deref()).await
+    }).await.map(|_| ())
+}
+
+async fn change_remote<F, Fut>(mut url: Url, id: &str, etag: &str, body: Option<String>, token: &mut F) -> Result<Response>
+where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<String>>> {
+    let client = oauth::http(Duration::from_secs(30))?;
+    let mut check = url.clone();
+    check.query_pairs_mut().append_pair("fields", "id,status,recurrence,recurringEventId,etag");
+    let target: WriteTarget = get(&client, check, token).await?;
+    if target.revision.checked_etag(id, &target.id, &target.status)? != etag { return Err(Error::Conflict); }
+    url.query_pairs_mut().append_pair("sendUpdates", "all");
+    if body.is_some() { url.query_pairs_mut().append_pair("conferenceDataVersion", "1"); }
+    write_event(token, |access| {
+        let request = match &body {
+            Some(body) => client.patch(url.clone()).header("Content-Type", "application/json").body(body.clone()),
+            None => client.delete(url.clone()),
+        };
+        request.bearer_auth(access).header("If-Match", etag)
+    }).await
 }
 
 fn log_cache_error(result: Result<()>) {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::sync::DeleteResult;
 use lagom_core::contacts::{Contact, Contacts, split_recipients, valid_recipient};
 
 impl MainWindow {
@@ -77,41 +78,74 @@ impl MainWindow {
     }
 
     pub(super) fn event_selected(&self, entry: &AgendaEvent) -> bool {
-        self.week.detail.as_ref().is_some_and(|d| d.account == entry.account && d.calendar_id == entry.calendar_id && d.event.remote_id == entry.event.remote_id)
+        self.week.detail.as_ref().is_some_and(|d| same_event(d, entry))
     }
 
     /// Opens an event in the side panel. Delete is offered where New event could write.
     pub(in super::super) fn show_event(&mut self, entry: AgendaEvent) {
-        let writable = self.live.as_ref().is_some_and(|live| {
-            live.accounts.iter().any(|a| a.id == entry.account && a.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google))
-                && live.store.account_scopes(&entry.account).is_ok_and(|scopes| lagom_core::oauth::calendar_writable(&scopes))
-                && live.store.calendars(&entry.account).is_ok_and(|all| all.iter().any(|c| c.remote_id == entry.calendar_id && c.writable))
-        });
-        self.week.deletion = if writable { Deletion::Offered } else { Deletion::Hidden };
+        self.week.deletions.retain(|d| !matches!(d.phase, DeletePhase::Confirm { .. }));
+        self.week.delete_offered = self.can_delete_event(&entry);
         self.week.detail = Some(entry);
     }
 
-    fn delete_event(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn can_delete_event(&self, entry: &AgendaEvent) -> bool {
+        !self.demo && self.live.as_ref().is_some_and(|live| {
+            live.accounts.iter().any(|a| a.id == entry.account && a.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google))
+                && live.store.account_scopes(&entry.account).is_ok_and(|scopes| lagom_core::oauth::calendar_writable(&scopes))
+                && live.store.calendars(&entry.account).is_ok_and(|all| all.iter().any(|c| c.remote_id == entry.calendar_id && c.writable))
+        })
+    }
+
+    fn delete_event(&mut self, confirm: Option<u64>, cx: &mut Context<Self>) {
         let (Some(entry), Some(live)) = (&self.week.detail, &self.live) else { return };
         let op = live.event_op();
-        let cmd = Cmd::DeleteEvent { op, account: entry.account.clone(), calendar: entry.calendar_id.clone(), id: entry.event.remote_id.clone() };
-        if live.bridge.send(cmd) { self.week.deletion = Deletion::Pending(op); } else { self.worker_gone(cx); }
+        let pending = self.week.deletions.iter_mut().find(|d| same_event(&d.entry, entry));
+        let etag = match (confirm, pending) {
+            (Some(expected), Some(d)) if expected == d.op => {
+                let DeletePhase::Confirm { etag, .. } = &d.phase else { return };
+                let etag = etag.clone();
+                d.op = op;
+                d.phase = DeletePhase::Deleting;
+                Some(etag)
+            }
+            (None, None) if self.week.delete_offered => {
+                self.week.deletions.push(PendingDelete { op, entry: entry.clone(), phase: DeletePhase::Reading });
+                None
+            }
+            _ => return,
+        };
+        let cmd = Cmd::DeleteEvent { op, account: entry.account.clone(), calendar: entry.calendar_id.clone(), id: entry.event.remote_id.clone(), etag };
+        if !live.bridge.send(cmd) { self.worker_gone(cx); }
         cx.notify();
     }
 
-    pub(in super::super) fn event_deleted(&mut self, op: u64, error: Option<String>, cx: &mut Context<Self>) {
-        let shown = self.week.deletion == Deletion::Pending(op);
-        match error {
-            Some(error) => {
-                if shown { self.week.deletion = Deletion::Offered; }
-                self.notify(format!("Could not delete event: {error}"), cx);
+    pub(in super::super) fn event_deleted(&mut self, op: u64, result: DeleteResult, cx: &mut Context<Self>) {
+        let Some(index) = self.week.deletions.iter().position(|d| d.op == op) else { return };
+        let mut pending = self.week.deletions.remove(index);
+        let selected = self.event_selected(&pending.entry);
+        match result {
+            DeleteResult::Confirm(snapshot) => {
+                if selected {
+                    let changed = matches!(pending.phase, DeletePhase::Deleting);
+                    pending.entry.event = snapshot.event;
+                    pending.phase = DeletePhase::Confirm { etag: snapshot.etag, changed };
+                    self.week.deletions.push(pending);
+                }
             }
-            None => {
-                if shown { self.week.detail = None; self.week.deletion = Deletion::Hidden; }
-                self.notify("Event deleted", cx);
+            DeleteResult::Failed(reason) => self.notify(reason, cx),
+            DeleteResult::Deleted | DeleteResult::Gone => {
+                if selected { self.week.detail = None; }
+                self.notify(if matches!(result, DeleteResult::Gone) { "Event is no longer on Google Calendar." } else { "Event deleted" }, cx);
             }
         }
         cx.notify();
+    }
+
+    pub(in super::super) fn delete_worker_gone(&mut self) -> bool {
+        let unconfirmed = self.week.deletions.iter().any(|d| matches!(d.phase, DeletePhase::Deleting));
+        self.week.deletions.clear();
+        self.week.delete_offered = false;
+        unconfirmed
     }
 
     fn close_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -130,9 +164,14 @@ impl MainWindow {
         lagom_core::calendar::guest_recipients(&entry.event.guests, own.as_deref())
     }
 
+    pub(in super::super) fn displayed_event(&self) -> Option<&AgendaEvent> {
+        let entry = self.week.detail.as_ref()?;
+        Some(self.week.deletions.iter().find(|d| same_event(&d.entry, entry)).map_or(entry, |d| &d.entry))
+    }
+
     /// A new message to the open event's guests, from the event's account.
     pub(in super::super) fn email_guests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(entry) = self.week.detail.clone() else { return };
+        let Some(entry) = self.displayed_event().cloned() else { return };
         let to = self.guest_recipients(&entry);
         if to.is_empty() { return; }
         let link = lagom_core::compose::Mailto { to, subject: entry.event.title.clone(), ..Default::default() };
@@ -140,9 +179,9 @@ impl MainWindow {
     }
 
     /// An open event in the side panel, Spark-style: only the fields the event has.
-    // shortcut: read-only; editing an event here comes in a later step.
     fn event_panel(&self, entry: &AgendaEvent, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = self.theme;
+        let pending = self.week.deletions.iter().find(|d| same_event(&d.entry, entry));
         let event = &entry.event;
         let section = || div().pt(px(12.)).border_t_1().border_color(t.line).flex().flex_col().gap(px(8.));
         let when = event_when(event, &chrono::Local, chrono::Local::now().date_naive(), *super::super::tasks::DATE_LOCALE);
@@ -170,20 +209,25 @@ impl MainWindow {
                 // A little more room above: the action is for the whole list, not the last guest.
                 .when(!self.guest_recipients(entry).is_empty(), |d| d.child(div().flex().pt(px(4.))
                     .child(button(&t, "Email guests", None).border_1().border_color(t.line).on_click(cx.listener(|this, _, window, cx| this.email_guests(window, cx))))))))
-            .when(self.week.deletion != Deletion::Hidden, |d| d.child(section().debug_selector(|| "event-delete".into()).child(match self.week.deletion {
-                Deletion::Pending(_) => div().child(mono("Deleting…", t.ink2)),
-                Deletion::Confirming => div().flex().flex_col().gap(px(8.))
-                    .child(div().text_color(t.ink2).child(if event.guests.is_empty() { "Delete this event from Google Calendar?" } else { "Delete this event from Google Calendar? Guests keep their copy until Google updates it." }))
-                    .child(div().flex().gap(px(8.))
-                        .child(button(&t, "Cancel", None).on_click(cx.listener(|this, _, _, cx| { this.week.deletion = Deletion::Offered; cx.notify(); })))
-                        .child(button(&t, "Delete", Some(t.danger)).on_click(cx.listener(|this, _, _, cx| this.delete_event(cx))))),
-                _ => div().flex().child(button(&t, "Delete event", None).border_1().border_color(t.line)
-                    .on_click(cx.listener(|this, _, _, cx| { this.week.deletion = Deletion::Confirming; cx.notify(); }))),
+            .when(self.week.delete_offered || pending.is_some(), |d| d.child(section().debug_selector(|| "event-delete".into()).child(match pending {
+                Some(PendingDelete { phase: DeletePhase::Reading, .. }) => div().child(mono("Loading event…", t.ink2)),
+                Some(PendingDelete { phase: DeletePhase::Deleting, .. }) => div().debug_selector(|| "event-deleting".into()).child(mono("Deleting…", t.ink2)),
+                Some(PendingDelete { op, phase: DeletePhase::Confirm { changed, .. }, .. }) => {
+                    let op = *op;
+                    div().flex().flex_col().gap(px(8.))
+                        .when(*changed, |d| d.child("The event changed. Review it before deleting."))
+                        .child(div().text_color(t.ink2).child(if event.guests.is_empty() { "Delete this event from Google Calendar?" } else { "Delete this event from Google Calendar? Lagom will ask Google to notify guests." }))
+                        .child(div().flex().gap(px(8.))
+                            .child(button(&t, "Cancel", None).on_click(cx.listener(move |this, _, _, cx| { this.week.deletions.retain(|d| d.op != op); cx.notify(); })))
+                            .child(button(&t, "Delete", Some(t.danger)).on_click(cx.listener(move |this, _, _, cx| this.delete_event(Some(op), cx)))))
+                }
+                None => div().flex().child(button(&t, "Delete event", None).border_1().border_color(t.line)
+                    .on_click(cx.listener(|this, _, _, cx| this.delete_event(None, cx)))),
             })))
     }
 
     pub(super) fn calendar_panel(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        if let Some(entry) = &self.week.detail { return self.event_panel(entry, cx); }
+        if let Some(entry) = self.displayed_event() { return self.event_panel(entry, cx); }
         let t = self.theme;
         let today = chrono::Local::now().date_naive();
         let month = self.week.mini_month;
