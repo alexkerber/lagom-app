@@ -1030,27 +1030,28 @@ struct CalendarView: View {
                 if let year = title.year { Text(year).lagomFont(.subject).foregroundStyle(Theme.secondary) }
                 if let week { Text(week).font(.custom(Theme.Face.label, size: 13, relativeTo: .footnote)).foregroundStyle(Theme.secondary) }
             }
+            .lineLimit(1)
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
         }
         let picker = Picker("Calendar view", selection: Binding(get: { planner.span }, set: { open($0, planner.anchor) })) {
             ForEach(CalendarSpan.allCases) { Text($0.rawValue).tag($0) }
         }
         .pickerStyle(.segmented)
-        func row(picker inline: Bool) -> some View {
+        let periodButtons = HStack(spacing: 8) {
+            BarButton(title: "Previous \(unit)", icon: "chevron-left") { move(-1) }
+            Button { move(0) } label: {
+                Text("Today").lagomFont(.base, .medium).lineLimit(1).fixedSize()
+                    .padding(.horizontal, 16).frame(minWidth: 44, minHeight: 44).contentShape(Capsule())
+            }
+            .buttonStyle(.plain).foregroundStyle(Theme.ink).modifier(RailGlass(shape: Capsule())).keyboardShortcut("t", modifiers: [])
+            BarButton(title: "Next \(unit)", icon: "chevron-right") { move(1) }
+        }
+        func row(week: String?, picker inline: Bool) -> some View {
             HStack(spacing: 8) {
-                ViewThatFits(in: .horizontal) { heading(week: week); heading(week: nil) }
-                    .lineLimit(1).layoutPriority(1)
-                    .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+                heading(week: week).layoutPriority(1)
                 Spacer(minLength: 8)
                 // On the Duo these are in the column.
-                if railInset == 0 {
-                    BarButton(title: "Previous \(unit)", icon: "chevron-left") { move(-1) }
-                    Button { move(0) } label: {
-                        Text("Today").lagomFont(.base, .medium).lineLimit(1).fixedSize()
-                            .padding(.horizontal, 16).frame(minWidth: 44, minHeight: 44).contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain).foregroundStyle(Theme.ink).modifier(RailGlass(shape: Capsule())).keyboardShortcut("t", modifiers: [])
-                    BarButton(title: "Next \(unit)", icon: "chevron-right") { move(1) }
-                }
+                if railInset == 0 { periodButtons }
                 // Desktop's order: the view switch after the period buttons, then the accent New event.
                 if inline { picker.fixedSize() }
                 if railInset == 0 && !planner.eventCalendars.isEmpty {
@@ -1059,10 +1060,26 @@ struct CalendarView: View {
             }
             .frame(minHeight: 44)
         }
-        // One line where it fits, as desktop; a phone puts the switch under the title.
+        // One line where it fits, as desktop; narrower screens drop the picker, then stack the heading above the buttons.
         return ViewThatFits(in: .horizontal) {
-            row(picker: true)
-            VStack(spacing: 8) { row(picker: false); picker }
+            row(week: week, picker: true)
+            row(week: nil, picker: true)
+            VStack(spacing: 8) { row(week: week, picker: false); picker }
+            VStack(spacing: 8) { row(week: nil, picker: false); picker }
+            VStack(alignment: .leading, spacing: 8) {
+                ViewThatFits(in: .horizontal) { heading(week: week); heading(week: nil) }
+                if railInset == 0 {
+                    HStack(spacing: 8) {
+                        periodButtons
+                        Spacer(minLength: 8)
+                        if !planner.eventCalendars.isEmpty {
+                            BarButton(title: "New event", icon: "plus", primary: true) { newEvent = true }.keyboardShortcut("n", modifiers: [])
+                        }
+                    }
+                    .frame(minHeight: 44)
+                }
+                picker
+            }
         }
     }
 

@@ -282,12 +282,11 @@ impl MainWindow {
                     }))))
             .child(field(LOCATION, "Location", cx));
         if editor.calendars.len() > 1 {
-            // Shrink-proof so the outer sheet scrolls before clipping rows; fits four calendars without scrolling.
             sheet = sheet.child(div().id("event-calendars").debug_selector(|| "event-calendars".into())
-                .flex_shrink_0().max_h(px(156.)).overflow_y_scroll().flex().flex_col().gap(px(4.))
+                .flex_shrink_0().flex().flex_col().gap(px(4.))
                 .children(editor.calendars.iter().enumerate().map(|(index, (_, _, label))| {
                     pressable(div().id(("event-calendar", index)), &t, index == editor.calendar)
-                        .flex().items_center().flex_shrink_0().min_h(px(32.)).px(px(8.)).py(px(6.)).rounded(px(radius::CONTROL))
+                        .flex_shrink_0().min_h(px(32.)).px(px(8.)).py(px(6.)).rounded(px(radius::CONTROL))
                         .debug_selector(move || format!("event-calendar-{index}"))
                         .focusable().tab_stop(true).focus(|s| s.border_1().border_color(t.accent))
                         .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {

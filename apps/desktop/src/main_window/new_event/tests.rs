@@ -295,26 +295,30 @@ fn review_date_formats_round_trip_and_numeric_order_follows_locale() {
 }
 
 #[gpui::test]
-fn calendar_list_shows_four_rows_without_clipping_or_shrinking(cx: &mut TestAppContext) {
+fn calendar_list_shows_four_rows_including_wrapped_labels_without_clipping(cx: &mut TestAppContext) {
     keys(cx);
     let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "new-event", window, cx));
     view.update(cx, |v, cx| {
         v.week.editor.as_mut().unwrap().calendars = [
             ("a", "primary", "Personal · you@example.test"),
-            ("a", "work", "Work · you@example.test"),
-            ("a", "family", "Family · you@example.test"),
+            ("a", "work", "Engineering, Infrastructure & Platform Release Schedule · alexander.example@company-domain.example.test"),
+            ("a", "family", "Quarterly Product Architecture Review & Customer Escalations · alexander.example@company-domain.example.test"),
             ("a", "holidays", "Shared · you@example.test"),
         ].into_iter().map(|(a, id, label)| (a.into(), id.into(), label.into())).collect();
         cx.notify();
     });
     cx.run_until_parked();
     let list = cx.debug_bounds("event-calendars").unwrap();
-    for i in 0..4 {
-        let row = cx.debug_bounds(format!("event-calendar-{i}").leak()).unwrap();
-        assert!(row.top() >= list.top() && row.bottom() <= list.bottom(),
+    let selectors = ["event-calendar-0", "event-calendar-1", "event-calendar-2", "event-calendar-3"];
+    let rows: Vec<_> = selectors.into_iter().map(|s| cx.debug_bounds(s).unwrap()).collect();
+    for (i, row) in rows.iter().enumerate() {
+        assert!(row.left() >= list.left() && row.right() <= list.right() && row.top() >= list.top() && row.bottom() <= list.bottom(),
             "calendar row {i} ({row:?}) must sit fully inside event-calendars ({list:?})");
+        assert!(row.size.height >= px(32.), "calendar row {i} ({row:?}) must be at least 32 px tall");
+        if i > 0 {
+            assert!(rows[i - 1].bottom() <= row.top(), "calendar row {i} overlaps previous row");
+        }
     }
-    let first = cx.debug_bounds("event-calendar-0").unwrap();
-    let last = cx.debug_bounds("event-calendar-3").unwrap();
-    assert_eq!(first.size.height, last.size.height, "calendar rows must keep equal height without shrinking");
+    assert!(rows[1].size.height > rows[0].size.height && rows[2].size.height > rows[3].size.height,
+        "wrapped calendar labels must expand their rows instead of clipping or squashing: {rows:?}");
 }
