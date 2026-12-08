@@ -9,7 +9,8 @@
       - iOS: the mail list shows placeholders for about 2 minutes (screen recording, consent to first row) while the tab badge already counts unread mail and the header says "500 left · syncing". Show stored messages as they arrive.
       - iOS and Android Calendar show "Calendar not synced yet." right after sign-in, although sign-in should refresh the planner first (see the item above). Not verified why.
       - Desktop: a second account that waits for its turn, or shows only in the unified Inbox, can show "Nothing left." before its first Inbox sync starts. Loading rows follow only the current account's sync.
-      - iOS and Android To-do show the lists Work and Private but not My Tasks, which desktop shows for the same account. Not verified why.
+      - [x] Work and Private are local seed lists. At `a94745fc`, My Tasks had to wait for every IMAP folder on a new Google sign-in.
+        #337 refreshes granted Tasks during the mail import. The live-account result still needs verification.
 - [ ] iOS Calendar on iPhone 18 Pro: the "Today" button wraps its label ("Toda" / "y").
 - [ ] Desktop New event: the calendar list under Location is clipped; its third row shows only half.
 

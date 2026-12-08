@@ -111,6 +111,25 @@ class MailModelTest {
         assertEquals(1, core.mailOnlySyncs.size)
     }
 
+    @Test fun firstSignInShowsMyTasksWhileMailIsStillSyncing() = runTest(dispatcher) {
+        val core = FakeCore().apply {
+            calendarGrant = true
+            todoLists[0] = TodoList(1, "Work", true)
+            todoLists += TodoList(2, "Private", false)
+        }
+        val model = model(core); model.start()
+        val planner = PlannerModel().apply { this.core = core }
+        planner.reloadTodos()
+        val mail = CompletableDeferred<Unit>(); core.syncGate = mail
+        val google = CompletableDeferred<Unit>(); core.googleGate = google
+        model.finishSignIn("com.googleusercontent.apps.fixture:/oauth2redirect?state=pending", planner); runCurrent()
+        core.todoLists += TodoList(3, "My Tasks", false)
+        google.complete(Unit); runCurrent()
+        assertTrue(model.syncing)
+        assertEquals(listOf("Work", "Private", "My Tasks"), planner.lists.map { it.name })
+        mail.complete(Unit); runCurrent()
+    }
+
     @Test fun declinedPlannerGrantReleasesFormWhileMailIsSyncing() = runTest(dispatcher) {
         val core = FakeCore()
         val mail = CompletableDeferred<Unit>(); core.syncGate = mail
