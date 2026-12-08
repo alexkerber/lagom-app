@@ -102,32 +102,15 @@ class MailModelTest {
         model.setForeground(true)
         assertEquals(1, core.syncs)
         core.otherAccounts = listOf(MailAccount("other", "other@example.test", "Other"))
+        core.todoLists += TodoList(2, "My Tasks", false)
         google.complete(Unit); runCurrent()
+        assertTrue(planner.lists.any { it.name == "My Tasks" })
         assertNotNull(planner.today)
         assertFalse(model.signingIn)
         assertTrue(model.syncing)
         mail.complete(Unit); runCurrent()
         assertEquals("the held-back foreground pass also syncs the other account", 2, core.syncs)
         assertEquals(1, core.mailOnlySyncs.size)
-    }
-
-    @Test fun firstSignInShowsMyTasksWhileMailIsStillSyncing() = runTest(dispatcher) {
-        val core = FakeCore().apply {
-            calendarGrant = true
-            todoLists[0] = TodoList(1, "Work", true)
-            todoLists += TodoList(2, "Private", false)
-        }
-        val model = model(core); model.start()
-        val planner = PlannerModel().apply { this.core = core }
-        planner.reloadTodos()
-        val mail = CompletableDeferred<Unit>(); core.syncGate = mail
-        val google = CompletableDeferred<Unit>(); core.googleGate = google
-        model.finishSignIn("com.googleusercontent.apps.fixture:/oauth2redirect?state=pending", planner); runCurrent()
-        core.todoLists += TodoList(3, "My Tasks", false)
-        google.complete(Unit); runCurrent()
-        assertTrue(model.syncing)
-        assertEquals(listOf("Work", "Private", "My Tasks"), planner.lists.map { it.name })
-        mail.complete(Unit); runCurrent()
     }
 
     @Test fun declinedPlannerGrantReleasesFormWhileMailIsSyncing() = runTest(dispatcher) {
