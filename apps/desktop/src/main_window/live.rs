@@ -935,6 +935,10 @@ impl MainWindow {
     pub(super) fn worker_gone(&mut self, cx: &mut Context<Self>) {
         self.event_worker_gone();
         let Some(live) = &mut self.live else { return };
+        // No worker publishes a finish any more; a sync left "Syncing" would keep loading rows up.
+        for state in live.sync.values_mut() {
+            if matches!(state, SyncState::Syncing | SyncState::SigningIn) { *state = SyncState::Failed("Mail stopped working".into()); }
+        }
         live.pending.borrow_mut().clear();
         live.move_target = None;
         let rollback = live.store.with_short_lock_wait(Store::recover_moves);
@@ -1295,10 +1299,18 @@ impl MainWindow {
         }
     }
 
-    /// The list on screen has no landed read yet (startup, another account or folder), so its
-    /// rows are unknown rather than none.
+    /// The list on screen has no landed read yet (startup, another account or folder), or a new
+    /// account's Inbox is still on its first sync, so its rows are unknown rather than none.
     pub(super) fn list_loading(&self) -> bool {
         self.demo_loading || self.read_key().is_some_and(|k| self.inbox.landed.as_ref() != Some(&k.list()))
+            || self.first_inbox_sync()
+    }
+
+    /// The Inbox is open while the current account's first sync of it runs.
+    fn first_inbox_sync(&self) -> bool {
+        let Some(live) = &self.live else { return false };
+        self.inbox.first_sync && self.inbox.open.is_none()
+            && live.account().is_some_and(|a| matches!(live.sync.get(&a.id), Some(SyncState::Syncing | SyncState::SigningIn)))
     }
 
     pub(super) fn sync_icon(&self) -> &'static str {
@@ -1805,6 +1817,41 @@ mod tests {
         assert_eq!(rows(cx), 3);
         view.read_with(cx, |v, _| assert_eq!(v.live.as_ref().unwrap().shown, v.live.as_ref().unwrap().reads));
         INLINE_READS.set(true);
+    }
+
+    #[gpui::test]
+    fn loading_rows_stand_in_for_inbox_zero_during_a_first_inbox_sync(cx: &mut TestAppContext) {
+        let (view, cx, _rx) = window(cx);
+        view.update(cx, |v, cx| {
+            v.inbox = Inbox::live();
+            let live = v.live.as_mut().unwrap();
+            let id = live.account().unwrap().id.clone();
+            live.sync.insert(id, SyncState::Syncing);
+            v.reload(cx);
+        });
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.list_loading()), "folders not listed yet");
+        let folder = view.update(cx, |v, cx| {
+            let live = v.live.as_ref().unwrap();
+            let folder = live.store.save_folder(&live.account().unwrap().id, "INBOX", Some("/"), lagom_core::store::FolderRole::Inbox).unwrap();
+            v.reload(cx);
+            folder
+        });
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.list_loading()), "a first sync is not inbox zero");
+        // Without a running sync nothing more arrives: the list is what it is.
+        view.update(cx, |v, cx| v.worker_gone(cx));
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |v, _| v.list_loading()), "a stopped worker ends loading");
+        view.update(cx, |v, cx| {
+            let live = v.live.as_mut().unwrap();
+            let id = live.account().unwrap().id.clone();
+            live.sync.insert(id, SyncState::Syncing);
+            Store::open(live.store.path()).unwrap().finish_sync(folder, &HashSet::new(), 0, Some(1), None).unwrap();
+            v.reload(cx);
+        });
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |v, _| v.list_loading()), "a synced empty inbox is inbox zero, even while syncing again");
     }
 
     #[gpui::test]

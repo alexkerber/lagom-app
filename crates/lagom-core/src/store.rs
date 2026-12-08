@@ -807,6 +807,13 @@ pub struct Folder {
     pub highest_modseq: Option<u64>,
     pub unread: u64,
 }
+impl Folder {
+    /// No sync has stored a checkpoint since the folder was listed or its UIDVALIDITY changed. An empty
+    /// folder on a server that omits UIDNEXT looks the same.
+    pub fn never_synced(&self) -> bool {
+        self.last_uid == 0 && self.uidnext.is_none()
+    }
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MessageSummary {
     pub id: i64,
@@ -1118,7 +1125,8 @@ impl Store {
     }
     pub fn set_flags(&self, folder: i64, uid: u32, seen: bool, flagged: bool) -> Result<()> {
         self.db.execute(
-            "UPDATE messages SET seen=?3,flagged=?4 WHERE folder=?1 AND uid=?2",
+            // An unchanged row is not written: most flag fetches confirm what is stored.
+            "UPDATE messages SET seen=?3,flagged=?4 WHERE folder=?1 AND uid=?2 AND (seen IS NOT ?3 OR flagged IS NOT ?4)",
             params![folder, uid, seen, flagged],
         )?;
         Ok(())
