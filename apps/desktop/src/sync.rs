@@ -58,6 +58,7 @@ pub enum Cmd {
     Reauthenticate(String),
     AllowCalendar(String),
     CreateEvent { op: u64, account: String, calendar: String, event: NewEvent },
+    DeleteEvent { op: u64, account: String, calendar: String, id: String },
     TasksEdited,
     TasksReauth(String),
     #[allow(dead_code)]
@@ -141,6 +142,7 @@ pub enum Event {
     Changed,
     CalendarSync(String, SyncState),
     EventCreated { op: u64, error: Option<String> },
+    EventDeleted { op: u64, error: Option<String> },
     TasksSync(String, SyncState),
     NewMail(Vec<lagom_core::store::MessageSummary>),
     Sync(String, SyncState),
@@ -463,6 +465,11 @@ impl Worker {
                 if let Err(error) = self.create_event(op, &account, calendar, event) {
                     self.emit(Event::EventCreated { op, error: Some(shown(&error)) });
                 }
+            }
+            Cmd::DeleteEvent { op, account, calendar, id } => {
+                let error = self.delete_event(&account, &calendar, &id).await.err().map(|e| shown(&e));
+                self.emit(Event::EventDeleted { op, error });
+                self.emit(Event::Changed);
             }
             Cmd::CreateFolder { op, account, name } => {
                 let error = self.create_folder(&account, &name).await.err().map(|e| shown(&e));
@@ -902,6 +909,19 @@ impl Worker {
         let (start, end) = lagom_core::google::calendar_window(now());
         let owned = account.clone();
         self.start_calendar(account.clone(), start, end, async move { lagom_core::google::fetch_calendar(&owned, start, end).await });
+    }
+
+    /// Deletes the event as Google has it now: the etag comes from a read right before the DELETE.
+    async fn delete_event(&mut self, account: &str, calendar: &str, id: &str) -> lagom_core::Result<()> {
+        let account = self.account(account)?;
+        // A fetch started before the delete must not bring the event back into the cache.
+        self.cancel_calendar(&account.id);
+        let result = async {
+            let current = lagom_core::google::fetch_event(&account, calendar, id).await?;
+            lagom_core::google::delete_event(&self.store, &account, calendar, id, &current.etag).await
+        }.await;
+        if matches!(result, Err(Error::ReauthRequired)) { self.require_reauth(&account.id); }
+        result
     }
 
     fn start_calendar(&mut self, account: Account, start: i64, end: i64,
