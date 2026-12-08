@@ -54,14 +54,18 @@ final class MailModelTests: XCTestCase {
         await model.sync()
     }
 
-    @MainActor func testSignInAndFollowUpSyncReportTheSamePlannerErrorOnce() async {
+    @MainActor func testSignInAlwaysShowsPlannerFailureAndFollowUpSyncSkipsTheDuplicate() async {
         let mail = MailModel()
-        mail.core = PlannerFixtureCore(noHandle: .init())
+        let core = PlannerFixtureCore(noHandle: .init())
+        core.rejectGoogleSync = true
+        mail.core = core
+        // Keep the mail pass queued so the test controls when the follow-up callback arrives.
         mail.syncing = true
         let planner = PlannerModel()
         let account = MailAccount(id: "one", email: "one@example.test", displayName: "One")
         let reason = "Google Calendar and Tasks for one@example.test: It is no longer here."
-        await planner.syncAfterSignIn(SignInResult(account: account, calendarGrant: true), mail: mail)
+        let result = SignInResult(account: account, calendarGrant: true)
+        await planner.syncAfterSignIn(result, mail: mail)
         XCTAssertEqual(planner.error, reason)
         planner.error = nil
 
@@ -74,6 +78,9 @@ final class MailModelTests: XCTestCase {
         await fulfillment(of: [delivered], timeout: 5)
         XCTAssertNil(planner.error)
         XCTAssertNil(mail.error)
+
+        await planner.syncAfterSignIn(result, mail: mail)
+        XCTAssertEqual(planner.error, reason)
     }
 
     func testNotificationContentGroupsAccountsAndTargetsNewestMail() {

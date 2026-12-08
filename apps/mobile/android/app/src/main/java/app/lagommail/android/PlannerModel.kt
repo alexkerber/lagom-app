@@ -143,7 +143,11 @@ internal class PlannerModel : ViewModel() {
         this.core = core
         try { core.syncGoogle(account.id) }
         catch (e: CancellationException) { throw e }
-        catch (e: Exception) { reportSyncError("Google Calendar and Tasks for ${account.email}: ${e.mailMessage()}") }
+        catch (e: Exception) {
+            val reason = "Google Calendar and Tasks for ${account.email}: ${e.mailMessage()}"
+            reportedSyncErrors.add(reason)
+            error = reason
+        }
         reload()
     }
 

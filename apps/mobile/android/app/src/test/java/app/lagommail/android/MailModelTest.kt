@@ -157,6 +157,9 @@ class MailModelTest {
         assertFalse(model.signingIn)
         assertEquals(1, core.syncs)
         core.syncGate?.complete(Unit); runCurrent()
+
+        planner.refreshGrant(core, core.accounts().single())
+        assertEquals(reason, planner.error)
     }
 
     @Test fun signInRedirectLeavesAFormOpenedSinceOpen() = runTest(dispatcher) {

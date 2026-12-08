@@ -1388,14 +1388,18 @@ async fn outbox_precedes_planner_and_planner_failure_does_not_fail_mail() {
     slow_folder_server(listener, slow.clone());
     let progress = Progress(Mutex::new(Vec::new()));
     core.run_sync(move |stores| {
-        let mail = sync_account(stores, &a, Some(&progress), || {
+        sync_account(stores, &a, Some(&progress), || {
             assert!(matches!(stores.local.lock().unwrap().pending(&id), Err(lagom_core::Error::NotFound)));
             assert_eq!(slow.searches.load(std::sync::atomic::Ordering::SeqCst), 0);
             Err(lagom_core::Error::ReauthRequired)
-        });
+        })?;
         assert!(slow.searches.load(std::sync::atomic::Ordering::SeqCst) > 0);
-        assert_eq!(*progress.0.lock().unwrap(), ["Google Calendar and Tasks for order@example.test: sign in again"]);
-        mail
+        sync_account(stores, &a, Some(&progress), || Err(lagom_core::Error::NotFound))?;
+        assert_eq!(*progress.0.lock().unwrap(), [
+            "Google Calendar and Tasks for order@example.test: sign in again",
+            "Google Calendar and Tasks for order@example.test: It is no longer here.",
+        ]);
+        Ok(())
     }).await.unwrap();
 }
 
