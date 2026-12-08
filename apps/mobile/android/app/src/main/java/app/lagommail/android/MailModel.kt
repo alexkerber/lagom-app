@@ -171,7 +171,8 @@ internal class MailModel(
     // Like the desktop: unknown until the first sync ends.
     var syncState by mutableStateOf<SyncState>(if (demo) SyncState.Synced(now() / 1000) else SyncState.Syncing); private set
     var counts by mutableStateOf<List<MailCounts>>(emptyList()); private set
-    /** True once a sync has ended, well or not; until then an empty list is not yet known to be empty. */
+    /** True once a sync with an account has ended, well or not, and false again when no account is left;
+     *  until then an empty list is not yet known to be empty. */
     var synced by mutableStateOf(demo); private set
     /** Demo: rows Done, Later, Delete or Move took; they leave in memory only. */
     private var demoHidden = emptySet<Long>()
@@ -323,6 +324,7 @@ internal class MailModel(
             val query = searchText.trim()
             val due = core.nextSnooze()
             val accounts = core.accounts()
+            if (accounts.isEmpty()) synced = false
             val counts = core.mailCounts()
             // Every account's: the menu lists them all, and opening one narrows the account.
             val folders = core.folders(null)
@@ -547,7 +549,10 @@ internal class MailModel(
                 if (account != null && accounts.size > 1) syncAgain = true
                 account = null
             } while (syncAgain)
-        } finally { syncing = false; synced = true }
+        } finally {
+            syncing = false
+            if (accounts.isNotEmpty()) synced = true
+        }
     }
     suspend fun act(action: MailAction, id: Long, conversation: Boolean = true, until: Long? = null) =
         change(id, conversation, action.notice) { core, ids -> run(action, core, ids, until) }

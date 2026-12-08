@@ -5,7 +5,7 @@ pub fn new_mail(before: &Folder, after: &Folder, messages: Vec<MessageSummary>) 
     if before.role != FolderRole::Inbox || after.role != FolderRole::Inbox
         || before.id != after.id || before.account != after.account
         || before.uidvalidity.is_none() || before.uidvalidity != after.uidvalidity
-        || (before.last_uid == 0 && before.uidnext.is_none())
+        || before.never_synced()
     {
         return Vec::new();
     }

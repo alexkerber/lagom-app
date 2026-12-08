@@ -297,7 +297,8 @@ final class MailModel: SyncProgress {
     @ObservationIgnored private var draftWrite: Task<Void, Error>?
     var preparingCompose = false
     var syncing = false
-    /// True once a sync has ended, well or not; until then an empty list is not yet known to be empty.
+    /// True once a sync with an account has ended, well or not, and false again when no account is left;
+    /// until then an empty list is not yet known to be empty.
     private(set) var synced = Storage.demo
     /// Demo: rows Done, Later, Delete or Move took. The fixture store has no server, so they leave in memory only.
     private var demoHidden: Set<Int64> = []
@@ -371,6 +372,7 @@ final class MailModel: SyncProgress {
         do {
             let due = try await core.nextSnooze()
             let accounts = try await core.accounts()
+            if accounts.isEmpty { synced = false }
             // Every account's: the sidebar lists them all, and opening one narrows the account.
             let folders = try await core.folders(accountId: nil)
             // The folder went from the server, or belongs to another account: the scope change reloads.

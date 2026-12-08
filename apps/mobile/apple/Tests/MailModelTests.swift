@@ -20,6 +20,20 @@ final class MailModelTests: XCTestCase {
         XCTAssertFalse(model.syncing)
     }
 
+    @MainActor func testFirstSyncNeedsAnAccountAndStartsOverWhenTheLastIsRemoved() async {
+        let model = MailModel()
+        let core = ComposeFixtureCore(noHandle: .init())
+        model.core = core
+        await model.sync()
+        XCTAssertFalse(model.synced, "a pass with no account says nothing about the next one")
+        core.accountList = [MailAccount(id: "fixture", email: "me@example.test", displayName: "Me")]
+        await model.sync()
+        XCTAssertTrue(model.synced)
+        core.accountList = []
+        await model.reload()
+        XCTAssertFalse(model.synced)
+    }
+
     @MainActor func testInboxAppearsBeforeTheRestOfSyncFinishes() async {
         let model = MailModel()
         let core = ComposeFixtureCore(noHandle: .init())
@@ -248,7 +262,8 @@ final class MailModelTests: XCTestCase {
     var failDraftList = false
     var suspendDraftList = false
     var draftListGate: CheckedContinuation<Void, Never>?
-    override func accounts() async throws -> [MailAccount] { [] }
+    var accountList: [MailAccount] = []
+    override func accounts() async throws -> [MailAccount] { accountList }
     override func folders(accountId: String?) async throws -> [MailFolder] { [] }
     override func nextSnooze() async throws -> Int64? { nil }
     override func sendFailures() async throws -> [SendFailure] { [] }
