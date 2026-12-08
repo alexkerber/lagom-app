@@ -527,32 +527,33 @@ extension PresentationTests {
         XCTAssertTrue(allowed.calendarConnected, "already allowed: the week shows while the first load runs")
     }
 
-    @MainActor func testPullToRefreshSyncsGrantedGoogleAccountOnlyBeforeReloading() async {
+    @MainActor func testPullToRefreshSyncsGoogleAccountsOnlyBeforeReloading() async {
         let core = PlannerFixtureCore(noHandle: .init())
         let granted = MailAccount(id: "g-granted", email: "granted@gmail.com", displayName: "Granted", kind: "Google account")
-        let ungranted = MailAccount(id: "g-mail-only", email: "mailonly@gmail.com", displayName: "Mail only", kind: "Google account")
+        let tasksOnly = MailAccount(id: "g-tasks-only", email: "tasksonly@gmail.com", displayName: "Tasks only", kind: "Google account")
         let imap = MailAccount(id: "imap", email: "imap@example.test", displayName: "IMAP", kind: "Email and password")
-        core.accountList = [granted, ungranted, imap]
-        core.googleAccess = [ungranted]
+        core.accountList = [granted, tasksOnly, imap]
+        core.googleAccess = [tasksOnly]
         let fetchedTask = Todo(id: 9, list: 2, title: "Synced task", due: nil, done: false, fromMail: false, mailSubject: nil)
         let fetchedEvent = AgendaItem(day: "2026-11-10", account: granted.id, calendar: "primary", title: "Synced event", startUnix: 10, endUnix: 20, allDay: false, location: nil, joinUrl: nil)
-        core.onGoogleSync = { _ in
-            core.tasks = [fetchedTask]
-            core.events = [fetchedEvent]
+        core.onGoogleSync = { accountId in
+            if accountId == granted.id { core.events = [fetchedEvent] }
+            if accountId == tasksOnly.id { core.tasks = [fetchedTask] }
         }
         let planner = PlannerModel()
         planner.core = core
         await planner.refresh()
-        XCTAssertEqual(core.googleSyncs, [granted.id])
+        XCTAssertEqual(core.googleSyncs, [granted.id, tasksOnly.id])
         XCTAssertEqual(planner.todos[2]?.map(\.title), ["Synced task"])
         XCTAssertEqual(planner.agenda.map(\.title), ["Synced event"])
         XCTAssertNil(planner.error)
 
         core.rejectGoogleSync = true
+        let expectedError = "Google Calendar and Tasks for \(tasksOnly.email): It is no longer here."
         await planner.refresh()
-        XCTAssertEqual(planner.error, "Google Calendar and Tasks for \(granted.email): It is no longer here.")
+        XCTAssertEqual(planner.error, expectedError)
         planner.error = nil
         await planner.refresh()
-        XCTAssertNil(planner.error, "duplicate sync errors stay suppressed through reportSyncError")
+        XCTAssertEqual(planner.error, expectedError, "a failed user pull always shows its error")
     }
 }

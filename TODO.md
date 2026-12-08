@@ -14,6 +14,8 @@
 - [ ] Desktop New event: the calendar list under Location is clipped; its third row shows only half.
 
 - [ ] Builds without Google sign-in list Gmail first under "Other mail" on iOS, Android and desktop. The row opens the shared address form, where a Gmail address uses an app password. Branch `gmail-app-password-row`; closes with its merged PR.
+- [ ] Mobile Calendar and To-do pull to refresh: when several Google accounts fail at once, only one alert shows and the others are lost.
+- [ ] Mobile Calendar: the "Calendar not synced yet." empty state has no pull to refresh.
 
 ## Privacy (audit 2026-11-25, after the T3 Code telemetry case)
 
