@@ -9,6 +9,7 @@ impl MainWindow {
                 let day = chrono::Local::now().date_naive();
                 self.today.events = demo_events(day);
                 self.today.events.extend(self.demo_created_on(day));
+                self.today.events.retain(|e| !self.week.demo_deleted.contains(&e.event.remote_id));
             }
             return;
         };
@@ -113,7 +114,7 @@ impl MainWindow {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.show_section(2, window, cx);
                     this.move_week(0, cx);
-                    this.week.detail = Some(entry.clone());
+                    this.show_event(entry.clone());
                     cx.notify();
                 })));
         }

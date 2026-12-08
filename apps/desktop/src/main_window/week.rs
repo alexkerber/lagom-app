@@ -66,8 +66,11 @@ pub(super) struct Week {
     pub(super) days: Vec<Vec<AgendaEvent>>,
     windows: Vec<Option<(i64, i64)>>,
     pub(super) detail: Option<AgendaEvent>,
+    pub(super) delete_offered: bool,
+    deletions: Vec<PendingDelete>,
     pub(super) editor: Option<new_event::Editor>,
     pub(super) created: Vec<AgendaEvent>,
+    pub(super) demo_deleted: std::collections::HashSet<String>,
     drag: Option<(usize, u32, u32)>,
     pub(super) scroll: ScrollHandle,
     tick: Option<Task<()>>,
@@ -80,8 +83,20 @@ impl Default for Week {
         let today = chrono::Local::now().date_naive();
         Self { start: monday(today), anchor: today, view: View::Week, mini_month: today.with_day(1).unwrap(), panel: None,
             guests: vec![], guest_input: None, contacts: Default::default(), contact_account: None, contact_load: None,
-            suggestions: vec![], suggestion: 0, guest_error: None, scroll_to_now: true, days: vec![vec![]; 7], windows: vec![], detail: None, editor: None, created: vec![], drag: None, scroll, tick: None, loaded_day: None }
+            suggestions: vec![], suggestion: 0, guest_error: None, scroll_to_now: true, days: vec![vec![]; 7], windows: vec![], detail: None, delete_offered: false, deletions: vec![], editor: None, created: vec![], demo_deleted: Default::default(), drag: None, scroll, tick: None, loaded_day: None }
     }
+}
+
+struct PendingDelete {
+    op: u64,
+    entry: AgendaEvent,
+    phase: DeletePhase,
+}
+
+enum DeletePhase { Reading, Confirm { etag: String, changed: bool }, Deleting }
+
+fn same_event(a: &AgendaEvent, b: &AgendaEvent) -> bool {
+    a.account == b.account && a.calendar_id == b.calendar_id && a.event.remote_id == b.event.remote_id
 }
 
 impl Week {
@@ -219,6 +234,7 @@ impl MainWindow {
                     let day = self.week.start + chrono::Duration::days(i as i64);
                     let created = self.demo_created_on(day);
                     self.week.days[i].extend(created);
+                    self.week.days[i].retain(|e| !self.week.demo_deleted.contains(&e.event.remote_id));
                 }
                 let start = monday(today);
                 self.week.windows = vec![Some((agenda::day_start(start.min(today.pred_opt().unwrap()), &chrono::Local), agenda::day_start(start + chrono::Duration::weeks(1), &chrono::Local)))];
@@ -237,7 +253,8 @@ impl MainWindow {
         match result {
             Ok((days, windows)) => {
                 self.week.detail = self.week.detail.as_ref().and_then(|selected| days.iter().flatten().find(|entry|
-                    entry.account == selected.account && entry.calendar_id == selected.calendar_id && entry.event.remote_id == selected.event.remote_id).cloned());
+                    same_event(entry, selected)).cloned());
+                self.week.delete_offered = self.week.detail.as_ref().is_some_and(|entry| self.can_delete_event(entry));
                 self.week.days = days;
                 self.week.windows = windows;
             }
@@ -303,7 +320,7 @@ impl MainWindow {
             .when(!entry.event.all_day && !compact(&entry.event), |d| d.child(div().flex().items_center().gap(px(4.)).when(entry.event.join_url.is_some(), |d| d.child(icon("icons/camera.svg", ink2, 16.))).child(mono(short_time(&entry.event), ink2).flex_1().min_w(px(0.)).flex_shrink_0().whitespace_nowrap().text_ellipsis().debug_selector(|| "week-time".into()))))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.week.detail = Some(entry.clone());
+                this.show_event(entry.clone());
                 window.focus(&this.focus);
                 cx.notify();
             }))
@@ -658,6 +675,24 @@ mod tests {
         assert_eq!(when(&e), "All day  Sun, 22 Nov – Tue, 24 Nov");
         assert_eq!(event_when(&e, &chrono::Utc, NaiveDate::from_ymd_opt(2025, 1, 1).unwrap(), Locale::en_US), "All day  Sun, 22 Nov 2026 – Tue, 24 Nov 2026");
         assert_eq!(event_when(&entry(day, 840, 960, false).event, &chrono::Utc, today, Locale::sv_SE), "14:00–16:00  sön, 22 nov");
+    }
+
+    #[gpui::test]
+    fn demo_event_deletes_locally_and_stays_out_of_today_and_week(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "calendar-event", window, cx));
+        cx.simulate_resize(gpui::size(px(1440.), px(1100.)));
+        let id = view.read_with(cx, |v, _| v.week.detail.as_ref().unwrap().event.remote_id.clone());
+        for label in ["Delete event", "Delete"] {
+            cx.run_until_parked();
+            let at = cx.debug_bounds(label).unwrap().center();
+            cx.simulate_click(at, Default::default());
+        }
+        view.update(cx, |v, cx| {
+            assert!(v.week.detail.is_none());
+            v.reload_week(cx);
+            v.reload_agenda(cx);
+            assert!(v.week.days.iter().flatten().chain(&v.today.events).all(|e| e.event.remote_id != id));
+        });
     }
 
     #[gpui::test]

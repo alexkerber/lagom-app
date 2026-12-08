@@ -60,6 +60,7 @@ impl Worker {
             }
             calendar_allowed(&self.store, &account, calendar)?;
             self.cancel_calendar(&account.id);
+            if let Some(old) = old { self.retire_event_retries(&account.id, calendar, &old.event.remote_id); }
             let store = &self.store;
             let refusal = std::cell::Cell::new(None);
             let check = || {
@@ -93,12 +94,6 @@ impl Worker {
                 }
                 (Some(old), draft) => {
                     let id = &old.event.remote_id;
-                    self.pending_events.retain(|p| {
-                        p.account.id != account.id || p.calendar != *calendar || p.created.event.remote_id != *id
-                    });
-                    self.create_tasks.retain(|_, (job, a, c)| {
-                        !(a.id == account.id && c == calendar && matches!(job,CreateJob::Conference(e) if e==id))
-                    });
                     agent_change(store, &account, calendar, id, &old.etag, draft.as_ref(), &check)
                         .await
                         .map(|_| id.clone())
