@@ -12,7 +12,6 @@
       - iOS and Android To-do show the lists Work and Private but not My Tasks, which desktop shows for the same account. Not verified why.
 - [ ] iOS Calendar on iPhone 18 Pro: the "Today" button wraps its label ("Toda" / "y").
 - [ ] Desktop New event: the calendar list under Location is clipped; its third row shows only half.
-- [ ] Desktop has no control to delete an event; only an agent can. `docs/google-verification.md` says lagom deletes events. Add the control or narrow the text.
 
 - [ ] Builds without Google sign-in list Gmail first under "Other mail" on iOS, Android and desktop. The row opens the shared address form, where a Gmail address uses an app password. Branch `gmail-app-password-row`; closes with its merged PR.
 

@@ -80,6 +80,40 @@ impl MainWindow {
         self.week.detail.as_ref().is_some_and(|d| d.account == entry.account && d.calendar_id == entry.calendar_id && d.event.remote_id == entry.event.remote_id)
     }
 
+    /// Opens an event in the side panel. Delete is offered where New event could write.
+    pub(in super::super) fn show_event(&mut self, entry: AgendaEvent) {
+        let writable = self.live.as_ref().is_some_and(|live| {
+            live.accounts.iter().any(|a| a.id == entry.account && a.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google))
+                && live.store.account_scopes(&entry.account).is_ok_and(|scopes| lagom_core::oauth::calendar_writable(&scopes))
+                && live.store.calendars(&entry.account).is_ok_and(|all| all.iter().any(|c| c.remote_id == entry.calendar_id && c.writable))
+        });
+        self.week.deletion = if writable { Deletion::Offered } else { Deletion::Hidden };
+        self.week.detail = Some(entry);
+    }
+
+    fn delete_event(&mut self, cx: &mut Context<Self>) {
+        let (Some(entry), Some(live)) = (&self.week.detail, &self.live) else { return };
+        let op = live.event_op();
+        let cmd = Cmd::DeleteEvent { op, account: entry.account.clone(), calendar: entry.calendar_id.clone(), id: entry.event.remote_id.clone() };
+        if live.bridge.send(cmd) { self.week.deletion = Deletion::Pending(op); } else { self.worker_gone(cx); }
+        cx.notify();
+    }
+
+    pub(in super::super) fn event_deleted(&mut self, op: u64, error: Option<String>, cx: &mut Context<Self>) {
+        let shown = self.week.deletion == Deletion::Pending(op);
+        match error {
+            Some(error) => {
+                if shown { self.week.deletion = Deletion::Offered; }
+                self.notify(format!("Could not delete event: {error}"), cx);
+            }
+            None => {
+                if shown { self.week.detail = None; self.week.deletion = Deletion::Hidden; }
+                self.notify("Event deleted", cx);
+            }
+        }
+        cx.notify();
+    }
+
     fn close_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.week.detail = None;
         window.focus(&self.focus);
@@ -136,6 +170,16 @@ impl MainWindow {
                 // A little more room above: the action is for the whole list, not the last guest.
                 .when(!self.guest_recipients(entry).is_empty(), |d| d.child(div().flex().pt(px(4.))
                     .child(button(&t, "Email guests", None).border_1().border_color(t.line).on_click(cx.listener(|this, _, window, cx| this.email_guests(window, cx))))))))
+            .when(self.week.deletion != Deletion::Hidden, |d| d.child(section().debug_selector(|| "event-delete".into()).child(match self.week.deletion {
+                Deletion::Pending(_) => div().child(mono("Deleting…", t.ink2)),
+                Deletion::Confirming => div().flex().flex_col().gap(px(8.))
+                    .child(div().text_color(t.ink2).child(if event.guests.is_empty() { "Delete this event from Google Calendar?" } else { "Delete this event from Google Calendar? Guests keep their copy until Google updates it." }))
+                    .child(div().flex().gap(px(8.))
+                        .child(button(&t, "Cancel", None).on_click(cx.listener(|this, _, _, cx| { this.week.deletion = Deletion::Offered; cx.notify(); })))
+                        .child(button(&t, "Delete", Some(t.danger)).on_click(cx.listener(|this, _, _, cx| this.delete_event(cx))))),
+                _ => div().flex().child(button(&t, "Delete event", None).border_1().border_color(t.line)
+                    .on_click(cx.listener(|this, _, _, cx| { this.week.deletion = Deletion::Confirming; cx.notify(); }))),
+            })))
     }
 
     pub(super) fn calendar_panel(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -229,7 +273,7 @@ impl MainWindow {
             .child(div().size(px(6.)).flex_shrink_0().rounded_full().bg(self.event_accent(&entry)))
             .child(div().flex_1().min_w(px(0.)).flex().flex_col()
                 .child(calendar_title(gpui::StyledText::new(entry.event.title.clone())).text_size(px(size::SMALL))))
-            .on_click(cx.listener(move |this, _, window, cx| { cx.stop_propagation(); this.week.detail = Some(entry.clone()); window.focus(&this.focus); cx.notify(); }))
+            .on_click(cx.listener(move |this, _, window, cx| { cx.stop_propagation(); this.show_event(entry.clone()); window.focus(&this.focus); cx.notify(); }))
     }
 
     pub(super) fn calendar_month(&self, cx: &mut Context<Self>) -> Div {

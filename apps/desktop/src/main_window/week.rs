@@ -66,6 +66,7 @@ pub(super) struct Week {
     pub(super) days: Vec<Vec<AgendaEvent>>,
     windows: Vec<Option<(i64, i64)>>,
     pub(super) detail: Option<AgendaEvent>,
+    pub(super) deletion: Deletion,
     pub(super) editor: Option<new_event::Editor>,
     pub(super) created: Vec<AgendaEvent>,
     drag: Option<(usize, u32, u32)>,
@@ -80,8 +81,18 @@ impl Default for Week {
         let today = chrono::Local::now().date_naive();
         Self { start: monday(today), anchor: today, view: View::Week, mini_month: today.with_day(1).unwrap(), panel: None,
             guests: vec![], guest_input: None, contacts: Default::default(), contact_account: None, contact_load: None,
-            suggestions: vec![], suggestion: 0, guest_error: None, scroll_to_now: true, days: vec![vec![]; 7], windows: vec![], detail: None, editor: None, created: vec![], drag: None, scroll, tick: None, loaded_day: None }
+            suggestions: vec![], suggestion: 0, guest_error: None, scroll_to_now: true, days: vec![vec![]; 7], windows: vec![], detail: None, deletion: Deletion::Hidden, editor: None, created: vec![], drag: None, scroll, tick: None, loaded_day: None }
     }
+}
+
+/// The Delete control of the open event.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Deletion {
+    /// Read-only calendar, no write access, or the demo.
+    Hidden,
+    Offered,
+    Confirming,
+    Pending(u64),
 }
 
 impl Week {
@@ -303,7 +314,7 @@ impl MainWindow {
             .when(!entry.event.all_day && !compact(&entry.event), |d| d.child(div().flex().items_center().gap(px(4.)).when(entry.event.join_url.is_some(), |d| d.child(icon("icons/camera.svg", ink2, 16.))).child(mono(short_time(&entry.event), ink2).flex_1().min_w(px(0.)).flex_shrink_0().whitespace_nowrap().text_ellipsis().debug_selector(|| "week-time".into()))))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.week.detail = Some(entry.clone());
+                this.show_event(entry.clone());
                 window.focus(&this.focus);
                 cx.notify();
             }))

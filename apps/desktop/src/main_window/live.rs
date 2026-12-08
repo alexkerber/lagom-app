@@ -656,6 +656,10 @@ impl MainWindow {
                     self.event_created(op, error, window, cx);
                     read = true;
                 }
+                Event::EventDeleted { op, error } => {
+                    self.event_deleted(op, error, cx);
+                    read = true;
+                }
                 Event::TasksSync(account, state) => {
                     self.today.task_sync.insert(account, state);
                     read = true;
@@ -2587,6 +2591,65 @@ mod tests {
             v.reload(cx);
             assert_eq!(v.inbox.mail[selected].inline[0].data, [0, 255]);
             assert!(rx.try_recv().is_err());
+        });
+    }
+
+    #[gpui::test]
+    fn event_delete_is_offered_on_writable_calendars_confirms_and_reports(cx: &mut TestAppContext) {
+        use crate::main_window::week::Deletion;
+        let (view, cx, mut rx) = window(cx);
+        // The week on screen keeps only its own events open; noon keeps the event inside today.
+        let now = chrono::Local::now().date_naive().and_hms_opt(12, 0, 0).unwrap().and_local_timezone(chrono::Local).unwrap();
+        let entry = |calendar: &str, account: &str| lagom_core::calendar::AgendaEvent {
+            account: account.into(), calendar: "Fixture calendar".into(), calendar_id: calendar.into(),
+            event: lagom_core::calendar::Event {
+                remote_id: "standup".into(), title: "Standup".into(), start: now.to_rfc3339(), end: (now + chrono::Duration::minutes(15)).to_rfc3339(),
+                start_utc: now.timestamp(), end_utc: now.timestamp() + 900, all_day: false, location: None, join_url: None, html_link: None, guests: vec![], guests_omitted: false,
+            },
+        };
+        let account = view.update_in(cx, |v, window, cx| {
+            v.demo = false;
+            let live = v.live.as_mut().unwrap();
+            live.accounts[0].auth = lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google);
+            let account = live.accounts[0].clone();
+            live.store.save_authorized_account(&account, lagom_core::oauth::GOOGLE_CALENDAR_SCOPES).unwrap();
+            let calendars = [("primary", true), ("holidays", false)].map(|(id, writable)| (lagom_core::calendar::Calendar {
+                remote_id: id.into(), name: "Fixture calendar".into(), color: None, shown: true, writable,
+            }, vec![]));
+            live.store.replace_calendar_window(&account.id, 0, i64::MAX, &calendars).unwrap();
+            live.store.insert_calendar_event(&account.id, "primary", &entry("primary", &account.id).event).unwrap();
+            v.show_section(2, window, cx);
+            v.show_event(entry("holidays", &account.id));
+            assert_eq!(v.week.deletion, Deletion::Hidden, "a read-only calendar offers no Delete");
+            v.show_event(entry("primary", &account.id));
+            cx.notify();
+            account.id
+        });
+        cx.run_until_parked();
+        let click = |cx: &mut VisualTestContext, label: &'static str| {
+            let at = cx.debug_bounds(label).unwrap_or_else(|| panic!("{label} is not shown")).center();
+            cx.simulate_click(at, Default::default());
+            cx.run_until_parked();
+        };
+        click(cx, "Delete event");
+        assert!(rx.try_recv().is_err(), "the first click only asks");
+        click(cx, "Cancel");
+        assert!(view.read_with(cx, |v, _| v.week.deletion == Deletion::Offered));
+        click(cx, "Delete event");
+        click(cx, "Delete");
+        let op = match rx.try_recv().unwrap() {
+            Cmd::DeleteEvent { op, account: a, calendar, id } => { assert_eq!((a.as_str(), calendar.as_str(), id.as_str()), (account.as_str(), "primary", "standup")); op }
+            _ => panic!("expected the delete command"),
+        };
+        view.update_in(cx, |v, window, cx| {
+            assert_eq!(v.week.deletion, Deletion::Pending(op));
+            v.on_events(vec![Event::EventDeleted { op, error: Some("Fixture refused".into()) }], window, cx);
+            assert_eq!(v.week.deletion, Deletion::Offered, "a failed delete can be tried again");
+            assert!(v.week.detail.is_some());
+            v.week.deletion = Deletion::Pending(op + 1);
+            v.on_events(vec![Event::EventDeleted { op: op + 1, error: None }], window, cx);
+            assert!(v.week.detail.is_none(), "the deleted event leaves the panel");
+            assert_eq!(v.week.deletion, Deletion::Hidden);
         });
     }
 

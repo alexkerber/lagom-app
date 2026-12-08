@@ -113,7 +113,7 @@ impl MainWindow {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.show_section(2, window, cx);
                     this.move_week(0, cx);
-                    this.week.detail = Some(entry.clone());
+                    this.show_event(entry.clone());
                     cx.notify();
                 })));
         }
