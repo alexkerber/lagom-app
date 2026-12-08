@@ -265,7 +265,11 @@ fn main() {
         updates::start();
         // After bind_keys: the macOS menu reads its shortcuts from the keymap when it is built.
         #[cfg(target_os = "macos")]
-        menus::init(cx);
+        {
+            menus::init(cx);
+            // Deferred: from the main window itself, GPUI holds that window while the action runs.
+            cx.on_action(move |_: &menus::ShowMainWindow, cx| cx.defer(move |cx| reopen_main_window(demo(cx), cx)));
+        }
         // The review demo can end in live mail, which needs notifications.
         if !env_demo { notifications::init(cx, move |cx| open_main_window(demo(cx), cx)); }
         open_main_window(demo(cx), cx).expect("open main window");

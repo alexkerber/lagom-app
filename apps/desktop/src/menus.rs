@@ -8,7 +8,7 @@ use crate::main_window::CloseWindow;
 
 actions!(
     lagom,
-    [Quit, Hide, HideOthers, ShowAll, Minimize, Zoom, ToggleFullScreen, OpenRepository, About]
+    [Quit, Hide, HideOthers, ShowAll, Minimize, Zoom, ToggleFullScreen, OpenRepository, About, ShowMainWindow]
 );
 
 #[cfg(lagom_sparkle)]
@@ -48,6 +48,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
+        KeyBinding::new("cmd-0", ShowMainWindow, None),
     ]);
 
     let app_menu = vec![
@@ -116,7 +117,8 @@ pub fn init(cx: &mut App) {
         },
         Menu {
             name: "Window".into(),
-            items: vec![MenuItem::action("Minimize", Minimize), MenuItem::action("Zoom", Zoom)],
+            // Closing the main window keeps lagom running; this item opens it again.
+            items: vec![MenuItem::action("Minimize", Minimize), MenuItem::action("Zoom", Zoom), MenuItem::separator(), MenuItem::action("lagom", ShowMainWindow)],
         },
         Menu {
             name: "Help".into(),

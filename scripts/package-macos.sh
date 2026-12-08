@@ -156,6 +156,11 @@ if [[ $mode != --sign-only ]]; then
     lipo -create -output "$app/Contents/MacOS/lagom" "${binaries[@]}"
     # One arch per check: Xcode 27 lipo reads a second arch as an input file.
     [[ -n ${LAGOM_MAC_TARGETS:-} ]] || for arch in arm64 x86_64; do lipo "$app/Contents/MacOS/lagom" -verify_arch "$arch"; done
+    # App Review rejects a binary that references private WindowServer calls (CGS/SLS) or private
+    # AppKit selectors such as `_windowResize…Cursor`.
+    imports=$(nm -arch all -u "$app/Contents/MacOS/lagom")
+    if grep -E '_(CGS|SLS)[A-Z]' <<<"$imports"; then echo "private WindowServer API referenced" >&2; exit 1; fi
+    if strings -a "$app/Contents/MacOS/lagom" | grep -E '^_window[A-Z][A-Za-z]*Cursor$'; then echo "private AppKit cursor referenced" >&2; exit 1; fi
     cp brand/app-icon/export/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
     # Assets.car carries the dark and tinted icons for macOS 26 (CFBundleIconName); older macOS uses the .icns.
     icons=$(mktemp -d)
