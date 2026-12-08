@@ -298,6 +298,7 @@ fn review_date_formats_round_trip_and_numeric_order_follows_locale() {
 fn calendar_list_shows_four_rows_including_wrapped_labels_without_clipping(cx: &mut TestAppContext) {
     keys(cx);
     let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "new-event", window, cx));
+    cx.simulate_resize(gpui::size(px(1440.), px(600.)));
     view.update(cx, |v, cx| {
         v.week.editor.as_mut().unwrap().calendars = [
             ("a", "primary", "Personal · you@example.test"),
@@ -321,4 +322,18 @@ fn calendar_list_shows_four_rows_including_wrapped_labels_without_clipping(cx: &
     }
     assert!(rows[1].size.height > rows[0].size.height && rows[2].size.height > rows[3].size.height,
         "wrapped calendar labels must expand their rows instead of clipping or squashing: {rows:?}");
+    let sheet = cx.debug_bounds("new-event-sheet").unwrap();
+    let save_before = cx.debug_bounds("Save event").unwrap();
+    assert!(save_before.bottom() > sheet.bottom(),
+        "short window must require scrolling new-event-sheet ({sheet:?}) to reach Save event ({save_before:?})");
+    cx.simulate_event(ScrollWheelEvent {
+        position: sheet.center(),
+        delta: ScrollDelta::Lines(gpui::point(0., -100.)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let sheet = cx.debug_bounds("new-event-sheet").unwrap();
+    let save = cx.debug_bounds("Save event").unwrap();
+    assert!(save.left() >= sheet.left() && save.right() <= sheet.right() && save.top() >= sheet.top() && save.bottom() <= sheet.bottom(),
+        "Save event ({save:?}) must sit fully inside new-event-sheet ({sheet:?}) after scrolling");
 }

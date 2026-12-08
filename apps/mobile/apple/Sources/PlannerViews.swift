@@ -1033,6 +1033,12 @@ struct CalendarView: View {
             .lineLimit(1)
             .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
         }
+        let stackedHeading = VStack(alignment: .leading, spacing: 2) {
+            PageTitleText(text: title.month)
+            if let year = title.year { Text(year).lagomFont(.subject).foregroundStyle(Theme.secondary) }
+        }
+        .lineLimit(1)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
         let picker = Picker("Calendar view", selection: Binding(get: { planner.span }, set: { open($0, planner.anchor) })) {
             ForEach(CalendarSpan.allCases) { Text($0.rawValue).tag($0) }
         }
@@ -1067,7 +1073,11 @@ struct CalendarView: View {
             VStack(spacing: 8) { row(week: week, picker: false); picker }
             VStack(spacing: 8) { row(week: nil, picker: false); picker }
             VStack(alignment: .leading, spacing: 8) {
-                ViewThatFits(in: .horizontal) { heading(week: week); heading(week: nil) }
+                ViewThatFits(in: .horizontal) {
+                    heading(week: week)
+                    heading(week: nil)
+                    stackedHeading
+                }
                 if railInset == 0 {
                     HStack(spacing: 8) {
                         periodButtons
