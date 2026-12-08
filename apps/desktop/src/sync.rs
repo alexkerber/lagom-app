@@ -142,7 +142,7 @@ pub enum Event {
     Changed,
     CalendarSync(String, SyncState),
     EventCreated { op: u64, error: Option<String> },
-    CalendarDeletion { op: u64, result: DeleteResult },
+    EventDeleted { op: u64, result: DeleteResult },
     TasksSync(String, SyncState),
     NewMail(Vec<lagom_core::store::MessageSummary>),
     Sync(String, SyncState),
@@ -322,29 +322,41 @@ async fn mail_work(mut w: Worker, mut rx: UnboundedReceiver<Cmd>) {
     }
 }
 
+type DeletePreview = (Box<CalendarEvent>, String);
 type CalendarResult = lagom_core::Result<Vec<(Calendar, Vec<CalendarEvent>)>>;
 enum CalendarJob {
     Window(CalendarResult),
-    Delete(lagom_core::Result<Option<Box<EventSnapshot>>>),
+    Delete(lagom_core::Result<Option<DeletePreview>>),
 }
 
 type Flow<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 enum CalendarTask {
     Window { account: Account, start: i64, end: i64, handle: tokio::task::AbortHandle },
-    Delete { op: u64, account: Account, calendar: String, id: String },
+    Delete { op: u64, account: Account, calendar: String, id: String, writing: bool },
 }
 
 enum CreateJob { Create(u64), Conference(String) }
 
 pub enum DeleteResult {
-    Confirm(Box<EventSnapshot>),
+    Confirm { event: Box<CalendarEvent>, etag: String },
     Deleted,
     Gone,
     Failed(String),
 }
 
 pub const DELETE_UNCONFIRMED: &str = "Deletion unconfirmed. Check your calendar before retrying.";
+
+async fn delete_or_read(write: Option<impl Future<Output = lagom_core::Result<()>>>,
+    read: impl Future<Output = lagom_core::Result<EventSnapshot>>) -> lagom_core::Result<Option<DeletePreview>> {
+    if let Some(write) = write {
+        match write.await {
+            Err(Error::Conflict) => {}
+            result => return result.map(|()| None),
+        }
+    }
+    read.await.map(|snapshot| Some((Box::new(snapshot.event), snapshot.etag)))
+}
 
 struct PendingEvent {
     account: Account,
@@ -484,14 +496,8 @@ impl Worker {
                 }
             }
             Cmd::DeleteEvent { op, account, calendar, id, etag } => {
-                match self.writable_calendar(&account, &calendar) {
-                    Ok(account) => self.start_delete(op, account, calendar, id, etag),
-                    Err(error) => {
-                        self.emit(Event::CalendarDeletion { op, result: DeleteResult::Failed(shown(&error)) });
-                        if matches!(error, Error::CalendarConsent) {
-                            if let Ok(account) = self.account(&account) { self.calendar_synced(&account, Err(error)); }
-                        }
-                    }
+                if let Err(error) = self.delete_event(op, &account, calendar, id, etag) {
+                    self.emit(Event::EventDeleted { op, result: DeleteResult::Failed(shown(&error)) });
                 }
             }
             Cmd::CreateFolder { op, account, name } => {
@@ -939,20 +945,20 @@ impl Worker {
         self.start_calendar(account.clone(), start, end, async move { lagom_core::google::fetch_calendar(&owned, start, end).await });
     }
 
-    fn start_delete(&mut self, op: u64, account: Account, calendar: String, id: String, etag: Option<String>) {
+    fn delete_event(&mut self, op: u64, account: &str, calendar: String, id: String, etag: Option<String>) -> lagom_core::Result<()> {
+        let account = self.writable_calendar(account, &calendar)?;
         let (owned, remote, event) = (account.clone(), calendar.clone(), id.clone());
-        let task = self.calendars.spawn(async move {
-            let read = async { lagom_core::google::fetch_event(&owned, &remote, &event).await.map(|s| Some(Box::new(s))) };
-            let result = match etag {
-                None => read.await,
-                Some(etag) => match lagom_core::google::delete_remote_event(&owned, &remote, &event, &etag).await {
-                    Err(Error::Conflict) => read.await,
-                    result => result.map(|()| None),
-                },
-            };
-            CalendarJob::Delete(result)
+        self.start_delete(op, account, calendar, id, etag.is_some(), async move {
+            let write = etag.as_deref().map(|etag| lagom_core::google::delete_remote_event(&owned, &remote, &event, etag));
+            delete_or_read(write, lagom_core::google::fetch_event(&owned, &remote, &event)).await
         });
-        self.calendar_tasks.insert(task.id(), CalendarTask::Delete { op, account, calendar, id });
+        Ok(())
+    }
+
+    fn start_delete(&mut self, op: u64, account: Account, calendar: String, id: String, writing: bool,
+        request: impl Future<Output = lagom_core::Result<Option<DeletePreview>>> + Send + 'static) {
+        let task = self.calendars.spawn(async move { CalendarJob::Delete(request.await) });
+        self.calendar_tasks.insert(task.id(), CalendarTask::Delete { op, account, calendar, id, writing });
     }
 
     fn retire_event_retries(&mut self, account: &str, calendar: &str, id: &str) {
@@ -960,29 +966,30 @@ impl Worker {
         self.create_tasks.retain(|_, (job, a, c)| !(a.id == account && c == calendar && matches!(job, CreateJob::Conference(e) if e == id)));
     }
 
-    fn finish_delete(&mut self, op: u64, account: &Account, calendar: &str, id: &str, result: lagom_core::Result<Option<Box<EventSnapshot>>>) {
-        if self.account(&account.id).as_ref().ok() != Some(account) {
-            self.emit(Event::CalendarDeletion { op, result: DeleteResult::Failed("Calendar account changed".into()) });
-            return;
-        }
+    fn finish_delete(&mut self, op: u64, account: &Account, calendar: &str, id: &str, result: lagom_core::Result<Option<DeletePreview>>) {
+        let current = self.account(&account.id).as_ref().ok() == Some(account);
         let result = match result {
-            Ok(Some(snapshot)) => DeleteResult::Confirm(snapshot),
+            Ok(Some((event, etag))) if current => DeleteResult::Confirm { event, etag },
+            Ok(Some(_)) => DeleteResult::Failed("Calendar account changed".into()),
             Ok(None) | Err(Error::NotFound) => {
-                // Older window fetches, Meet lookups and cache retries must not restore the row.
-                self.cancel_calendar(&account.id);
-                self.retire_event_retries(&account.id, calendar, id);
-                let cached = self.store.delete_calendar_event(&account.id, calendar, id);
-                self.calendar_synced(account, cached);
+                if current {
+                    // Older window fetches, Meet lookups and cache retries must not restore the row.
+                    let refresh = self.cancel_calendar(&account.id);
+                    self.retire_event_retries(&account.id, calendar, id);
+                    let cached = self.store.delete_calendar_event(&account.id, calendar, id);
+                    self.calendar_synced(account, cached);
+                    if refresh { self.sync_calendar(account); }
+                }
                 if result.is_ok() { DeleteResult::Deleted } else { DeleteResult::Gone }
             }
             Err(Error::Uncertain) => DeleteResult::Failed(DELETE_UNCONFIRMED.into()),
             Err(error) => {
-                let reason = format!("Could not delete event: {}", shown(&error));
-                if matches!(error, Error::ReauthRequired | Error::CalendarConsent) { self.calendar_synced(account, Err(error)); }
+                let reason = shown(&error);
+                if current && matches!(error, Error::ReauthRequired | Error::CalendarConsent) { self.calendar_synced(account, Err(error)); }
                 DeleteResult::Failed(reason)
             }
         };
-        self.emit(Event::CalendarDeletion { op, result });
+        self.emit(Event::EventDeleted { op, result });
     }
 
     fn start_calendar(&mut self, account: Account, start: i64, end: i64,
@@ -992,11 +999,13 @@ impl Worker {
         self.calendar_tasks.insert(handle.id(), CalendarTask::Window { account, start, end, handle });
     }
 
-    fn cancel_calendar(&mut self, id: &str) {
+    fn cancel_calendar(&mut self, id: &str) -> bool {
+        let before = self.calendar_tasks.len();
         self.calendar_tasks.retain(|_, task| match task {
             CalendarTask::Window { account, handle, .. } if account.id == id => { handle.abort(); false }
             _ => true,
         });
+        self.calendar_tasks.len() != before
     }
 
     fn calendar_finished(&mut self, completed: Result<(tokio::task::Id, CalendarJob), tokio::task::JoinError>) {
@@ -1013,10 +1022,11 @@ impl Worker {
                 };
                 self.calendar_synced(&account, result);
             }
-            CalendarTask::Delete { op, account, calendar, id } => {
+            CalendarTask::Delete { op, account, calendar, id, writing } => {
                 let result = match completed {
                     Ok((_, CalendarJob::Delete(result))) => result,
-                    Err(_) => Err(Error::Uncertain),
+                    Err(_) if writing => Err(Error::Uncertain),
+                    Err(_) => Err(Error::Network("calendar event lookup failed")),
                     _ => unreachable!("delete task returned a window"),
                 };
                 self.finish_delete(op, &account, &calendar, &id, result);

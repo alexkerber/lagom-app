@@ -656,7 +656,7 @@ impl MainWindow {
                     self.event_created(op, error, window, cx);
                     read = true;
                 }
-                Event::CalendarDeletion { op, result } => {
+                Event::EventDeleted { op, result } => {
                     self.event_deleted(op, result, cx);
                 }
                 Event::TasksSync(account, state) => {
@@ -2641,21 +2641,23 @@ mod tests {
         let preview = |cx: &mut VisualTestContext, op, title: &str, etag: &str| {
             let mut event = entry("primary", &account).event;
             event.title = title.into();
-            let snapshot = lagom_core::google::EventSnapshot { event, etag: etag.into(), description: None, attendees: vec![] };
+            event.guests.push(lagom_core::calendar::Guest { email: "host@example.test".into(), name: None, reply: "accepted".into(), organizer: true });
+            let result = DeleteResult::Confirm { event: Box::new(event), etag: etag.into() };
             view.update_in(cx, |v, window, cx| {
-                v.on_events(vec![Event::CalendarDeletion { op, result: DeleteResult::Confirm(Box::new(snapshot)) }], window, cx);
+                v.on_events(vec![Event::EventDeleted { op, result }], window, cx);
                 assert_eq!(v.displayed_event().unwrap().event.title, title);
             });
             cx.run_until_parked();
         };
         click(cx, "Delete event");
         preview(cx, command(None), "Moved standup", r#""v1""#);
+        assert!(cx.debug_bounds("Remove this event from your calendar? The organizer keeps it.").is_some());
         click(cx, "Cancel");
         click(cx, "Delete event");
         let failed = command(None);
         view.update_in(cx, |v, window, cx| {
-            v.on_events(vec![Event::CalendarDeletion { op: failed, result: DeleteResult::Failed("Calendar unavailable".into()) }], window, cx);
-            assert_eq!(v.toast.as_ref().unwrap().0, "Calendar unavailable");
+            v.on_events(vec![Event::EventDeleted { op: failed, result: DeleteResult::Failed("Calendar unavailable".into()) }], window, cx);
+            assert_eq!(v.toast.as_ref().unwrap().0, "Could not delete event: Calendar unavailable");
         });
         cx.run_until_parked();
         click(cx, "Delete event");
@@ -2663,6 +2665,7 @@ mod tests {
         click(cx, "Delete");
         let first = command(Some(r#""v1""#));
         preview(cx, first, "Changed again", r#""v2""#);
+        assert!(cx.debug_bounds("The event changed. Review it before deleting.").is_some());
         click(cx, "Delete");
         let retry = command(Some(r#""v2""#));
         assert_ne!(retry, first);
@@ -2670,16 +2673,28 @@ mod tests {
         view.update_in(cx, |v, window, cx| {
             v.show_event(entry("holidays", &account));
             v.show_event(entry("primary", &account));
-            v.on_events(vec![Event::CalendarDeletion { op: first, result: DeleteResult::Deleted }], window, cx);
+            v.on_events(vec![Event::EventDeleted { op: first, result: DeleteResult::Deleted }], window, cx);
             assert_eq!(v.displayed_event().unwrap().event.title, "Changed again", "reselection and a late completion must keep the pending revision");
         });
         cx.run_until_parked();
         assert!(cx.debug_bounds("event-deleting").is_some(), "reselecting the event keeps its delete pending");
         view.update_in(cx, |v, window, cx| {
             v.show_event(entry("holidays", &account));
-            v.on_events(vec![Event::CalendarDeletion { op: retry, result: DeleteResult::Deleted }], window, cx);
-            assert_eq!(v.week.detail.as_ref().unwrap().calendar_id, "holidays", "finishing the delete must leave the other event open");
-            assert_eq!(v.toast.as_ref().unwrap().0, "Event deleted");
+            let event = Box::new(entry("primary", &account).event);
+            v.on_events(vec![Event::EventDeleted { op: retry, result: DeleteResult::Confirm { event, etag: "v3".into() } }], window, cx);
+            assert_eq!(v.week.detail.as_ref().unwrap().calendar_id, "holidays", "a conflict must leave the other event open");
+            assert_eq!(v.toast.as_ref().unwrap().0, "The event changed and was not deleted");
+            v.show_event(entry("primary", &account));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        click(cx, "Delete event");
+        let gone = command(None);
+        view.update_in(cx, |v, window, cx| {
+            v.show_event(entry("holidays", &account));
+            v.on_events(vec![Event::EventDeleted { op: gone, result: DeleteResult::Gone }], window, cx);
+            assert_eq!(v.week.detail.as_ref().unwrap().calendar_id, "holidays", "removing the first event must leave the other event open");
+            assert_eq!(v.toast.as_ref().unwrap().0, "Event is no longer on Google Calendar");
             v.show_event(entry("primary", &account));
             cx.notify();
         });

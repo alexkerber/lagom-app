@@ -89,7 +89,7 @@ impl MainWindow {
     }
 
     pub(super) fn can_delete_event(&self, entry: &AgendaEvent) -> bool {
-        !self.demo && self.live.as_ref().is_some_and(|live| {
+        self.demo || self.live.as_ref().is_some_and(|live| {
             live.accounts.iter().any(|a| a.id == entry.account && a.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google))
                 && live.store.account_scopes(&entry.account).is_ok_and(|scopes| lagom_core::oauth::calendar_writable(&scopes))
                 && live.store.calendars(&entry.account).is_ok_and(|all| all.iter().any(|c| c.remote_id == entry.calendar_id && c.writable))
@@ -97,8 +97,8 @@ impl MainWindow {
     }
 
     fn delete_event(&mut self, confirm: Option<u64>, cx: &mut Context<Self>) {
-        let (Some(entry), Some(live)) = (&self.week.detail, &self.live) else { return };
-        let op = live.event_op();
+        let Some(entry) = &self.week.detail else { return };
+        let op = self.live.as_ref().map_or(0, |live| live.event_op());
         let pending = self.week.deletions.iter_mut().find(|d| same_event(&d.entry, entry));
         let etag = match (confirm, pending) {
             (Some(expected), Some(d)) if expected == d.op => {
@@ -114,8 +114,22 @@ impl MainWindow {
             }
             _ => return,
         };
+        if self.demo {
+            if etag.is_some() {
+                self.week.demo_deleted.insert(entry.event.remote_id.clone());
+                self.event_deleted(op, DeleteResult::Deleted, cx);
+                self.reload_week(cx);
+                self.reload_agenda(cx);
+            } else {
+                self.event_deleted(op, DeleteResult::Confirm { event: Box::new(entry.event.clone()), etag: String::new() }, cx);
+            }
+            return;
+        }
         let cmd = Cmd::DeleteEvent { op, account: entry.account.clone(), calendar: entry.calendar_id.clone(), id: entry.event.remote_id.clone(), etag };
-        if !live.bridge.send(cmd) { self.worker_gone(cx); }
+        if !self.live.as_ref().is_some_and(|live| live.bridge.send(cmd)) {
+            self.week.deletions.retain(|d| d.op != op);
+            self.worker_gone(cx);
+        }
         cx.notify();
     }
 
@@ -124,18 +138,21 @@ impl MainWindow {
         let mut pending = self.week.deletions.remove(index);
         let selected = self.event_selected(&pending.entry);
         match result {
-            DeleteResult::Confirm(snapshot) => {
+            DeleteResult::Confirm { event, etag } => {
+                let changed = matches!(pending.phase, DeletePhase::Deleting);
                 if selected {
-                    let changed = matches!(pending.phase, DeletePhase::Deleting);
-                    pending.entry.event = snapshot.event;
-                    pending.phase = DeletePhase::Confirm { etag: snapshot.etag, changed };
+                    pending.entry.event = *event;
+                    pending.phase = DeletePhase::Confirm { etag, changed };
                     self.week.deletions.push(pending);
+                } else if changed {
+                    self.notify("The event changed and was not deleted", cx);
                 }
             }
-            DeleteResult::Failed(reason) => self.notify(reason, cx),
+            DeleteResult::Failed(reason) if reason == crate::sync::DELETE_UNCONFIRMED => self.notify(reason, cx),
+            DeleteResult::Failed(reason) => self.notify(format!("Could not delete event: {reason}"), cx),
             DeleteResult::Deleted | DeleteResult::Gone => {
                 if selected { self.week.detail = None; }
-                self.notify(if matches!(result, DeleteResult::Gone) { "Event is no longer on Google Calendar." } else { "Event deleted" }, cx);
+                self.notify(if matches!(result, DeleteResult::Gone) { "Event is no longer on Google Calendar" } else { "Event deleted" }, cx);
             }
         }
         cx.notify();
@@ -144,7 +161,6 @@ impl MainWindow {
     pub(in super::super) fn delete_worker_gone(&mut self) -> bool {
         let unconfirmed = self.week.deletions.iter().any(|d| matches!(d.phase, DeletePhase::Deleting));
         self.week.deletions.clear();
-        self.week.delete_offered = false;
         unconfirmed
     }
 
@@ -154,14 +170,27 @@ impl MainWindow {
         cx.notify();
     }
 
+    fn event_account_email(&self, entry: &AgendaEvent) -> Option<String> {
+        match &self.live {
+            Some(live) => live.accounts.iter().find(|a| a.id == entry.account).map(|a| a.email.clone()),
+            None => mail::demo_accounts().first().map(|a| a.email.clone()),
+        }
+    }
+
     /// Every guest of the event except the address of the account it belongs to.
     fn guest_recipients(&self, entry: &AgendaEvent) -> Vec<String> {
-        let own = match &self.live {
-            Some(live) => live.accounts.iter().find(|a| a.id == entry.account).map(|a| a.email.clone()),
-            // The demo writes from its first account, as a new message does.
-            None => mail::demo_accounts().first().map(|a| a.email.clone()),
-        };
-        lagom_core::calendar::guest_recipients(&entry.event.guests, own.as_deref())
+        lagom_core::calendar::guest_recipients(&entry.event.guests, self.event_account_email(entry).as_deref())
+    }
+
+    fn delete_question(&self, entry: &AgendaEvent) -> &'static str {
+        if self.demo { return "Delete this demo event?"; }
+        if entry.event.guests.is_empty() { return "Delete this event from Google Calendar?"; }
+        let own = self.event_account_email(entry);
+        if entry.event.guests.iter().any(|g| g.organizer && !g.email.eq_ignore_ascii_case(&entry.calendar_id)
+            && own.as_ref().is_some_and(|email| !g.email.eq_ignore_ascii_case(email))) {
+            return "Remove this event from your calendar? The organizer keeps it.";
+        }
+        "Delete this event from Google Calendar? lagom will ask Google to notify guests."
     }
 
     pub(in super::super) fn displayed_event(&self) -> Option<&AgendaEvent> {
@@ -214,14 +243,16 @@ impl MainWindow {
                 Some(PendingDelete { phase: DeletePhase::Deleting, .. }) => div().debug_selector(|| "event-deleting".into()).child(mono("Deleting…", t.ink2)),
                 Some(PendingDelete { op, phase: DeletePhase::Confirm { changed, .. }, .. }) => {
                     let op = *op;
+                    let warning = "The event changed. Review it before deleting.";
+                    let question = self.delete_question(entry);
                     div().flex().flex_col().gap(px(8.))
-                        .when(*changed, |d| d.child("The event changed. Review it before deleting."))
-                        .child(div().text_color(t.ink2).child(if event.guests.is_empty() { "Delete this event from Google Calendar?" } else { "Delete this event from Google Calendar? Lagom will ask Google to notify guests." }))
+                        .when(*changed, |d| d.child(div().debug_selector(move || warning.into()).child(warning)))
+                        .child(div().debug_selector(move || question.into()).text_color(t.ink2).child(question))
                         .child(div().flex().gap(px(8.))
                             .child(button(&t, "Cancel", None).on_click(cx.listener(move |this, _, _, cx| { this.week.deletions.retain(|d| d.op != op); cx.notify(); })))
                             .child(button(&t, "Delete", Some(t.danger)).on_click(cx.listener(move |this, _, _, cx| this.delete_event(Some(op), cx)))))
                 }
-                None => div().flex().child(button(&t, "Delete event", None).border_1().border_color(t.line)
+                None => div().flex().child(button(&t, "Delete event", None).text_color(t.danger).border_1().border_color(t.line)
                     .on_click(cx.listener(|this, _, _, cx| this.delete_event(None, cx)))),
             })))
     }

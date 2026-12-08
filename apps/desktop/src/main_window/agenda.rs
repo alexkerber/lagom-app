@@ -9,6 +9,7 @@ impl MainWindow {
                 let day = chrono::Local::now().date_naive();
                 self.today.events = demo_events(day);
                 self.today.events.extend(self.demo_created_on(day));
+                self.today.events.retain(|e| !self.week.demo_deleted.contains(&e.event.remote_id));
             }
             return;
         };

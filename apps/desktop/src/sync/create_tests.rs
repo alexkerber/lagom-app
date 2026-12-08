@@ -140,7 +140,7 @@ async fn deleted_or_missing_event_cannot_be_restored_by_a_late_meet_lookup() {
 
         worker.finish_delete(2, &account, "primary", "standup", if gone { Err(Error::NotFound) } else { Ok(None) });
         let result = std::iter::from_fn(|| events.try_recv().ok()).find_map(|e| match e {
-            Event::CalendarDeletion { op: 2, result } => Some(result), _ => None,
+            Event::EventDeleted { op: 2, result } => Some(result), _ => None,
         }).unwrap();
         assert!(matches!((gone, result), (true, DeleteResult::Gone) | (false, DeleteResult::Deleted)));
         worker.event_created(late);
@@ -152,11 +152,72 @@ async fn deleted_or_missing_event_cannot_be_restored_by_a_late_meet_lookup() {
 }
 
 #[tokio::test]
+async fn delete_job_replaces_a_stale_window_and_reports_once() {
+    let (mut worker, account, mut events, path) = fixture();
+    let event = draft().event("standup".into()).unwrap();
+    let calendar = worker.store.calendars(&account.id).unwrap().remove(0);
+    worker.store.insert_calendar_event(&account.id, "primary", &event).unwrap();
+    worker.start_calendar(account.clone(), 0, i64::MAX, std::future::ready(Ok(vec![(calendar, vec![event])])));
+    let stale = worker.calendars.join_next_with_id().await.unwrap();
+
+    worker.start_delete(7, account, "primary".into(), "standup".into(), true, std::future::ready(Ok(None)));
+    let deleted = worker.calendars.join_next_with_id().await.unwrap();
+    worker.calendar_finished(deleted);
+    worker.calendar_finished(stale);
+    assert!(worker.store.today_events("2026-11-09", 0, i64::MAX).unwrap().is_empty());
+    assert_eq!(worker.calendar_tasks.len(), 1, "the cancelled window has a replacement");
+    let mut replies = std::iter::from_fn(|| events.try_recv().ok()).filter_map(|e| match e {
+        Event::EventDeleted { op, result } => Some((op, result)), _ => None,
+    });
+    assert!(matches!(replies.next(), Some((7, DeleteResult::Deleted))));
+    assert!(replies.next().is_none());
+    drop(worker);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
+async fn delete_job_conflict_reads_the_changed_event_for_confirmation() {
+    let (mut worker, account, mut events, path) = fixture();
+    let event = draft().event("changed".into()).unwrap();
+    let snapshot = EventSnapshot { event: event.clone(), etag: "new".into(), attendees: vec![], description: None };
+    worker.start_delete(8, account, "primary".into(), "changed".into(), true,
+        delete_or_read(Some(std::future::ready(Err(Error::Conflict))), std::future::ready(Ok(snapshot))));
+    let reply = worker.calendars.join_next_with_id().await.unwrap();
+    worker.calendar_finished(reply);
+    assert!(matches!(events.try_recv().unwrap(), Event::EventDeleted { op: 8, result: DeleteResult::Confirm { event: shown, etag } }
+        if *shown == event && etag == "new"));
+    drop(worker);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
+async fn delete_precheck_preserves_read_access_and_completion_preserves_remote_success() {
+    let (mut worker, account, mut events, path) = fixture();
+    let scopes = "https://mail.google.com/ https://www.googleapis.com/auth/calendar.readonly";
+    worker.store.set_account_scopes(&account.id, scopes).unwrap();
+    worker.quick(Cmd::DeleteEvent { op: 1, account: account.id.clone(), calendar: "primary".into(), id: "standup".into(), etag: None }).await;
+    assert!(matches!(events.try_recv().unwrap(), Event::EventDeleted { op: 1, result: DeleteResult::Failed(_) }));
+    assert_eq!(worker.store.account_scopes(&account.id).unwrap(), scopes);
+    worker.start_delete(2, account.clone(), "primary".into(), "standup".into(), false, async { panic!("read failed") });
+    let reply = worker.calendars.join_next_with_id().await.unwrap();
+    worker.calendar_finished(reply);
+    assert!(matches!(events.try_recv().unwrap(), Event::EventDeleted { op: 2, result: DeleteResult::Failed(reason) }
+        if reason != DELETE_UNCONFIRMED));
+    worker.start_delete(3, account.clone(), "primary".into(), "standup".into(), true, std::future::ready(Ok(None)));
+    worker.store.delete_account(&account.id).unwrap();
+    let reply = worker.calendars.join_next_with_id().await.unwrap();
+    worker.calendar_finished(reply);
+    assert!(matches!(events.try_recv().unwrap(), Event::EventDeleted { op: 3, result: DeleteResult::Deleted }));
+    drop(worker);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
 async fn unconfirmed_delete_keeps_the_row_and_scope_refusal_recovers_calendar_consent() {
     let (mut worker, account, mut events, path) = fixture();
     worker.store.insert_calendar_event(&account.id, "primary", &draft().event("standup".into()).unwrap()).unwrap();
     worker.finish_delete(1, &account, "primary", "standup", Err(Error::Uncertain));
-    assert!(matches!(events.try_recv().unwrap(), Event::CalendarDeletion { op: 1, result: DeleteResult::Failed(reason) }
+    assert!(matches!(events.try_recv().unwrap(), Event::EventDeleted { op: 1, result: DeleteResult::Failed(reason) }
         if reason == "Deletion unconfirmed. Check your calendar before retrying."));
     assert_eq!(worker.store.today_events("2026-11-09", 0, i64::MAX).unwrap().len(), 1);
     worker.finish_delete(2, &account, "primary", "standup", Err(Error::CalendarConsent));
