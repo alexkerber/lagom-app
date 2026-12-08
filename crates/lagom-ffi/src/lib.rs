@@ -234,7 +234,8 @@ struct Stores { path: std::path::PathBuf, local: Mutex<Store>,
 
 impl LagomCore {
     async fn install_sign_in(&self, signed: lagom_core::oauth::SignedIn, grant: Option<String>) -> Result<SignInResult> {
-        let calendar_grant = grant.is_some();
+        let calendar_grant = signed.account.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google)
+            && (lagom_core::oauth::calendar_allowed(&signed.scopes) || lagom_core::oauth::tasks_allowed(&signed.scopes));
         let account = if let Some(target) = grant {
             self.run_stores(move |stores| {
                 let _removal = stores.removal.write().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -362,35 +363,37 @@ async fn add(store: &Store, account: Account, password: Zeroizing<String>) -> la
     let _ = session.logout().await;
     Ok(account.into())
 }
-/// Sent after an account's Inbox is committed and the folder lock has been released.
+/// Partial rows can be read on the local connection. Folder mutations wait for the final update.
 #[uniffi::export(callback_interface)]
-pub trait InboxProgress: Send + Sync {
-    fn inbox_synced(&self);
+pub trait SyncProgress: Send + Sync {
+    fn inbox_synced(&self, complete: bool);
+    fn planner_failed(&self, reason: String);
 }
-/// Runs on a blocking thread under `Stores::sync` and takes `network` for one step at a time.
-fn sync_account(stores: &Stores, a: &Account, progress: Option<&dyn InboxProgress>) -> lagom_core::Result<()> {
+
+fn send_outbox(stores: &Stores, a: &Account) -> lagom_core::Result<()> {
+    let mut store = stores.folder_lock();
+    let due = store.due_outbox(&a.id, milliseconds())?;
+    if due.is_empty() { return Ok(()); }
     let password = a.password()?;
-    let mut error = None;
-    {
-        let store = &mut *stores.folder_lock();
-        let outbox = (|| -> lagom_core::Result<()> {
-            for id in store.due_outbox(&a.id, milliseconds())? {
-                if store.claim_send(&id, milliseconds())? {
-                    let pending = match store.pending(&id) {
-                        Ok(pending) => pending,
-                        Err(e) => {
-                            store.send_failed(&id, &e, milliseconds())?;
-                            return Err(e);
-                        }
-                    };
-                    // The Sent copy syncs the Sent folder.
-                    if let Err(e) = network(smtp::send_queued(a, &password, &pending, store)) { error = Some(e); }
+    let mut sent = Ok(());
+    for id in due {
+        if store.claim_send(&id, milliseconds())? {
+            let pending = match store.pending(&id) {
+                Ok(pending) => pending,
+                Err(e) => {
+                    store.send_failed(&id, &e, milliseconds())?;
+                    return Err(e);
                 }
-            }
-            Ok(())
-        })();
-        outbox?;
+            };
+            // The Sent copy syncs the Sent folder under this lock.
+            if let Err(e) = network(smtp::send_queued(a, &password, &pending, &mut store)) { sent = Err(e); }
+        }
     }
+    sent
+}
+
+fn sync_folders(stores: &Stores, a: &Account, progress: Option<&dyn SyncProgress>) -> lagom_core::Result<()> {
+    let password = a.password()?;
     let mut session = network(ImapSync::login(a, &password))?;
     let mut folders = network(session.list_folders(&stores.folder_lock()))?;
     folders.sort_by_key(|f| f.role != FolderRole::Inbox);
@@ -400,11 +403,13 @@ fn sync_account(stores: &Stores, a: &Account, progress: Option<&dyn InboxProgres
         let mut store = stores.folder_lock();
         let result = network(async {
             if session.is_none() { session = Some(ImapSync::login(a, &password).await?); }
-            session.as_mut().unwrap().sync_folder(&mut store, folder.id, DEFAULT_LIMIT).await
+            session.as_mut().unwrap().sync_folder_with_progress(&mut store, folder.id, DEFAULT_LIMIT, || {
+                if let Some(progress) = progress { progress.inbox_synced(false); }
+            }).await
         });
         drop(store);
-        if folder.role == FolderRole::Inbox && result.is_ok() {
-            if let Some(progress) = progress { progress.inbox_synced(); }
+        if folder.role == FolderRole::Inbox {
+            if let Some(progress) = progress { progress.inbox_synced(true); }
         }
         if let Err(e) = result {
             // A failed session may hold a half-read response; reconnect for the next folder.
@@ -414,16 +419,28 @@ fn sync_account(stores: &Stores, a: &Account, progress: Option<&dyn InboxProgres
         }
     }
     if let Some(session) = session { let _ = network(session.logout()); }
-    if let Some(error) = first { return Err(error); }
-    match error { Some(error) => Err(error), None => Ok(()) }
+    first.map_or(Ok(()), Err)
 }
-/// Mail, then Calendar and Google Tasks, which run even when mail failed.
-fn sync_with_google(stores: &Stores, a: &Account, progress: Option<&dyn InboxProgress>) -> lagom_core::Result<()> {
-    let mail = sync_account(stores, a, progress);
-    if a.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google) {
-        let _ = sync_google(stores, &a.id);
+
+/// Runs on a blocking thread under `Stores::sync`; each mail step takes its own folder lock.
+/// The planner closure refreshes granted services or skips them for a mail-only pass.
+fn sync_account(stores: &Stores, a: &Account, progress: Option<&dyn SyncProgress>,
+    planner: impl FnOnce() -> lagom_core::Result<()>) -> lagom_core::Result<()> {
+    let sent = send_outbox(stores, a);
+    if let (Err(e), Some(progress)) = (planner(), progress) {
+        // Mobile presents its typed NotFound error with this wording after sign-in.
+        let reason = match e { lagom_core::Error::NotFound => "It is no longer here.".into(), e => e.to_string() };
+        progress.planner_failed(format!("Google Calendar and Tasks for {}: {reason}", a.email));
     }
-    mail
+    sync_folders(stores, a, progress).and(sent)
+}
+
+/// Send queued mail first, then refresh the planner before the potentially long IMAP backfill.
+fn sync_with_google(stores: &Stores, a: &Account, progress: Option<&dyn SyncProgress>) -> lagom_core::Result<()> {
+    sync_account(stores, a, progress, || {
+        if a.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google) { sync_google(stores, &a.id) }
+        else { Ok(()) }
+    })
 }
 /// Both granted services get a turn, even if the first fetch fails; either failure is reported.
 fn sync_google(stores: &Stores, id: &str) -> lagom_core::Result<()> {
@@ -564,6 +581,13 @@ impl LagomCore {
     pub async fn sync(&self, account_id: String) -> Result<()> {
         self.run_sync(move |stores| { let a = account(&stores.folder_lock(), &account_id)?; sync_with_google(stores, &a, None) }).await
     }
+    /// Mail for a newly authorized account whose planner is already refreshing independently.
+    pub async fn sync_mail_with_progress(&self, account_id: String, progress: Box<dyn SyncProgress>) -> Result<()> {
+        self.run_sync(move |stores| {
+            let a = account(&stores.folder_lock(), &account_id)?;
+            sync_account(stores, &a, Some(progress.as_ref()), || Ok(()))
+        }).await
+    }
     /// Calendar and Google Tasks for one account. It waits for no mail sync: its own lock serializes it.
     pub async fn sync_google(&self, account_id: String) -> Result<()> {
         self.run_stores(move |stores| {
@@ -574,7 +598,7 @@ impl LagomCore {
     pub async fn sync_all(&self) -> Result<()> {
         self.sync_all_with_progress(None).await
     }
-    pub async fn sync_all_with_progress(&self, progress: Option<Box<dyn InboxProgress>>) -> Result<()> {
+    pub async fn sync_all_with_progress(&self, progress: Option<Box<dyn SyncProgress>>) -> Result<()> {
         self.run_sync(move |stores| {
             let mut first_error = None;
             let accounts = stores.folder_lock().accounts()?;

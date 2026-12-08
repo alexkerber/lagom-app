@@ -243,14 +243,14 @@ class MainActivity : ComponentActivity() {
             enableEdgeToEdge(bars, bars)
         } ?: enableEdgeToEdge()
         setContent {
+            val planner: PlannerModel = viewModel()
             val model: MailModel = viewModel(factory = object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T = MailModel(open = {
                     withContext(Dispatchers.IO) { launch.demo?.let(app::demoCore) ?: app.core }
                 }, attachmentDirectory = File(cacheDir, "attachments"), sendLater = { if (launch.demo == null) SendWorker.schedule(applicationContext) },
-                    demo = launch.demo != null, review = review) as T
+                    demo = launch.demo != null, review = review, onPlannerError = planner::reportSyncError) as T
             })
-            val planner: PlannerModel = viewModel()
             // Without Google sign-in, Calendar reads the device's calendars. The open core has the sign-in configuration.
             LaunchedEffect(model.core) {
                 if (model.core != null && planner.device == null && deviceCalendarOffered(signInAvailable(SignInProvider.GOOGLE), launch.demo)) {

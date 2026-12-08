@@ -39,15 +39,48 @@ final class MailModelTests: XCTestCase {
         let core = ComposeFixtureCore(noHandle: .init())
         model.core = core
         let inboxShown = expectation(description: "Inbox rows published during sync")
+        let inboxReleased = expectation(description: "Inbox checkpoint published during sync")
         defer { core.afterInbox = nil }
-        core.afterInbox = {
-            await self.fulfillment(of: [inboxShown], timeout: 5)
+        core.afterInbox = { complete in
+            await self.fulfillment(of: [complete ? inboxReleased : inboxShown], timeout: 5)
             XCTAssertTrue(model.syncing)
+            XCTAssertFalse(model.working)
+            XCTAssertEqual(model.folderActionsBusy, !complete)
             XCTAssertEqual(model.rows.map(\.id), [1])
+            if !complete { core.onDraftList = { inboxReleased.fulfill() } }
         }
         // reload reads drafts after it publishes the mailbox rows.
         core.onDraftList = { inboxShown.fulfill() }
         await model.sync()
+    }
+
+    @MainActor func testSignInAlwaysShowsPlannerFailureAndFollowUpSyncSkipsTheDuplicate() async {
+        let mail = MailModel()
+        let core = PlannerFixtureCore(noHandle: .init())
+        core.rejectGoogleSync = true
+        mail.core = core
+        // Keep the mail pass queued so the test controls when the follow-up callback arrives.
+        mail.syncing = true
+        let planner = PlannerModel()
+        let account = MailAccount(id: "one", email: "one@example.test", displayName: "One")
+        let reason = "Google Calendar and Tasks for one@example.test: It is no longer here."
+        let result = SignInResult(account: account, calendarGrant: true)
+        await planner.syncAfterSignIn(result, mail: mail)
+        XCTAssertEqual(planner.error, reason)
+        planner.error = nil
+
+        let delivered = expectation(description: "Follow-up planner callback")
+        mail.onPlannerError = { message in
+            planner.reportSyncError(message)
+            delivered.fulfill()
+        }
+        mail.plannerFailed(reason: reason)
+        await fulfillment(of: [delivered], timeout: 5)
+        XCTAssertNil(planner.error)
+        XCTAssertNil(mail.error)
+
+        await planner.syncAfterSignIn(result, mail: mail)
+        XCTAssertEqual(planner.error, reason)
     }
 
     func testNotificationContentGroupsAccountsAndTargetsNewestMail() {
@@ -216,12 +249,14 @@ final class MailModelTests: XCTestCase {
 
     var queued: LocalDraft?
     var rejectSync = false
-    var afterInbox: (() async -> Void)?
+    var afterInbox: ((Bool) async -> Void)?
     var onDraftList: (() -> Void)?
-    override func syncAllWithProgress(progress: InboxProgress?) async throws {
+    override func syncAllWithProgress(progress: SyncProgress?) async throws {
         if rejectSync { throw MailError.Failed(reason: "Fixture sync refused") }
-        progress?.inboxSynced()
-        await afterInbox?()
+        for complete in [false, true] {
+            progress?.inboxSynced(complete: complete)
+            await afterInbox?(complete)
+        }
     }
     override func undoSend(id: String) async throws -> Bool {
         guard let queued, queued.id == id else { return false }

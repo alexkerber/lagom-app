@@ -90,6 +90,12 @@ internal class PlannerModel : ViewModel() {
     var rangeStart by mutableStateOf(monday(LocalDate.now())); private set
     var week by mutableStateOf<List<AgendaItem>>(emptyList()); private set
     var error by mutableStateOf<String?>(null)
+    private val reportedSyncErrors = mutableSetOf<String>()
+
+    fun reportSyncError(reason: String) {
+        if (reportedSyncErrors.add(reason)) error = reason
+    }
+
     /** Calendars New event can write to; empty hides New event. A demo store gets the Mac's demo calendar. */
     var eventCalendars by mutableStateOf<List<EventCalendar>>(emptyList()); private set
     /** A demo store: New event goes into its fixture calendar, never to Google. */
@@ -133,9 +139,15 @@ internal class PlannerModel : ViewModel() {
         catch (e: Exception) { error = e.mailMessage() }
     }
 
-    suspend fun refreshGrant(core: LagomCoreInterface, account: String) {
+    suspend fun refreshGrant(core: LagomCoreInterface, account: MailAccount) {
         this.core = core
-        guard { core.syncGoogle(account) }
+        try { core.syncGoogle(account.id) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            val reason = "Google Calendar and Tasks for ${account.email}: ${e.mailMessage()}"
+            reportedSyncErrors.add(reason)
+            error = reason
+        }
         reload()
     }
 

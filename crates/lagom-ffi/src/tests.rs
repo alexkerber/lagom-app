@@ -207,9 +207,10 @@ async fn imap_fixture_sync_and_rejected_flags_preserve_confirmed_state() {
 
 #[tokio::test]
 async fn folder_failure_keeps_inbox_first_and_reconnects_for_remaining_folders() {
-    struct Progress(tokio::sync::mpsc::UnboundedSender<()>);
-    impl InboxProgress for Progress {
-        fn inbox_synced(&self) { self.0.send(()).unwrap(); }
+    struct Progress(tokio::sync::mpsc::UnboundedSender<bool>);
+    impl SyncProgress for Progress {
+        fn inbox_synced(&self, complete: bool) { self.0.send(complete).unwrap(); }
+        fn planner_failed(&self, reason: String) { panic!("unexpected planner error: {reason}"); }
     }
     for all in [false, true] {
         // Each independent fixture gets a protocol budget after its SQLite migrations.
@@ -217,7 +218,7 @@ async fn folder_failure_keeps_inbox_first_and_reconnects_for_remaining_folders()
         tokio::time::timeout(HANG, async {
             let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
             let a = fixture_account(&core.stores.local.lock().unwrap(), "fixture@example.test", listener.local_addr().unwrap().port());
-            let (ready, mut progress) = tokio::sync::mpsc::unbounded_channel();
+            let (ready, mut progress) = tokio::sync::mpsc::unbounded_channel::<bool>();
             let reader = core.clone();
             let server = tokio::spawn(async move {
                 let mut selected = Vec::new();
@@ -239,7 +240,7 @@ async fn folder_failure_keeps_inbox_first_and_reconnects_for_remaining_folders()
                             selected.push((connection, name.to_owned()));
                             if name == "\"Archive\"" {
                                 if all {
-                                    progress.try_recv().expect("Inbox progress before Archive");
+                                    assert!(progress.try_recv().expect("Inbox unlocked before Archive"));
                                     assert_eq!(reader.inbox(10, 0).await.unwrap().len(), 1);
                                 }
                                 failed = true;
@@ -252,7 +253,13 @@ async fn folder_failure_keeps_inbox_first_and_reconnects_for_remaining_folders()
                             let header = "From: sender@example.test\r\nSubject: Fixture\r\nMessage-ID: <fixture@example.test>\r\nContent-Type: text/plain\r\n\r\n";
                             format!("* 1 FETCH (UID 1 FLAGS () RFC822.SIZE 200 BODYSTRUCTURE (\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 4 1) BODY[HEADER]<0> {{{}}}\r\n{header})\r\n", header.len())
                         } else if cmd == "UID FETCH 1 (UID BODY.PEEK[TEXT])" { "* 1 FETCH (UID 1 BODY[TEXT] {4}\r\nbody)\r\n".into() }
-                        else if cmd == "UID FETCH 1 (UID FLAGS)" { "* 1 FETCH (UID 1 FLAGS ())\r\n".into() }
+                        else if cmd == "UID FETCH 1 (UID FLAGS)" {
+                            if all && selected.last().is_some_and(|(_, name)| name == "\"INBOX\"") {
+                                assert!(!progress.try_recv().expect("first committed Inbox row before flag reconciliation"));
+                                assert_eq!(reader.inbox(10, 0).await.unwrap().len(), 1);
+                            }
+                            "* 1 FETCH (UID 1 FLAGS ())\r\n".into()
+                        }
                         else if cmd == "LOGOUT" { "* BYE bye\r\n".into() }
                         else { panic!("unexpected command {cmd}"); };
                         socket.get_mut().write_all(format!("{data}{tag} OK done\r\n").as_bytes()).await.unwrap();
@@ -1362,6 +1369,41 @@ fn slow_folder_server(listener: tokio::net::TcpListener, slow: Arc<SlowFolder>) 
 }
 
 #[tokio::test]
+async fn outbox_precedes_planner_and_planner_failure_does_not_fail_mail() {
+    struct Progress(Mutex<Vec<String>>);
+    impl SyncProgress for Progress {
+        fn inbox_synced(&self, _: bool) {}
+        fn planner_failed(&self, reason: String) { self.0.lock().unwrap().push(reason); }
+    }
+    let (dir, core) = fixture();
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let s = core.stores.local.lock().unwrap();
+    let a = fixture_account(&s, "order@example.test", listener.local_addr().unwrap().port());
+    let id = s.enqueue(&a, &Outgoing { to: vec!["reader@example.test".into()], text: "queued".into(), ..Default::default() }, 0).unwrap();
+    drop(s);
+    // Resume a queued message whose SMTP submission and Sent copy already succeeded.
+    rusqlite::Connection::open(dir.path().join("lagom.sqlite3")).unwrap()
+        .execute("UPDATE outbox SET submitted=1,copied=1 WHERE id=?1", [&id]).unwrap();
+    let slow = Arc::new(SlowFolder { moved: true.into(), ..Default::default() });
+    slow_folder_server(listener, slow.clone());
+    let progress = Progress(Mutex::new(Vec::new()));
+    core.run_sync(move |stores| {
+        sync_account(stores, &a, Some(&progress), || {
+            assert!(matches!(stores.local.lock().unwrap().pending(&id), Err(lagom_core::Error::NotFound)));
+            assert_eq!(slow.searches.load(std::sync::atomic::Ordering::SeqCst), 0);
+            Err(lagom_core::Error::ReauthRequired)
+        })?;
+        assert!(slow.searches.load(std::sync::atomic::Ordering::SeqCst) > 0);
+        sync_account(stores, &a, Some(&progress), || Err(lagom_core::Error::NotFound))?;
+        assert_eq!(*progress.0.lock().unwrap(), [
+            "Google Calendar and Tasks for order@example.test: sign in again",
+            "Google Calendar and Tasks for order@example.test: It is no longer here.",
+        ]);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn user_actions_do_not_wait_for_a_slow_folder_sync() {
     use std::sync::atomic::Ordering::SeqCst;
     let (_dir, core) = fixture();
@@ -2016,6 +2058,22 @@ fn rotated_token_waits_for_credential_replacement() {
         done.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
     });
     assert_eq!(account.password().unwrap().as_str(), "fixture");
+}
+
+#[tokio::test]
+async fn new_google_sign_in_uses_the_returned_planner_scopes() {
+    for (scopes, granted) in [("https://mail.google.com/", false), (lagom_core::oauth::GOOGLE_TASKS_SCOPE, true),
+        ("https://www.googleapis.com/auth/calendar.readonly", true)] {
+        let (_dir, core) = fixture();
+        let server = ServerConfig { host: "imap.gmail.com".into(), port: 993, username: "grant@example.test".into(), security: Security::Tls };
+        let mut a = Account::new(server.username.clone(), server.clone(), server).unwrap();
+        a.auth = lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google);
+        a.provider_subject = Some("subject".into());
+        let signed = lagom_core::oauth::SignedIn { email: a.email.clone(), display_name: a.display_name.clone(),
+            account: a, scopes: scopes.into(), refresh_token: Zeroizing::new("new".into()),
+            access_token: Zeroizing::new("access".into()), expires_in: 3600 };
+        assert_eq!(core.install_sign_in(signed, None).await.unwrap().calendar_grant, granted);
+    }
 }
 
 #[tokio::test]

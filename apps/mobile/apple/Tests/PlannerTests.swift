@@ -193,6 +193,10 @@ final class PresentationTests: XCTestCase {
     var added: [(Int64, String, String?)] = []
     var counts = [MailCounts(account: "a", inbox: 3, later: 1), MailCounts(account: "b", inbox: 4, later: 0)]
 
+    var rejectGoogleSync = false
+    override func syncGoogle(accountId: String) async throws {
+        if rejectGoogleSync { throw MailError.NotFound }
+    }
     override func todoLists() async throws -> [TodoList] { lists }
     /// Holds the next `todos` call after its snapshot until `release()`, once.
     var holdNextTodos = false

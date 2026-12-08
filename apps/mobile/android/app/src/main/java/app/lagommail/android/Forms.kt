@@ -430,7 +430,7 @@ internal class AccountForm(val choosing: Boolean = false, val fromList: Boolean 
         OutlinedTextField(name, { name = it }, enabled = !saving, singleLine = true,
             label = { Text("Folder name") }, modifier = Modifier.fillMaxWidth())
     }, confirmButton = {
-        TextButton(enabled = !model.working, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+        TextButton(enabled = !model.folderActionsBusy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
             model.perform { model.createFolder(request, name) }
         }) { Text("Create") }
     }, dismissButton = {

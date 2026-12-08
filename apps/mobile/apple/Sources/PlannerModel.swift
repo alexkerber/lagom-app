@@ -42,6 +42,12 @@ final class PlannerModel {
     private(set) var deviceAccess: DeviceCalendarAccess?
     var counts: [MailCounts] = []
     var error: String?
+    @ObservationIgnored private var reportedSyncErrors = Set<String>()
+
+    func reportSyncError(_ reason: String) {
+        if reportedSyncErrors.insert(reason).inserted { error = reason }
+    }
+
     /// How far ahead Calendar lists cached events.
     static let agendaDays: UInt32 = 14
 
@@ -67,6 +73,22 @@ final class PlannerModel {
     }
     /// Lists are loaded and none has an open task: To-do shows its clear-day sentence.
     var allClear: Bool { !lists.isEmpty && lists.allSatisfy { todos[$0.id]?.contains { !$0.done } == false } }
+
+    func syncAfterSignIn(_ result: SignInResult?, mail: MailModel) async {
+        guard let result, result.calendarGrant, let core = mail.core else {
+            Task { await mail.sync() }
+            return
+        }
+        self.core = core
+        Task { await mail.sync(mailOnlyFor: result.account.id) }
+        do { try await core.syncGoogle(accountId: result.account.id) }
+        catch {
+            let reason = "Google Calendar and Tasks for \(result.account.email): \(error.localizedDescription)"
+            reportedSyncErrors.insert(reason)
+            self.error = reason
+        }
+        await reload()
+    }
 
     func reload() async {
         await reloadMail()

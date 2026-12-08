@@ -167,7 +167,7 @@ internal fun Mailbox.label(): String = when (this) {
                     }
                     owners.forEach { account ->
                         DropdownMenuItem(text = { Text(if (owners.size > 1) "New folder in ${account.displayName}" else "New folder") },
-                            enabled = !model.working, onClick = { menu = false; model.newFolder = NewFolder(account.id) })
+                            enabled = !model.folderActionsBusy, onClick = { menu = false; model.newFolder = NewFolder(account.id) })
                     }
                     HorizontalDivider()
                     DropdownMenuItem(text = { Text("All accounts") }, onClick = {
@@ -243,7 +243,7 @@ internal fun Mailbox.label(): String = when (this) {
             containerColor = MaterialTheme.colorScheme.onSurface, contentColor = ink, action = {
                 val colors = ButtonDefaults.textButtonColors(contentColor = ink)
                 val sent = model.undoSendId != null
-                if (undo) TextButton(enabled = if (sent) !model.sending else !model.working, colors = colors,
+                if (undo) TextButton(enabled = if (sent) !model.sending else !model.folderActionsBusy, colors = colors,
                     onClick = { model.perform { if (sent) model.undoSend() else model.undoAction() } },
                     modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = if (sent) "Undo send" else "Undo" }) {
                     Text("Undo", fontWeight = FontWeight.SemiBold)
@@ -293,7 +293,8 @@ internal fun Mailbox.label(): String = when (this) {
                     }
                     items(groupRows, key = { it.id }) { row ->
                         Box(rowMotion(animate)) {
-                            MailListRow(row, model.working, model.mailbox != Mailbox.TRASH, model.moveTargets(row.account), accountMark(model, row.account),
+                            MailListRow(row, busy = model.folderActionsBusy, readEnabled = !model.working,
+                                canDelete = model.mailbox != Mailbox.TRASH, targets = model.moveTargets(row.account), mark = accountMark(model, row.account),
                                 selected = model.selectedId == row.id,
                                 onSelect = { model.perform { model.select(row.id) } },
                                 onAction = { model.perform { model.act(it, row.id) } },
@@ -369,9 +370,9 @@ internal fun Mailbox.label(): String = when (this) {
                     // In Trash the filter makes way for Empty Trash, as on desktop.
                     var confirm by remember { mutableStateOf(false) }
                     HouseButton(if (model.emptyingTrash) "Emptying…" else "Empty Trash", R.drawable.ic_empty_trash,
-                        enabled = model.rows.isNotEmpty() && !model.working) { confirm = true }
+                        enabled = model.rows.isNotEmpty() && !model.folderActionsBusy) { confirm = true }
                     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Delete all permanently?") },
-                        confirmButton = { TextButton(onClick = { confirm = false; model.perform { model.emptyTrash() } },
+                        confirmButton = { TextButton(enabled = !model.folderActionsBusy, onClick = { confirm = false; model.perform { model.emptyTrash() } },
                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete all") } },
                         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
                 } else if (!drafts) FilterControl(model.unreadOnly) { model.unreadOnly = it }
@@ -496,7 +497,7 @@ internal fun swipeStage(dx: Float, rowWidth: Float, reach: Float, canDelete: Boo
 }
 
 @OptIn(ExperimentalFoundationApi::class)
-@Composable private fun MailListRow(row: MailRow, busy: Boolean, canDelete: Boolean, targets: List<MailFolder>, mark: Color?, selected: Boolean, onSelect: () -> Unit,
+@Composable private fun MailListRow(row: MailRow, busy: Boolean, readEnabled: Boolean, canDelete: Boolean, targets: List<MailFolder>, mark: Color?, selected: Boolean, onSelect: () -> Unit,
     onAction: (MailAction) -> Unit, onRead: () -> Unit, onMove: (MailFolder) -> Unit, onNewFolder: () -> Unit,
     choosing: Boolean, chosen: Boolean, onChoose: () -> Unit) {
     // A long press starts a selection, the Material idiom; its bar holds Mark read or unread and Move.
@@ -603,12 +604,18 @@ internal fun swipeStage(dx: Float, rowWidth: Float, reach: Float, canDelete: Boo
             if (choosing) this.selected = chosen
             stateDescription = if (row.unread) "Unread" else "Read"
             // While choosing, the bar acts on the selection; a row's own actions would act beside it.
-            if (!choosing) customActions =listOf(CustomAccessibilityAction("Done") { if (!busy) onAction(MailAction.Done); !busy },
-                CustomAccessibilityAction("Later") { if (!busy) onAction(MailAction.Later); !busy }) +
-                (if (canDelete) listOf(CustomAccessibilityAction("Delete") { if (!busy) onAction(MailAction.Delete); !busy }) else emptyList()) +
-                CustomAccessibilityAction(readLabel) { if (!busy) onRead(); !busy } +
-                targets.map { folder -> CustomAccessibilityAction("Move to ${folder.path}") { if (!busy) onMove(folder); !busy } } +
-                CustomAccessibilityAction("Move to a new folder") { if (!busy) onNewFolder(); !busy }
+            if (!choosing) customActions = buildList {
+                if (!busy) {
+                    add(CustomAccessibilityAction("Done") { onAction(MailAction.Done); true })
+                    add(CustomAccessibilityAction("Later") { onAction(MailAction.Later); true })
+                    if (canDelete) add(CustomAccessibilityAction("Delete") { onAction(MailAction.Delete); true })
+                }
+                if (readEnabled) add(CustomAccessibilityAction(readLabel) { onRead(); true })
+                if (!busy) {
+                    for (folder in targets) add(CustomAccessibilityAction("Move to ${folder.path}") { onMove(folder); true })
+                    add(CustomAccessibilityAction("Move to a new folder") { onNewFolder(); true })
+                }
+            }
         }.fillMaxWidth().heightIn(min = RowHeight)
             // The open message keeps its row marked beside the reading pane, as on iPad and the Mac; while choosing, the chosen rows are.
             .background(if (if (choosing) chosen else selected) lagom.sel else lagom.bg).padding(start = 10.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)) {
@@ -748,11 +755,11 @@ private data class Reading(val id: Long, val messages: List<MailMessage>)
 @Composable private fun LaterButton(model: MailModel, act: (Long?) -> Unit) {
     Box {
         var choices by remember { mutableStateOf<List<LaterChoice>>(emptyList()) }
-        HouseButton("Later", R.drawable.ic_later, iconOnly = true, enabled = !model.working,
+        HouseButton("Later", R.drawable.ic_later, iconOnly = true, enabled = !model.folderActionsBusy,
             onLongClickLabel = "Choose a time", onLongClick = { choices = model.core?.laterChoices().orEmpty() }) { act(null) }
         DropdownMenu(expanded = choices.isNotEmpty(), onDismissRequest = { choices = emptyList() }) {
             choices.forEachIndexed { ix, choice ->
-                DropdownMenuItem(text = { Text(choice.label) }, onClick = {
+                DropdownMenuItem(text = { Text(choice.label) }, enabled = !model.folderActionsBusy, onClick = {
                     choices = emptyList()
                     // The time at the tap, as on iOS: an evening chosen after it began would be in the past.
                     act(model.core?.laterChoices()?.getOrNull(ix)?.untilUnix ?: choice.untilUnix)
@@ -783,25 +790,25 @@ private data class Reading(val id: Long, val messages: List<MailMessage>)
             DropdownMenu(expanded = open || moving, onDismissRequest = { open = false; moving = false }) {
                 if (moving) {
                     targets.forEach { folder ->
-                        DropdownMenuItem(text = { Text(folder.path) }, onClick = { moving = false; model.perform { model.moveChosen(folder) } })
+                        DropdownMenuItem(text = { Text(folder.path) }, enabled = !model.folderActionsBusy, onClick = { moving = false; model.perform { model.moveChosen(folder) } })
                     }
                     one?.let { row ->
-                        DropdownMenuItem(text = { Text("New folder…") }, enabled = !model.working, onClick = {
+                        DropdownMenuItem(text = { Text("New folder…") }, enabled = !model.folderActionsBusy, onClick = {
                             moving = false; model.endChoosing(); model.newFolder = NewFolder(row.account, row.id)
                         })
                     }
                 } else {
-                    @Composable fun item(label: String, @DrawableRes icon: Int, run: () -> Unit) =
-                        DropdownMenuItem(text = { Text(label) }, leadingIcon = { LagomIcon(icon) }, onClick = { open = false; run() })
-                    if (targets.isNotEmpty() || one != null) item("Move", R.drawable.ic_move) { moving = true }
-                    if (model.mailbox != Mailbox.TRASH) item("Delete", R.drawable.ic_trash) { model.perform { model.actChosen(MailAction.Delete) } }
+                    @Composable fun item(label: String, @DrawableRes icon: Int, enabled: Boolean = true, run: () -> Unit) =
+                        DropdownMenuItem(text = { Text(label) }, enabled = enabled, leadingIcon = { LagomIcon(icon) }, onClick = { open = false; run() })
+                    if (targets.isNotEmpty() || one != null) item("Move", R.drawable.ic_move, !model.folderActionsBusy) { moving = true }
+                    if (model.mailbox != Mailbox.TRASH) item("Delete", R.drawable.ic_trash, !model.folderActionsBusy) { model.perform { model.actChosen(MailAction.Delete) } }
                     item(if (unread) "Mark read" else "Mark unread", if (unread) R.drawable.ic_read else R.drawable.ic_unread) {
                         model.perform { model.setChosenRead() }
                     }
                 }
             }
         }
-        HouseButton("Done", R.drawable.ic_done, primary = true, enabled = !model.working) {
+        HouseButton("Done", R.drawable.ic_done, primary = true, enabled = !model.folderActionsBusy) {
             model.perform { model.actChosen(MailAction.Done) }
         }
     }
@@ -823,23 +830,23 @@ private data class Reading(val id: Long, val messages: List<MailMessage>)
             DropdownMenu(expanded = open || moving, onDismissRequest = { open = false; moving = false }) {
                 if (moving) {
                     targets.forEach { folder ->
-                        DropdownMenuItem(text = { Text(folder.path) }, onClick = {
+                        DropdownMenuItem(text = { Text(folder.path) }, enabled = !model.folderActionsBusy, onClick = {
                             moving = false
                             model.perform { model.move(id, folder, conversation = conversation) }
                         })
                     }
-                    DropdownMenuItem(text = { Text("New folder…") }, enabled = !model.working, onClick = {
+                    DropdownMenuItem(text = { Text("New folder…") }, enabled = !model.folderActionsBusy, onClick = {
                         moving = false
                         model.newFolder = NewFolder(account, id, conversation = conversation)
                     })
                 } else {
                     // The same five, in the same order, on every platform.
-                    @Composable fun item(label: String, @DrawableRes icon: Int, run: () -> Unit) =
-                        DropdownMenuItem(text = { Text(label) }, leadingIcon = { LagomIcon(icon) }, onClick = { open = false; run() })
+                    @Composable fun item(label: String, @DrawableRes icon: Int, enabled: Boolean = true, run: () -> Unit) =
+                        DropdownMenuItem(text = { Text(label) }, enabled = enabled, leadingIcon = { LagomIcon(icon) }, onClick = { open = false; run() })
                     item("Reply all", R.drawable.ic_reply_all) { model.perform { model.reply(id, ComposeKind.REPLY_ALL) } }
                     item("Forward", R.drawable.ic_forward) { model.perform { model.reply(id, ComposeKind.FORWARD) } }
-                    item("Move", R.drawable.ic_move) { moving = true }
-                    if (model.mailbox != Mailbox.TRASH) item("Delete", R.drawable.ic_trash) {
+                    item("Move", R.drawable.ic_move, !model.folderActionsBusy) { moving = true }
+                    if (model.mailbox != Mailbox.TRASH) item("Delete", R.drawable.ic_trash, !model.folderActionsBusy) {
                         model.perform { model.act(MailAction.Delete, id, conversation = conversation) }
                     }
                     item(if (unread) "Mark read" else "Mark unread", if (unread) R.drawable.ic_read else R.drawable.ic_unread) {
@@ -849,7 +856,7 @@ private data class Reading(val id: Long, val messages: List<MailMessage>)
             }
         }
         Spacer(Modifier.weight(1f))
-        HouseButton("Done", R.drawable.ic_done, primary = true, enabled = !model.working) {
+        HouseButton("Done", R.drawable.ic_done, primary = true, enabled = !model.folderActionsBusy) {
             model.perform { model.act(MailAction.Done, id, conversation = conversation) }
         }
     }

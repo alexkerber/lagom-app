@@ -167,6 +167,7 @@ struct OnboardingView: View {
 /// Choose your mail: Google and Microsoft sign in on their own pages; every other kind opens the address form.
 /// The intro's Choose step and the Add account sheet show the same list.
 struct ChooseMail: View {
+    @Environment(PlannerModel.self) private var planner
     let model: MailModel
     @Binding var connecting: Bool
     /// After a provider sign-in; the sheet closes here.
@@ -254,9 +255,9 @@ struct ChooseMail: View {
         error = nil
         defer { connecting = false }
         do {
-            guard try await model.signIn(provider, browser: browser, exchanging: { connecting = true }) else { return }
+            guard let result = try await model.signIn(provider, browser: browser, exchanging: { connecting = true }) else { return }
             signedIn()
-            await model.sync()
+            await planner.syncAfterSignIn(result, mail: model)
         } catch { self.error = error.localizedDescription }
     }
 }

@@ -80,7 +80,7 @@ internal fun List<MailCounts>.sidebarCount(box: Mailbox, account: String? = null
                                 model.perform { model.openFolder(folder) }
                             }
                         }
-                        SidebarRow("New folder", R.drawable.ic_new_folder, enabled = enabled && !model.working,
+                        SidebarRow("New folder", R.drawable.ic_new_folder, enabled = enabled && !model.folderActionsBusy,
                             label = "New folder in ${account.displayName}") { model.newFolder = NewFolder(account.id) }
                     }
                 }

@@ -258,12 +258,12 @@ impl ImapSync {
         Ok(())
     }
     /// False when the message failed on a fresh session too; the session is usable either way.
-    async fn try_fetch(&mut self, store: &mut Store, folder: &Folder, uid: u32) -> Result<bool> {
+    async fn try_fetch(&mut self, store: &mut Store, folder: &Folder, uid: u32, committed: &mut impl FnMut()) -> Result<bool> {
         for retry in [false, true] {
             match self.fetch_message(store, folder, uid, mime::MAX_MIME_BYTES).await {
                 Ok(saved) => {
                     // Keep the retry across an interrupted initial sync and a moving fetch window.
-                    if !saved { store.record_omitted_uid(folder, uid)?; }
+                    if saved { committed(); } else { store.record_omitted_uid(folder, uid)?; }
                     return Ok(true);
                 }
                 Err(e) if e.is_account_wide() || matches!(e, Error::Store(_) | Error::Io(_)) => return Err(e),
@@ -397,6 +397,11 @@ impl ImapSync {
         }).await.map_err(|_| Error::Network("IMAP operation timed out"))?
     }
     pub async fn sync_folder(&mut self, store: &mut Store, id: i64, limit: usize) -> Result<()> {
+        self.sync_folder_with_progress(store, id, limit, || {}).await
+    }
+
+    /// The callback can read committed rows on another connection while the first Inbox is filling.
+    pub async fn sync_folder_with_progress(&mut self, store: &mut Store, id: i64, limit: usize, mut progress: impl FnMut()) -> Result<()> {
         if limit == 0 {
             return Err(Error::Invalid("sync limit must be positive"));
         }
@@ -420,19 +425,27 @@ impl ImapSync {
             store.forget_omitted_uid(&folder, uid)?;
         }
         let fresh = candidates.iter().copied().filter(|uid| !omitted.contains(uid));
+        let mut written = 0usize;
+        let mut committed = || {
+            if initial && folder.role == FolderRole::Inbox {
+                written += 1;
+                if written == 1 || written.is_multiple_of(50) { progress(); }
+            }
+        };
         for uid in omitted.intersection(&present).copied().chain(fresh) {
-            if !known.contains(&uid) && !self.try_fetch(store, &folder, uid).await? {
+            if !known.contains(&uid) && !self.try_fetch(store, &folder, uid, &mut committed).await? {
                 // Otherwise one unreadable message holds the checkpoint below it on every sync.
                 let mut message = mime::placeholder();
                 message.summary.subject = "(message could not be read)".into();
                 message.body_text = "lagom could not read this message. Open it in another mail app.".into();
                 self.save(store, &folder, uid, None, message, &[])?;
+                committed();
             }
         }
         for uid in store.missing_metadata(id, limit)? {
             if present.contains(&uid) {
                 // On failure the stored row stays as it is.
-                self.try_fetch(store, &folder, uid).await?;
+                self.try_fetch(store, &folder, uid, &mut || {}).await?;
             }
         }
         let query =

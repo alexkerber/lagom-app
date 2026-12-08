@@ -97,14 +97,47 @@ class MailModelTest {
         assertEquals(0, core.syncs)
         model.finishSignIn("com.googleusercontent.apps.fixture:/oauth2redirect?state=pending", planner); runCurrent()
         assertEquals(listOf("fixture"), core.googleSyncs)
+        assertEquals(listOf("fixture"), core.mailOnlySyncs)
         assertTrue(model.signingIn)
         model.setForeground(true)
-        assertEquals(0, core.syncs)
+        assertEquals(1, core.syncs)
+        core.otherAccounts = listOf(MailAccount("other", "other@example.test", "Other"))
         google.complete(Unit); runCurrent()
         assertNotNull(planner.today)
         assertFalse(model.signingIn)
         assertTrue(model.syncing)
         mail.complete(Unit); runCurrent()
+        assertEquals("the held-back foreground pass also syncs the other account", 2, core.syncs)
+        assertEquals(1, core.mailOnlySyncs.size)
+    }
+
+    @Test fun declinedPlannerGrantReleasesFormWhileMailIsSyncing() = runTest(dispatcher) {
+        val core = FakeCore()
+        val mail = CompletableDeferred<Unit>(); core.syncGate = mail
+        val model = model(core); model.start()
+        val form = AccountForm(); model.accountForm = form; model.signInForm = form
+        model.finishSignIn("com.googleusercontent.apps.fixture:/oauth2redirect?state=pending", PlannerModel())
+        runCurrent()
+        assertFalse(model.signingIn)
+        assertFalse(form.connecting)
+        assertTrue(model.syncing)
+        assertTrue(core.googleSyncs.isEmpty())
+        mail.complete(Unit); runCurrent()
+    }
+
+    @Test fun plannerSyncReportsEachAccountFailureOnce() = runTest(dispatcher) {
+        val planner = PlannerModel()
+        val model = MailModel(open = { FakeCore() }, attachmentDirectory = temporary.newFolder(), onPlannerError = planner::reportSyncError)
+        val reason = "Google Calendar and Tasks for one@example.test: sign in again"
+        model.plannerFailed(reason); runCurrent()
+        assertEquals(reason, planner.error)
+        assertNull(model.error)
+        planner.error = null
+        model.plannerFailed(reason); runCurrent()
+        assertNull(planner.error)
+        val other = reason.replace("one@", "two@")
+        model.plannerFailed(other); runCurrent()
+        assertEquals(other, planner.error)
     }
 
     @Test fun failedPlannerRefreshShowsErrorAndStartsMail() = runTest(dispatcher) {
@@ -112,13 +145,21 @@ class MailModelTest {
         core.calendarGrant = true
         core.googleGate = CompletableDeferred<Unit>().apply { completeExceptionally(IllegalStateException("Planner unavailable")) }
         core.syncGate = CompletableDeferred()
-        val model = model(core); model.start()
         val planner = PlannerModel()
+        val model = MailModel(open = { core }, attachmentDirectory = temporary.newFolder(), onPlannerError = planner::reportSyncError)
+        model.start()
         model.finishSignIn("com.googleusercontent.apps.fixture:/oauth2redirect?state=pending", planner); runCurrent()
-        assertEquals("Planner unavailable", planner.error)
+        val reason = "Google Calendar and Tasks for fixture@example.test: Planner unavailable"
+        assertEquals(reason, planner.error)
+        planner.error = null
+        model.plannerFailed(reason); runCurrent()
+        assertNull(planner.error)
         assertFalse(model.signingIn)
         assertEquals(1, core.syncs)
         core.syncGate?.complete(Unit); runCurrent()
+
+        planner.refreshGrant(core, core.accounts().single())
+        assertEquals(reason, planner.error)
     }
 
     @Test fun signInRedirectLeavesAFormOpenedSinceOpen() = runTest(dispatcher) {
@@ -1016,6 +1057,16 @@ class MailModelTest {
             runCurrent()
             assertTrue(model.syncing)
             assertEquals(listOf(1L), model.rows.map { it.id })
+            assertFalse(model.working)
+            assertTrue(model.folderActionsBusy)
+            model.act(MailAction.Done, 1)
+            assertTrue(core.doneCalls.isEmpty())
+            model.reply(1)
+            assertEquals(1L, model.draft?.replyTo)
+            model.inboxSynced(true); runCurrent()
+            assertFalse(model.folderActionsBusy)
+            assertFalse(model.working)
+            assertTrue(model.syncing)
         } finally { gate.complete(Unit); sync.await() }
     }
 
@@ -1463,7 +1514,8 @@ internal class FakeCore : LagomCoreInterface {
     var snoozed: Pair<List<Long>, Long>? = null
     var accountName = "Fixture"
     var noAccounts = false
-    override suspend fun accounts() = if (noAccounts) emptyList() else listOf(MailAccount("fixture", "fixture@example.test", accountName))
+    var otherAccounts = emptyList<MailAccount>()
+    override suspend fun accounts() = if (noAccounts) emptyList() else listOf(MailAccount("fixture", "fixture@example.test", accountName)) + otherAccounts
     override suspend fun setAccountName(accountId: String, name: String): MailAccount {
         accountName = name.trim().ifEmpty { "fixture@example.test" }
         return accounts().single()
@@ -1500,14 +1552,19 @@ internal class FakeCore : LagomCoreInterface {
     override suspend fun cleanUpStore() = true
     override suspend fun backgroundSync(): List<MailRow> { syncAll(); return emptyList() }
     var syncs = 0
-    override suspend fun syncAllWithProgress(progress: InboxProgress?) {
-        progress?.inboxSynced()
-        syncAll()
+    override suspend fun syncAllWithProgress(progress: SyncProgress?) {
+        progress?.inboxSynced(false)
+        try { syncAll() } finally { progress?.inboxSynced(true) }
     }
     override suspend fun syncAll() { syncs++; syncGate?.await(); check(!rejectSync) { "Fixture sync refused" } }
     var googleGate: CompletableDeferred<Unit>? = null
     val googleSyncs = mutableListOf<String>()
     override suspend fun syncGoogle(accountId: String) { googleSyncs += accountId; googleGate?.await() }
+    val mailOnlySyncs = mutableListOf<String>()
+    override suspend fun syncMailWithProgress(accountId: String, progress: SyncProgress) {
+        mailOnlySyncs += accountId
+        syncAllWithProgress(progress)
+    }
     override suspend fun sync(accountId: String) = syncAll()
     var conversationIds = emptyList<Long>()
     override suspend fun conversation(messageId: Long) = (conversationIds.ifEmpty { listOf(messageId) }).map { message(it) }

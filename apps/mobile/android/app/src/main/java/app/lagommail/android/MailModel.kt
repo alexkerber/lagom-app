@@ -128,7 +128,8 @@ internal class MailModel(
     val demo: Boolean = false,
     /** The review account opened this demo: adding a real account is refused and Remove account leaves it. */
     val review: Boolean = false,
-) : ViewModel(), InboxProgress {
+    private val onPlannerError: (String) -> Unit = {},
+) : ViewModel(), SyncProgress {
     var downloadingAttachments by mutableStateOf<Set<Pair<Long, String>>>(emptySet()); private set
     var core: LagomCoreInterface? = null; private set
     var accounts by mutableStateOf<List<MailAccount>>(emptyList()); private set
@@ -178,6 +179,8 @@ internal class MailModel(
     private var actingId by mutableStateOf<Long?>(null)
     private var readingIds by mutableStateOf<Set<Long>>(emptySet())
     var creatingFolder by mutableStateOf(false); private set
+    private var importingInbox by mutableStateOf(false)
+    val folderActionsBusy: Boolean get() = working || (syncing && importingInbox)
     val working: Boolean get() = actingId != null || readingIds.isNotEmpty() || emptyingTrash || creatingFolder
     var sending by mutableStateOf(false); private set
     var loading by mutableStateOf(true); private set
@@ -249,12 +252,10 @@ internal class MailModel(
             val result = core.finishSignIn(redirect)
             signInForm = null
             if (accountForm === form) accountForm = null
-            if (!result.calendarGrant) {
-                reload()
-                sync()
-                return@perform
-            }
-            planner.refreshGrant(core, result.account.id)
+            reload()
+            val mailOnly = result.account.id.takeIf { result.calendarGrant }
+            perform { sync(mailOnlyFor = mailOnly) }
+            if (result.calendarGrant) planner.refreshGrant(core, result.account)
         } catch (e: Exception) {
             // The redirect held back the foreground sync; a failed sign-in must not leave mail unsynced.
             perform { sync() }
@@ -263,8 +264,6 @@ internal class MailModel(
             redirects--
             if (redirects == 0) { form?.connecting = false; signingIn = false }
         }
-        perform { sync() }
-        reload()
     }
     /** The redirect and planner refresh keep the grant button busy. */
     var signingIn by mutableStateOf(false); private set
@@ -301,7 +300,7 @@ internal class MailModel(
         wake?.cancel(); wake = null
         if (active) {
             start(); reload()
-            // Returning from consent starts mail sync after the planner refresh.
+            // The consent callback starts its own mail sync.
             if (!redirectPending && !signingIn) sync()
             // The one-time store cleanup after an upgrade, started only while visible; false tries again next start.
             if (foreground && !storeClean) storeClean = try { core?.cleanUpStore() ?: false }
@@ -519,23 +518,36 @@ internal class MailModel(
         // Busy until the list shows the flag, so a list action cannot replace the row between members.
         } finally { try { reload() } finally { readingIds -= id } }
     }
-    override fun inboxSynced() {
-        perform { if (syncing) reload() }
+    override fun plannerFailed(reason: String) {
+        perform { onPlannerError(reason) }
     }
 
-    suspend fun sync() {
+    override fun inboxSynced(complete: Boolean) {
+        perform {
+            if (syncing) {
+                importingInbox = !complete
+                reload()
+            }
+        }
+    }
+
+    suspend fun sync(mailOnlyFor: String? = null) {
         val core = core?.takeUnless { demo } ?: return
         if (syncing) { syncAgain = true; return }
+        importingInbox = false
         syncing = true
+        var account = mailOnlyFor
         try {
             do {
                 syncAgain = false
                 try {
-                    core.syncAllWithProgress(this)
+                    if (account == null) core.syncAllWithProgress(this) else core.syncMailWithProgress(account, this)
                     syncState = SyncState.Synced(now() / 1000)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { syncState = SyncState.Failed; error = e.mailMessage() }
                 reload()
+                if (account != null && accounts.size > 1) syncAgain = true
+                account = null
             } while (syncAgain)
         } finally {
             syncing = false
@@ -584,7 +596,7 @@ internal class MailModel(
     }
     private suspend fun changeChosen(text: String, run: suspend (LagomCoreInterface, List<Long>) -> List<MailChange>) {
         val rows = chosenRows
-        if (rows.isEmpty() || working) return
+        if (rows.isEmpty() || folderActionsBusy) return
         chosen = emptySet()
         // One call per row: the core drops Undo for a call's moved members when a later one fails, so a refusal
         // costs at most its own conversation's Undo, as for one row, and other rows and accounts keep theirs.
@@ -604,7 +616,7 @@ internal class MailModel(
     /** Runs the action once per group and offers one Undo for every change; the first refusal is thrown after. */
     private suspend fun change(groups: List<List<Long>>, text: String, run: suspend (LagomCoreInterface, List<Long>) -> List<MailChange>) {
         val core = core ?: return
-        if (working) return
+        if (folderActionsBusy) return
         val ids = groups.flatten()
         actingId = ids.firstOrNull() ?: return
         try {
@@ -644,7 +656,7 @@ internal class MailModel(
     /** Busy until the folder exists, so Move to's move into it runs next, before any other action. */
     suspend fun createFolder(request: NewFolder, name: String) {
         val core = core ?: return
-        if (working) return
+        if (folderActionsBusy) return
         creatingFolder = true
         val folder = try {
             core.createFolder(request.account, name).also {
@@ -659,7 +671,7 @@ internal class MailModel(
     /** Only after the person confirmed: the scope's Trash is deleted for good on the server. */
     suspend fun emptyTrash() {
         val core = core ?: return
-        if (mailbox != Mailbox.TRASH || folder != null || working) return
+        if (mailbox != Mailbox.TRASH || folder != null || folderActionsBusy) return
         emptyingTrash = true
         // Undo could only point at mail that is gone now.
         if (undoChanges.isNotEmpty()) { undoChanges = emptyList(); notice = null }
@@ -675,7 +687,7 @@ internal class MailModel(
     suspend fun undoAction() {
         val core = core ?: return
         val changes = undoChanges
-        if (changes.isEmpty() || working) return
+        if (changes.isEmpty() || folderActionsBusy) return
         undoChanges = emptyList()
         notice = null
         actingId = changes.first().id
