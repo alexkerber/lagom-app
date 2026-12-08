@@ -455,4 +455,32 @@ class OpenInboxTest {
         assertEquals(listOf("Dentist"), planner.today?.events?.map { it.title })
         assertTrue("already allowed: the week shows while the first load runs", PlannerModel().apply { this.device = device }.calendarConnected)
     }
+
+    @Test fun pullToRefreshSyncsGrantedGoogleAccountOnlyBeforeReloading() = runTest(dispatcher) {
+        val granted = MailAccount("g-granted", "granted@gmail.com", "Granted", "Google account")
+        val ungranted = MailAccount("g-mail-only", "mailonly@gmail.com", "Mail only", "Google account")
+        val imap = MailAccount("imap", "imap@example.test", "IMAP", "Email and password")
+        val core = FakeCore().apply {
+            otherAccounts = listOf(granted, ungranted, imap)
+            calendarAccess = listOf(ungranted)
+        }
+        val fetchedEvent = AgendaItem("2026-11-14", granted.id, "primary", "Synced event", 10, 20, false, null, null)
+        core.onGoogleSync = {
+            core.tasks += Todo(9, 1, "Synced task", null, false, false, null)
+            core.events = listOf(fetchedEvent)
+        }
+        val planner = PlannerModel().apply { this.core = core }
+        planner.refresh()
+        assertEquals(listOf(granted.id), core.googleSyncs)
+        assertEquals(listOf("Synced task"), planner.todos[1]?.map { it.title })
+        assertEquals(listOf("Synced event"), planner.agenda.map { it.title })
+        assertNull(planner.error)
+
+        core.onGoogleSync = { throw MailException.Failed("offline") }
+        planner.refresh()
+        assertEquals("Google Calendar and Tasks for ${granted.email}: offline", planner.error)
+        planner.error = null
+        planner.refresh()
+        assertNull("duplicate sync errors stay suppressed through reportSyncError", planner.error)
+    }
 }

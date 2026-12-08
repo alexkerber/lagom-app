@@ -193,9 +193,15 @@ final class PresentationTests: XCTestCase {
     var added: [(Int64, String, String?)] = []
     var counts = [MailCounts(account: "a", inbox: 3, later: 1), MailCounts(account: "b", inbox: 4, later: 0)]
 
+    var accountList: [MailAccount] = []
+    override func accounts() async throws -> [MailAccount] { accountList }
+    var googleSyncs: [String] = []
+    var onGoogleSync: ((String) -> Void)?
     var rejectGoogleSync = false
     override func syncGoogle(accountId: String) async throws {
+        googleSyncs.append(accountId)
         if rejectGoogleSync { throw MailError.NotFound }
+        onGoogleSync?(accountId)
     }
     override func todoLists() async throws -> [TodoList] { lists }
     /// Holds the next `todos` call after its snapshot until `release()`, once.
@@ -232,11 +238,12 @@ final class PresentationTests: XCTestCase {
     override func todoMail(id: Int64) async throws -> Int64? { mail[id] }
     /// Each agenda load as "first day, day count".
     var ranges: [String] = []
+    var events: [AgendaItem] = []
     var refuseAgenda = false
     override func agenda(startDay: String, days: UInt32) async throws -> [AgendaItem] {
         ranges.append("\(startDay) \(days)")
         if refuseAgenda { throw MailError.Failed(reason: "database is locked") }
-        return []
+        return events
     }
     override func calendarConnected() async throws -> Bool { false }
     /// Google accounts that would be offered calendar and Tasks access.
@@ -518,5 +525,34 @@ extension PresentationTests {
         let allowed = PlannerModel()
         allowed.device = device
         XCTAssertTrue(allowed.calendarConnected, "already allowed: the week shows while the first load runs")
+    }
+
+    @MainActor func testPullToRefreshSyncsGrantedGoogleAccountOnlyBeforeReloading() async {
+        let core = PlannerFixtureCore(noHandle: .init())
+        let granted = MailAccount(id: "g-granted", email: "granted@gmail.com", displayName: "Granted", kind: "Google account")
+        let ungranted = MailAccount(id: "g-mail-only", email: "mailonly@gmail.com", displayName: "Mail only", kind: "Google account")
+        let imap = MailAccount(id: "imap", email: "imap@example.test", displayName: "IMAP", kind: "Email and password")
+        core.accountList = [granted, ungranted, imap]
+        core.googleAccess = [ungranted]
+        let fetchedTask = Todo(id: 9, list: 2, title: "Synced task", due: nil, done: false, fromMail: false, mailSubject: nil)
+        let fetchedEvent = AgendaItem(day: "2026-11-10", account: granted.id, calendar: "primary", title: "Synced event", startUnix: 10, endUnix: 20, allDay: false, location: nil, joinUrl: nil)
+        core.onGoogleSync = { _ in
+            core.tasks = [fetchedTask]
+            core.events = [fetchedEvent]
+        }
+        let planner = PlannerModel()
+        planner.core = core
+        await planner.refresh()
+        XCTAssertEqual(core.googleSyncs, [granted.id])
+        XCTAssertEqual(planner.todos[2]?.map(\.title), ["Synced task"])
+        XCTAssertEqual(planner.agenda.map(\.title), ["Synced event"])
+        XCTAssertNil(planner.error)
+
+        core.rejectGoogleSync = true
+        await planner.refresh()
+        XCTAssertEqual(planner.error, "Google Calendar and Tasks for \(granted.email): It is no longer here.")
+        planner.error = nil
+        await planner.refresh()
+        XCTAssertNil(planner.error, "duplicate sync errors stay suppressed through reportSyncError")
     }
 }
