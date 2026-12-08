@@ -293,3 +293,47 @@ fn review_date_formats_round_trip_and_numeric_order_follows_locale() {
         }
     }
 }
+
+#[gpui::test]
+fn calendar_list_shows_four_rows_including_wrapped_labels_without_clipping(cx: &mut TestAppContext) {
+    keys(cx);
+    let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "new-event", window, cx));
+    cx.simulate_resize(gpui::size(px(1440.), px(600.)));
+    view.update(cx, |v, cx| {
+        v.week.editor.as_mut().unwrap().calendars = [
+            ("a", "primary", "Personal · you@example.test"),
+            ("a", "work", "Engineering, Infrastructure & Platform Release Schedule · alexander.example@company-domain.example.test"),
+            ("a", "family", "Quarterly Product Architecture Review & Customer Escalations · alexander.example@company-domain.example.test"),
+            ("a", "holidays", "Shared · you@example.test"),
+        ].into_iter().map(|(a, id, label)| (a.into(), id.into(), label.into())).collect();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let list = cx.debug_bounds("event-calendars").unwrap();
+    let selectors = ["event-calendar-0", "event-calendar-1", "event-calendar-2", "event-calendar-3"];
+    let rows: Vec<_> = selectors.into_iter().map(|s| cx.debug_bounds(s).unwrap()).collect();
+    for (i, row) in rows.iter().enumerate() {
+        assert!(row.left() >= list.left() && row.right() <= list.right() && row.top() >= list.top() && row.bottom() <= list.bottom(),
+            "calendar row {i} ({row:?}) must sit fully inside event-calendars ({list:?})");
+        assert!(row.size.height >= px(32.), "calendar row {i} ({row:?}) must be at least 32 px tall");
+        if i > 0 {
+            assert!(rows[i - 1].bottom() <= row.top(), "calendar row {i} overlaps previous row");
+        }
+    }
+    assert!(rows[1].size.height > rows[0].size.height && rows[2].size.height > rows[3].size.height,
+        "wrapped calendar labels must expand their rows instead of clipping or squashing: {rows:?}");
+    let sheet = cx.debug_bounds("new-event-sheet").unwrap();
+    let save_before = cx.debug_bounds("Save event").unwrap();
+    assert!(save_before.bottom() > sheet.bottom(),
+        "short window must require scrolling new-event-sheet ({sheet:?}) to reach Save event ({save_before:?})");
+    cx.simulate_event(ScrollWheelEvent {
+        position: sheet.center(),
+        delta: ScrollDelta::Lines(gpui::point(0., -100.)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let sheet = cx.debug_bounds("new-event-sheet").unwrap();
+    let save = cx.debug_bounds("Save event").unwrap();
+    assert!(save.left() >= sheet.left() && save.right() <= sheet.right() && save.top() >= sheet.top() && save.bottom() <= sheet.bottom(),
+        "Save event ({save:?}) must sit fully inside new-event-sheet ({sheet:?}) after scrolling");
+}
