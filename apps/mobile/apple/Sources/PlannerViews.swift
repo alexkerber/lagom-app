@@ -471,7 +471,7 @@ struct TodoView: View {
                     }
                 }
             }
-            .refreshable { await planner.reloadTodos() }
+            .refreshable { await planner.refresh() }
         }
         .background(Theme.background)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -1147,7 +1147,7 @@ struct CalendarView: View {
         }
         .scrollPosition($position)
         .task(id: "\(days.first ?? .now) \(days.count) \(first)") { position.scrollTo(y: CGFloat(first) * Self.hour) }
-        .refreshable { await planner.reloadAgenda() }
+        .refreshable { await planner.refresh() }
     }
 
     private func column(day: Date, events: [AgendaItem], blocks: [WeekBlock]) -> some View {
@@ -1188,7 +1188,7 @@ struct CalendarView: View {
             }
             .padding(.bottom, 16)
         }
-        .refreshable { await planner.reloadAgenda() }
+        .refreshable { await planner.refresh() }
     }
 
     /// A day's heading, which opens Day, over its events as Today lists them, with the now line in today's.
@@ -1330,7 +1330,7 @@ struct CalendarView: View {
             }
             .padding(.bottom, 16)
         }
-        .refreshable { await planner.reloadAgenda() }
+        .refreshable { await planner.refresh() }
     }
 }
 

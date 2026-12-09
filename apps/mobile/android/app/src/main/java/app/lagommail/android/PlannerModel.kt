@@ -151,6 +151,27 @@ internal class PlannerModel : ViewModel() {
         reload()
     }
 
+    /** Pull to refresh on Calendar and To-do: syncs Google accounts before reloading the store. */
+    suspend fun refresh() {
+        val core = core
+        if (core != null && !demo && device == null) {
+            try {
+                for (account in core.accounts()) {
+                    if (account.kind != "Google account") continue
+                    try { core.syncGoogle(account.id) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        val reason = "Google Calendar and Tasks for ${account.email}: ${e.mailMessage()}"
+                        reportedSyncErrors.add(reason)
+                        error = reason
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = e.mailMessage() }
+        }
+        reload()
+    }
+
     suspend fun reload() { reloadMail(); reloadTodos(); reloadAgenda() }
 
     // Loads overlap (start, pull, a change); only the newest request of each kind lands.

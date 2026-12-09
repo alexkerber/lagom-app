@@ -1558,8 +1558,9 @@ internal class FakeCore : LagomCoreInterface {
     }
     override suspend fun syncAll() { syncs++; syncGate?.await(); check(!rejectSync) { "Fixture sync refused" } }
     var googleGate: CompletableDeferred<Unit>? = null
+    var onGoogleSync: ((String) -> Unit)? = null
     val googleSyncs = mutableListOf<String>()
-    override suspend fun syncGoogle(accountId: String) { googleSyncs += accountId; googleGate?.await() }
+    override suspend fun syncGoogle(accountId: String) { googleSyncs += accountId; googleGate?.await(); onGoogleSync?.invoke(accountId) }
     val mailOnlySyncs = mutableListOf<String>()
     override suspend fun syncMailWithProgress(accountId: String, progress: SyncProgress) {
         mailOnlySyncs += accountId
