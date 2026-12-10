@@ -45,6 +45,17 @@
     .links { display: flex; flex-wrap: wrap; gap: 4px; font-size: 15px; font-weight: 500; }
     .links a { display: flex; align-items: center; height: 44px; padding: 0 14px; border-radius: var(--radius); text-decoration: none; }
     .links a:hover { background: var(--card); }
+    /* The links sit 4 px apart, so their focus ring goes inside, on the hover plate's shape. */
+    .links a:focus-visible { outline-offset: -2px; border-radius: var(--radius); }
+    /* Motion only for those who have not asked for less: anchor links glide, and each section below the
+       hero rises 16 px as it enters. Scroll-driven CSS, no script; browsers without it show the page still. */
+    @media (prefers-reduced-motion: no-preference) {
+      html { scroll-behavior: smooth; }
+      @supports (animation-timeline: view()) {
+        main section { animation: rise linear both; animation-timeline: view(); animation-range: entry 0% entry 35%; }
+      }
+    }
+    @keyframes rise { from { opacity: 0; transform: translateY(16px); } }
 
     /* Hero: the icon is larger than its column and runs off the right edge. */
     .hero { position: relative; display: grid; grid-template-columns: 1fr; align-items: center; min-height: min(86vh, 820px); min-height: min(86svh, 820px); padding: 48px 0 120px; }
