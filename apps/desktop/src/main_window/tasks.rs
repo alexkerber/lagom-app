@@ -458,7 +458,7 @@ impl MainWindow {
             // A block, not a flex column: a column sizes one-line text to its shortest word (see home_view).
             // The check sits on the title's line, so a two-line row keeps it beside the title (as Reminders does).
             .child(div().flex_1().min_w(px(0.))
-                .child(div().flex().items_center().gap(px(10.))
+                .child(div().flex().items_center().gap(px(10.)).h(px(CHECK + 2.))
                     .child(pressable(div().id("complete-task"), &t, false).debug_selector(move || format!("complete-task-{id}"))
                         .size(px(CHECK)).flex_shrink_0().flex().items_center().justify_center().border_1().border_color(t.ink2).rounded_full()
                         .when(done, |d| d.child(icon("icons/done.svg", t.ink2, 16.)))
@@ -468,6 +468,7 @@ impl MainWindow {
                         Some(input) => d.child(input), None => d.one_line().when(done, |d| d.text_color(t.ink2).line_through()).child(task.title.clone()),
                     }))
                     // The date and menu sit on the title line too, so all of it shares one axis.
+                    // The line keeps the date chip's height; the taller menu overflows it instead of pushing the subject down.
                     .when(task.mail_message_id.is_some() && subject_missing, |d| d.child(icon_button(&t, "task-mail", "icons/mail.svg", "Open mail")
                         .debug_selector(move || format!("task-mail-{id}"))
                         .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.open_task_mail(id, cx); }))))
@@ -1109,6 +1110,8 @@ mod tests {
                 let mail = cx.debug_bounds("task-mail-1").unwrap();
                 let due = cx.debug_bounds("due-Today").unwrap();
                 assert!(title.bottom() <= mail.top() && title.left() == mail.left() && title.right() <= due.left());
+                // The row menu on To-do does not widen the gap between title and subject.
+                assert!(mail.top() - title.bottom() <= px(4.5), "{screen}: gap {:?}", mail.top() - title.bottom());
                 // The check and the date sit on the title's line, not centred across both lines.
                 for y in [cx.debug_bounds("complete-task-1").unwrap().center().y, due.center().y] {
                     assert!(y >= title.top() && y <= title.bottom(), "{screen} dark {dark}");
