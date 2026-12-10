@@ -26,6 +26,14 @@ Local source changes:
   error. Lagom stores passwords with lagom-core's `keyring` and never calls
   GPUI's credentials API.
 
+- `src/platform/mac/window.rs`: no legacy WindowServer blur. Upstream calls the
+  private `CGSSetWindowBackgroundBlurRadius` on macOS 11 and older, and App
+  Review rejects a binary that references it. Lagom requires macOS 13, which
+  takes the `NSVisualEffectView` path.
+- `src/platform/mac/platform.rs`: the diagonal resize cursor styles use the
+  arrow. Upstream calls private `NSCursor` selectors for them; Lagom never
+  shows either style.
+
 - `src/elements/text.rs`: each measure of a text element truncates a fresh
   copy of its runs. Layout measures one element more than once at different
   widths; the shared runs kept the first truncation's lengths, so a later,

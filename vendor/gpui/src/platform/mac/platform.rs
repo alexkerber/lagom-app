@@ -986,13 +986,10 @@ impl Platform for MacPlatform {
                 CursorStyle::ResizeUp => msg_send![class!(NSCursor), resizeUpCursor],
                 CursorStyle::ResizeDown => msg_send![class!(NSCursor), resizeDownCursor],
 
-                // Undocumented, private class methods:
-                // https://stackoverflow.com/questions/27242353/cocoa-predefined-resize-mouse-cursor
-                CursorStyle::ResizeUpLeftDownRight => {
-                    msg_send![class!(NSCursor), _windowResizeNorthWestSouthEastCursor]
-                }
-                CursorStyle::ResizeUpRightDownLeft => {
-                    msg_send![class!(NSCursor), _windowResizeNorthEastSouthWestCursor]
+                // lagom: upstream uses private diagonal resize cursors, which App Review
+                // rejects. lagom shows neither style, so they fall back to the arrow.
+                CursorStyle::ResizeUpLeftDownRight | CursorStyle::ResizeUpRightDownLeft => {
+                    msg_send![class!(NSCursor), arrowCursor]
                 }
 
                 CursorStyle::IBeamCursorForVerticalLayout => {
