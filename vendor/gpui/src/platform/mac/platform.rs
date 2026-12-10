@@ -344,6 +344,10 @@ impl MacPlatform {
                         Some(crate::OsAction::Copy) => selector("copy:"),
                         Some(crate::OsAction::Paste) => selector("paste:"),
                         Some(crate::OsAction::SelectAll) => selector("selectAll:"),
+                        // lagom: AppKit validates these against the key window, so they dim when none is open.
+                        Some(crate::OsAction::Minimize) => selector("performMiniaturize:"),
+                        Some(crate::OsAction::Zoom) => selector("performZoom:"),
+                        Some(crate::OsAction::BringAllToFront) => selector("arrangeInFront:"),
                         // "undo:" and "redo:" are always disabled in our case, as
                         // we don't have a NSTextView/NSTextField to enable them on.
                         Some(crate::OsAction::Undo) => selector("handleGPUIMenuItem:"),

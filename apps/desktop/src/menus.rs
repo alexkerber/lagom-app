@@ -8,7 +8,7 @@ use crate::main_window::CloseWindow;
 
 actions!(
     lagom,
-    [Quit, Hide, HideOthers, ShowAll, Minimize, Zoom, ToggleFullScreen, OpenRepository, About, ShowMainWindow]
+    [Quit, Hide, HideOthers, ShowAll, Minimize, Zoom, ToggleFullScreen, OpenRepository, About, ShowMainWindow, BringAllToFront]
 );
 
 #[cfg(lagom_sparkle)]
@@ -118,7 +118,16 @@ pub fn init(cx: &mut App) {
         Menu {
             name: "Window".into(),
             // Closing the main window keeps lagom running; this item opens it again.
-            items: vec![MenuItem::action("Minimize", Minimize), MenuItem::action("Zoom", Zoom), MenuItem::separator(), MenuItem::action("lagom", ShowMainWindow)],
+            // AppKit's own selectors: the items dim without a window, and macOS adds its tiling items after Zoom.
+            items: vec![
+                MenuItem::os_action("Minimize", Minimize, OsAction::Minimize),
+                MenuItem::os_action("Zoom", Zoom, OsAction::Zoom),
+                MenuItem::separator(),
+                // NSApp handles arrangeInFront:, so the action needs no handler.
+                MenuItem::os_action("Bring All to Front", BringAllToFront, OsAction::BringAllToFront),
+                MenuItem::separator(),
+                MenuItem::action("lagom", ShowMainWindow),
+            ],
         },
         Menu {
             name: "Help".into(),
