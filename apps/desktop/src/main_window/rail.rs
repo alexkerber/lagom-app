@@ -177,6 +177,20 @@ mod tests {
     }
 
     #[gpui::test]
+    fn mail_actions_share_the_title_line(cx: &mut TestAppContext) {
+        let (_view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "inbox", window, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); });
+        // The list's filter and the message toolbar sit on the title's first line.
+        let title = cx.debug_bounds("page-title").unwrap();
+        let line = title.top() + px(15.);
+        for s in ["list-filter", "pop-out", "message-counter"] {
+            let y = cx.debug_bounds(s).unwrap().center().y;
+            assert!((y - line).abs() <= px(1.5), "{s} at {y:?}, title line at {line:?}");
+        }
+    }
+
+    #[gpui::test]
     fn every_page_has_one_header_with_its_create_action_and_a_hint_bar(cx: &mut TestAppContext) {
         let (view, cx) = super::super::dispatch::open(cx);
         cx.simulate_resize(gpui::size(px(1440.), px(900.)));

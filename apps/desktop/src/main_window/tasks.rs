@@ -54,6 +54,8 @@ pub(super) struct Today {
     pub(super) mail: Vec<Mail>,
     completed: HashSet<i64>,
     menu: Option<TaskMenu>,
+    /// Where the menu's button was clicked; the menu opens there. None: from the keyboard, at the page's top right.
+    menu_at: Option<Point<Pixels>>,
     menu_focus: Option<FocusHandle>,
     menu_index: usize,
     focused: bool,
@@ -307,7 +309,7 @@ impl MainWindow {
             .on_action(cx.listener(|this, _: &Earlier, _, cx| this.reorder_task(false, cx)))
             .on_action(cx.listener(|this, _: &Later, _, cx| this.reorder_task(true, cx)))
             .on_action(cx.listener(|this, _: &OpenTaskMenu, window, cx| {
-                if let Some(id) = this.today.selected { this.open_task_menu(TaskMenu::Task(id), window, cx); }
+                if let Some(id) = this.today.selected { this.today.menu_at = None; this.open_task_menu(TaskMenu::Task(id), window, cx); }
             }))
             .on_action(cx.listener(|this, _: &Rename, window, cx| {
                 if let Some(id) = this.today.selected { this.edit_task(Edit::Rename(id), window, cx); }
@@ -474,9 +476,9 @@ impl MainWindow {
                         .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.open_task_mail(id, cx); }))))
                     .when_some(task.due.as_deref().and_then(|due| due_label(due, &self.today.day, *DATE_LOCALE)),
                         |d, (label, overdue)| d.child(due_chip(label, overdue, &t)))
-                    .when(matches!(self.page, Page::Todo), |d| d.child(icon_button(&t, "task-menu", "icons/more.svg", crate::shortcuts::tip("Task actions", "alt-enter"))
+                    .when(matches!(self.page, Page::Home | Page::Todo), |d| d.child(icon_button(&t, "task-menu", "icons/more.svg", crate::shortcuts::tip("Task actions", "alt-enter"))
                         .debug_selector(move || format!("task-menu-{id}")).opacity(if selected { 1. } else { 0.2 }).group_hover("task-row", |s| s.opacity(1.))
-                        .on_click(cx.listener(move |this, _, window, cx| { cx.stop_propagation(); this.open_task_menu(TaskMenu::Task(id), window, cx); })))))
+                        .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| { cx.stop_propagation(); this.today.menu_at = Some(e.position()); this.open_task_menu(TaskMenu::Task(id), window, cx); })))))
                 .when_some(subject, |d, subject| d.child(div().id("task-mail").debug_selector(move || format!("task-mail-{id}"))
                     .mt(px(2.)).ml(px(CHECK + 10.)).flex().items_center().gap(px(4.)).cursor_pointer().hover(|s| s.opacity(0.7))
                     .text_size(px(size::SMALL)).text_color(t.ink2)
@@ -514,7 +516,7 @@ impl MainWindow {
     }
 
     fn open_task_menu(&mut self, menu: TaskMenu, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.page, Page::Todo) { return; }
+        if !matches!(self.page, Page::Home | Page::Todo) { return; }
         let focus = self.today.menu_focus.get_or_insert_with(|| cx.focus_handle());
         window.focus(focus);
         self.today.menu = Some(menu);
@@ -568,10 +570,10 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn task_menu(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    pub(super) fn task_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.today.menu?;
         let t = self.theme;
-        Some(div().id("task-actions").debug_selector(|| "task-actions".into()).absolute().top(px(58.)).right(px(24.)).w(px(240.))
+        let view = div().id("task-actions").debug_selector(|| "task-actions".into()).w(px(240.))
             .occlude().p(px(6.)).rounded(px(radius::CONTROL)).border_1().border_color(t.line).bg(t.raised)
             .flex().flex_col().gap(px(4.)).key_context("TaskMenu").track_focus(self.today.menu_focus.as_ref()?)
             .on_mouse_down_out(cx.listener(|this, _, window, cx| { this.today.menu = None; window.focus(&this.focus); cx.notify(); }))
@@ -594,7 +596,13 @@ impl MainWindow {
                     .child(icon(item.icon, if item.danger { t.danger } else { t.ink2 }, 16.)).child(item.label)
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| { if *hovered { this.today.menu_index = ix; cx.notify(); } }))
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_task_menu(ix, window, cx)))
-            })))
+            }));
+        // Under the button that opened it, its right edge on the button's; kept inside the window.
+        Some(match self.today.menu_at {
+            Some(at) => gpui::deferred(gpui::anchored().anchor(gpui::Corner::TopRight).position(at + gpui::point(px(14.), px(18.)))
+                .snap_to_window_with_margin(px(8.)).child(view)).priority(1).into_any_element(),
+            None => view.absolute().top(px(58.)).right(px(24.)).into_any_element(),
+        })
     }
 
     pub(super) fn tasks_view(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -638,7 +646,7 @@ impl MainWindow {
                     }))
                     .child(icon_button(&t, "list-menu", "icons/more.svg", "List actions")
                         .debug_selector(move || format!("list-menu-{id}"))
-                        .on_click(cx.listener(move |this, _, window, cx| { this.open_task_menu(TaskMenu::List(id), window, cx); }))));
+                        .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| { this.today.menu_at = Some(e.position()); this.open_task_menu(TaskMenu::List(id), window, cx); }))));
             let mut rows: Vec<_> = self.today.tasks.iter().filter(|task| task.list == id && task.done_at.is_none())
                 .chain(self.today.leaving.iter().filter(|task| task.list == id)).collect();
             rows.sort_by_key(|task| (task.position, task.id));
@@ -975,12 +983,15 @@ mod tests {
         cx.run_until_parked();
         let at = cx.debug_bounds("task-4").unwrap().center();
         cx.simulate_click(at, Default::default());
+        // Today has the row menu too; Escape gives the focus back to the tasks.
         cx.simulate_keystrokes("alt-enter");
         view.update_in(cx, |v, window, _| {
-            assert!(v.today.menu.is_none());
-            assert!(v.focus.is_focused(window));
+            assert!(matches!(v.today.menu, Some(TaskMenu::Task(4))));
+            assert!(v.today.menu_focus.as_ref().unwrap().is_focused(window));
             assert_eq!(v.today.selected, Some(4));
         });
+        cx.simulate_keystrokes("escape");
+        view.update_in(cx, |v, window, _| assert!(v.today.menu.is_none() && v.focus.is_focused(window)));
         cx.simulate_keystrokes("escape down enter");
         assert!(view.read_with(cx, |v, _| matches!(v.today.editor, Some((Edit::Rename(1), _)))));
     }

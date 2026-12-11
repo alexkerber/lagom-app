@@ -173,7 +173,7 @@ impl MainWindow {
         let summary = summary.debug_selector(move || format!("{} messages selected", members.len()));
         div().flex_1().min_w(px(0.)).h_full().flex().flex_col()
             // The reading toolbar's slots: Reply stays as an empty slot, so Later and More do not move.
-            .child(toolbar().flex_wrap().h_auto().min_h(px(HEADER_H)).py(px(8.)).pl(px(TOOLBAR_LEAD)).pr(px(PAGE_GUTTER))
+            .child(toolbar().flex_wrap().h_auto().min_h(px(HEADER_H)).pb(px(16.)).pl(px(TOOLBAR_LEAD)).pr(px(PAGE_GUTTER))
                 .child(polish::shortcut_button(t, "Reply", None, self.hints.visible).invisible())
                 .when(!trash, |d| d
                     .child(polish::shortcut_button(t, "Later", None, self.hints.visible).on_click(cx.listener(|this, _, _, cx| this.act(Move::Later, cx)))))

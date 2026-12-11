@@ -419,6 +419,8 @@ pub struct MainWindow {
     lights_shown: bool,
     /// The buttons' capsule and the header's step aside, 0 to 1, eased (`Fade`).
     lights_fade: Fade,
+    /// The list count and when it last changed: it rolls in only then, not each time the list appears.
+    left_change: (usize, Option<std::time::Instant>),
     // The list column's width for this render's window size.
     list_w: f32,
     sidebar_w: f32,
@@ -566,6 +568,7 @@ impl MainWindow {
             lights_on_hover: false,
             lights_shown: true,
             lights_fade: Fade::default(),
+            left_change: (0, None),
             list_w,
             sidebar_w,
             glass: glass::Glass::new(window),
@@ -2392,7 +2395,7 @@ impl MainWindow {
         let loading = self.inbox.list().is_empty() && self.list_loading();
         if loading { rows.push(calm(loading_rows(t), "list-loading")); }
 
-        let filter = div()
+        let filter = div().debug_selector(|| "list-filter".into())
             .flex().p(px(2.)).rounded(px(radius::CONTROL)).bg(t.subtle)
             .border_1().border_color(t.line).text_size(px(size::SMALL))
             .children([("All", false, "filter-all"), ("Unread", true, "filter-unread")].into_iter().map(|(label, unread, id)| {
@@ -2436,7 +2439,8 @@ impl MainWindow {
                 page_header(self.header_lead, page_title(self.list_title()).one_line(), Some(div().id("sync-status").flex().items_center().gap(px(6.))
                         // Synced is the quiet default: the cloud shows only while it syncs or fails.
                         .when(self.sync_icon() != "icons/cloud-synced.svg", |d| d.child(icon(self.sync_icon(), t.ink2, 16.)))
-                        .child(roll(mono(subtitle, t.ink2).one_line(), format!("left-{left}")))
+                        .child(if self.left_change.1.is_some_and(|at| at.elapsed() < MOTION) { roll(mono(subtitle, t.ink2).one_line(), format!("left-{left}")) }
+                            else { mono(subtitle, t.ink2).one_line().into_any_element() })
                         // A failed sync says why on hover and tries again on click.
                         .when_some(self.sync_error(), |d, error| {
                             let theme = *t;
@@ -2555,7 +2559,8 @@ impl MainWindow {
             .flex_col()
             .child(
                 toolbar()
-                    .flex_wrap().h_auto().min_h(px(HEADER_H)).py(px(8.))
+                    // The first row centres on the page title's line (y 26), as the list's filter does.
+                    .flex_wrap().h_auto().min_h(px(HEADER_H)).pb(px(16.))
                     .pl(px(TOOLBAR_LEAD)).pr(px(PAGE_GUTTER))
                     // Reply, Later, More and Done, in the same order as iOS and Android.
                     .child(polish::shortcut_button(t, "Reply", None, self.hints.visible).on_click(cx.listener(|this, _, window, cx| this.open_compose(true, window, cx))))
@@ -2906,6 +2911,8 @@ impl Render for MainWindow {
         self.forget_hidden_images(cx);
         crate::rich::release(window, cx);
         let welcome = self.welcome();
+        let left = self.inbox.shown_count();
+        if self.left_change.0 != left { self.left_change = (left, Some(std::time::Instant::now())); }
         self.sidebar_shown_w = if welcome { 0. } else { drawn };
         // The page header shares the window controls' row in every sidebar state.
         // Beside the full sidebar or with none, it starts after the controls (`header_lead`).
