@@ -1306,17 +1306,15 @@ impl PlatformWindow for MacWindow {
         }
         this.traffic_lights_hidden = !visible;
         unsafe {
-            for button in [
-                NSWindowButton::NSWindowCloseButton,
-                NSWindowButton::NSWindowMiniaturizeButton,
-                NSWindowButton::NSWindowZoomButton,
-            ] {
-                let button: id = msg_send![this.native_window, standardWindowButton: button];
-                // Alpha, not hidden: the buttons stay clickable and reachable by VoiceOver.
-                let animator: id = msg_send![button, animator];
-                let _: () = msg_send![animator, setAlphaValue: if visible { 1.0f64 } else { 0.0f64 }];
-            }
+            // Fade the buttons' title-bar view, not the buttons: changing a button lays the title bar
+            // out again, which puts the buttons back at the system position. The transparent title
+            // bar shows nothing else. Alpha, not hidden: the buttons stay clickable and reachable by VoiceOver.
+            let close: id = msg_send![this.native_window, standardWindowButton: NSWindowButton::NSWindowCloseButton];
+            let bar: id = msg_send![close, superview];
+            let animator: id = msg_send![bar, animator];
+            let _: () = msg_send![animator, setAlphaValue: if visible { 1.0f64 } else { 0.0f64 }];
         }
+        this.move_traffic_light();
     }
 
     fn show_character_palette(&self) {
