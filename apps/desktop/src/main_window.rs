@@ -1670,9 +1670,10 @@ pub(crate) fn page_title(text: impl Into<SharedString>) -> Div {
 
 /// The header every page starts with: the title at the left gutter, an optional quiet line under it, and the
 /// page's actions, added with `.child`, at the right end. `lead` clears the window controls when the sidebar
-/// does not cover them (`MainWindow::header_lead`).
+/// does not cover them (`MainWindow::header_lead`). Top-aligned, so a title sits at one height with or without a
+/// subtitle, and the actions meet its line.
 pub(crate) fn page_header(lead: f32, title: impl IntoElement, subtitle: Option<AnyElement>) -> Div {
-    div().debug_selector(|| "page-header".into()).h(px(HEADER_H)).flex_shrink_0().flex().items_center().gap(px(8.))
+    div().debug_selector(|| "page-header".into()).h(px(HEADER_H)).flex_shrink_0().flex().items_start().pt(px(4.)).gap(px(8.))
         .pl(px(lead)).pr(px(PAGE_GUTTER))
         .child(div().debug_selector(|| "page-title".into()).flex_1().min_w(px(0.)).flex().flex_col().child(title).children(subtitle))
 }
@@ -2879,13 +2880,11 @@ impl Render for MainWindow {
         if on_hover != self.lights_on_hover {
             self.lights_on_hover = on_hover;
             self.lights_shown = !on_hover || window.mouse_position().y < LIGHTS_ZONE;
-            window.set_traffic_lights_visible(self.lights_shown);
         }
         // A window in the background gets no pointer moves, so it would keep them shown.
-        if on_hover && self.lights_shown && !window.is_window_active() {
-            self.lights_shown = false;
-            window.set_traffic_lights_visible(false);
-        }
+        if on_hover && !window.is_window_active() { self.lights_shown = false; }
+        // Every frame, so the buttons always match the capsule; unchanged, the call does nothing.
+        window.set_traffic_lights_visible(!on_hover || self.lights_shown);
         let from = slide.map_or(target, |s| s.1);
         let drawn = slide.map_or(target, |(p, from, _)| from + (target - from) * p);
         // A sliding sidebar keeps its wider end's width; only its clip narrows. Full shows at either end: `wide`.

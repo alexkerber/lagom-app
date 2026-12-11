@@ -86,8 +86,9 @@ impl MainWindow {
             .gap(px(2.))
             .pt(px(10.))
             .pb(px(10.))
-            // Running to the top, the rail keeps the title row clear for the window buttons and holds the sidebar button.
-            .when(cfg!(target_os = "macos"), |d| d.pt(px(TITLE_ROW + 10.))
+            // Running to the top, the rail keeps the title row clear for the window buttons and holds the sidebar button
+            // just below their capsule (y 7..43).
+            .when(cfg!(target_os = "macos"), |d| d.pt(px(TITLE_ROW - 2.))
                 .child(button("sidebar-toggle", "icons/sidebar.svg", crate::shortcuts::tip("Full sidebar", "shift-alt-secondary-s"), false)
                     .debug_selector(|| "rail-sidebar-toggle".into())
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleRail), cx)))
