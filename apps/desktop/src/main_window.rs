@@ -2830,6 +2830,8 @@ impl Render for MainWindow {
                     self.agent_sheets.front_since = Some((sheet.serial, std::time::Instant::now()));
                 }
                 self.web.hide();
+                // The sheet has no hover listener, so its buttons stay shown.
+                window.set_traffic_lights_visible(true);
                 return self.agent_sheet(window,cx).into_any_element();
             }
         }
@@ -2986,6 +2988,7 @@ impl Render for MainWindow {
             .when(self.mouse_swiping(), |d| d.cursor(CursorStyle::ClosedHand))
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.web.unfocus()))
             .track_focus(&self.focus)
+            .when(cfg!(target_os = "macos"), |d| d.child(traffic_lights_on_hover()))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| if this.palette.is_none() && !this.mailbox_popover && !this.compose.as_ref().is_some_and(|c| c.read(cx).is_modal()) && matches!(this.page, Page::Mail | Page::Home | Page::Todo) { this.new_task(window, cx); }))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| if !this.overlay_open(cx) { this.select(Inbox::next, cx) }))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| if !this.overlay_open(cx) { this.select(Inbox::prev, cx) }))
@@ -5650,4 +5653,15 @@ mod dispatch {
         cx.simulate_keystrokes("cmd-shift-c");
         assert_eq!(cx.update(|window, cx| c.read(cx).focused_field(window, cx)), Some(1));
     }
+}
+
+/// The window buttons show while the pointer is in the title-bar row (y 11..39) or just below it,
+/// and fade out when it leaves, as in Safari's full screen. `main.rs` hides them at open.
+fn traffic_lights_on_hover() -> impl IntoElement {
+    gpui::canvas(|_, _, _| (), |_, _, window, _| {
+        window.on_mouse_event(|e: &MouseMoveEvent, phase, window, _| {
+            if phase.bubble() { window.set_traffic_lights_visible(e.position.y < px(44.)); }
+        });
+        window.on_mouse_event(|_: &gpui::MouseExitEvent, _, window, _| window.set_traffic_lights_visible(false));
+    }).absolute().size(px(0.))
 }

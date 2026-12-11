@@ -408,6 +408,7 @@ struct MacWindowState {
     select_previous_tab_callback: Option<Box<dyn FnMut()>>,
     toggle_tab_bar_callback: Option<Box<dyn FnMut()>>,
     activated_least_once: bool,
+    traffic_lights_hidden: bool,
 }
 
 impl MacWindowState {
@@ -714,6 +715,7 @@ impl MacWindow {
                 select_previous_tab_callback: None,
                 toggle_tab_bar_callback: None,
                 activated_least_once: false,
+                traffic_lights_hidden: false,
             })));
 
             (*native_window).set_ivar(
@@ -1293,6 +1295,28 @@ impl PlatformWindow for MacWindow {
         // Changing the document edited state resets the traffic light position,
         // so we have to move it again.
         self.0.lock().move_traffic_light();
+    }
+
+    fn set_traffic_lights_visible(&self, visible: bool) {
+        let mut this = self.0.lock();
+        // Full screen keeps them: macOS shows that title bar only on hover anyway.
+        let visible = visible || this.is_fullscreen();
+        if this.traffic_lights_hidden != visible {
+            return;
+        }
+        this.traffic_lights_hidden = !visible;
+        unsafe {
+            for button in [
+                NSWindowButton::NSWindowCloseButton,
+                NSWindowButton::NSWindowMiniaturizeButton,
+                NSWindowButton::NSWindowZoomButton,
+            ] {
+                let button: id = msg_send![this.native_window, standardWindowButton: button];
+                // Alpha, not hidden: the buttons stay clickable and reachable by VoiceOver.
+                let animator: id = msg_send![button, animator];
+                let _: () = msg_send![animator, setAlphaValue: if visible { 1.0f64 } else { 0.0f64 }];
+            }
+        }
     }
 
     fn show_character_palette(&self) {
