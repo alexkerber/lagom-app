@@ -9,7 +9,8 @@
       - iOS: the mail list shows placeholders for about 2 minutes (screen recording, consent to first row) while the tab badge already counts unread mail and the header says "500 left · syncing". Show stored messages as they arrive. #337 shows rows as they arrive; not measured on a device.
       - iOS and Android Calendar show "Calendar not synced yet." right after sign-in, although sign-in should refresh the planner first (see the item above). #337 refreshes the planner during sign-in; not measured on a device.
       - Desktop: a second account that waits for its turn, or shows only in the unified Inbox, can show "Nothing left." before its first Inbox sync starts. Loading rows follow only the current account's sync.
-      - iOS and Android To-do show the lists Work and Private but not My Tasks, which desktop shows for the same account. Not verified why.
+      - [ ] On iOS and Android, verify on device that My Tasks appears alongside Work and Private during the first mail import with Google Tasks access granted.
+        #337 likely fixes this by refreshing Tasks while mail is still syncing.
 - [ ] iOS and Android: pull to refresh in Calendar and To-do reloads only the local store. It should fetch from Google, as the Mail pull does.
 
 - [ ] Builds without Google sign-in list Gmail first under "Other mail" on iOS, Android and desktop. The row opens the shared address form, where a Gmail address uses an app password. Branch `gmail-app-password-row`; closes with its merged PR.
