@@ -1949,7 +1949,7 @@ impl MainWindow {
         }
         div().flex().flex_col().gap(px(2.))
             .child(self.mailbox_row(0, cx))
-            .child(nav("icons/later.svg", "Later", Some(self.inbox.later), open_kind(Kind::Later))
+            .child(nav("icons/later.svg", "Later", self.inbox.find_kind(Kind::Later).map(|f| self.inbox.unread(f)), open_kind(Kind::Later))
                 .on_click(cx.listener(|this, _, _, cx| if matches!(this.page, Page::Mail | Page::Drafts) { this.open_kind(Kind::Later, cx); })))
             .child(self.mailbox_row(2, cx))
             .child(self.mailbox_row(1, cx))
@@ -2464,7 +2464,11 @@ impl MainWindow {
                         } else {
                             controls.child(button(t, "Empty Trash", None).on_click(cx.listener(|this, _, _, cx| { this.confirm_empty_trash = this.can_empty_trash(); cx.notify(); })))
                         }
-                    } else { filter }),
+                    } else { filter })
+                    // The create action ends the header, as on every page; a narrow list keeps only its icon.
+                    .when(self.inbox.open_kind() != Some(Kind::Trash), |d| d.child(if self.list_w >= 400. {
+                        button(t, "New message", Some(t.accent)).on_click(cx.listener(|this, _, window, cx| this.new_message(window, cx)))
+                    } else { new_message_button(t, cx).debug_selector(|| "New message".into()) })),
             )
             .child(
                 {

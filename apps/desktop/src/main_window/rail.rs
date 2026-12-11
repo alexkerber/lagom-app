@@ -195,7 +195,7 @@ mod tests {
         let (view, cx) = super::super::dispatch::open(cx);
         cx.simulate_resize(gpui::size(px(1440.), px(900.)));
         settle(&view, cx);
-        let pages: [(&str, fn() -> Page, Option<&str>); 6] = [("today", || Page::Home, Some("New task")), ("mail", || Page::Mail, None),
+        let pages: [(&str, fn() -> Page, Option<&str>); 6] = [("today", || Page::Home, Some("New task")), ("mail", || Page::Mail, Some("New message")),
             ("calendar", || Page::Calendar, Some("New event")), ("to-do", || Page::Todo, Some("New task")),
             ("settings", || Page::Settings(None), None), ("drafts", || Page::Drafts, None)];
         let mut first: Option<(gpui::Bounds<Pixels>, gpui::Bounds<Pixels>)> = None;
