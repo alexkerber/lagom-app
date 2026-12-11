@@ -459,6 +459,12 @@ impl MacWindowState {
                 zoom_button_frame.origin = CGPoint::new(origin.x.into(), origin.y.into());
                 let _: () = msg_send![zoom_button, setFrame: zoom_button_frame];
                 origin.x += button_spacing;
+
+                // A key or size change shows the title bar again; keep hidden buttons hidden.
+                if self.traffic_lights_hidden {
+                    let bar: id = msg_send![close_button, superview];
+                    let _: () = msg_send![bar, setAlphaValue: 0.0f64];
+                }
             }
         }
     }
@@ -1304,6 +1310,7 @@ impl PlatformWindow for MacWindow {
         if this.traffic_lights_hidden != visible {
             return;
         }
+        this.move_traffic_light();
         this.traffic_lights_hidden = !visible;
         unsafe {
             // Fade the buttons' title-bar view, not the buttons: changing a button lays the title bar
@@ -1314,7 +1321,6 @@ impl PlatformWindow for MacWindow {
             let animator: id = msg_send![bar, animator];
             let _: () = msg_send![animator, setAlphaValue: if visible { 1.0f64 } else { 0.0f64 }];
         }
-        this.move_traffic_light();
     }
 
     fn show_character_palette(&self) {
