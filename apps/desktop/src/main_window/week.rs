@@ -356,11 +356,12 @@ impl MainWindow {
                 }
             }))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| { this.week.drag = None; cx.notify(); })).flex_1().min_w(px(0.)).flex().flex_col()
-            // One line at every width: the title gives way to the controls.
+            // The title keeps one line at every width and gives way to the controls.
             .child(page_header(self.header_lead, div().min_h(px(30.)).flex().items_center().gap(px(6.)).overflow_hidden().whitespace_nowrap()
                     .font_family(font::DISPLAY).text_size(px(size::SUBJECT)).font_weight(FontWeight::BOLD)
-                    .child(div().debug_selector(|| "calendar-title-month".into()).child(self.week.anchor.format("%B").to_string())).child(div().debug_selector(|| "calendar-title-year".into()).text_color(t.ink2).child(self.week.anchor.format("%Y").to_string()))
-                    .when(self.week.view != View::Month, |d| d.child(mono(week_label(start), t.ink2).font_weight(FontWeight::NORMAL).debug_selector(|| "calendar-title-week".into()))), None)
+                    .child(div().debug_selector(|| "calendar-title-month".into()).child(self.week.anchor.format("%B").to_string())).child(div().debug_selector(|| "calendar-title-year".into()).text_color(t.ink2).child(self.week.anchor.format("%Y").to_string())),
+                    // The week goes under the title, as the Inbox's count does.
+                    (self.week.view != View::Month).then(|| mono(week_label(start), t.ink2).one_line().debug_selector(|| "calendar-title-week".into()).into_any_element()))
                 .child(div().flex().items_center().border_1().border_color(t.line).rounded(px(radius::CONTROL))
                     .child(icon_button(&t, "previous-week", "icons/previous.svg", "Previous period · ←").on_click(cx.listener(|this, _, window, cx| { this.move_week(-1, cx); window.focus(&this.focus); })))
                     .child(button(&t, "Today", None).on_click(cx.listener(|this, _, window, cx| { this.move_week(0, cx); window.focus(&this.focus); })))

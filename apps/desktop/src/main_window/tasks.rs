@@ -417,8 +417,8 @@ impl MainWindow {
 
     /// The page's create action at the right end of Today's and To-do's header; the inline rows stay a second way in.
     /// None with no list to add to. Neutral on Today, where Open Inbox is the page's one accent.
-    pub(super) fn new_task_button(&self, accent: bool, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        self.today.default.is_some().then(|| button(&self.theme, "New task", accent.then_some(self.theme.accent))
+    pub(super) fn new_task_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        self.today.default.is_some().then(|| button(&self.theme, "New task", Some(self.theme.accent))
             .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx))))
     }
 
@@ -502,11 +502,14 @@ impl MainWindow {
             let due = t.due.as_deref().filter(|due| due.get(..10).unwrap_or(due) <= self.today.day.as_str());
             (due.is_none(), due, t.position, t.id)
         });
+        // The title field opens right under the heading, where the header's New task points; the row waits at the end.
+        let adding = self.today.default.is_some_and(|list| self.task_input(Edit::Add(list)).is_some());
         div().debug_selector(|| "home-tasks".into()).min_w(px(0.)).flex().flex_col().gap(px(4.))
             .child(home::heading(&t, "To-do").mb(px(8.)))
+            .when(adding, |d| d.child(self.add_task_row(self.today.default, true, cx)))
             .when(tasks.is_empty() && self.today.leaving.is_empty(), |d| d.child(div().text_color(t.ink2).py(px(4.)).child("Nothing to do today")))
             .children(tasks.into_iter().map(|task| self.task_row(task, self.today.leaving.iter().any(|t| t.id == task.id), cx)))
-            .child(self.add_task_row(self.today.default, true, cx))
+            .when(!adding, |d| d.child(self.add_task_row(self.today.default, true, cx)))
             .children(self.task_input(Edit::AddList).map(|input| div().child(input)))
     }
 
@@ -672,7 +675,7 @@ impl MainWindow {
                 .on_click(cx.listener(|this, _, window, cx| this.edit_task(Edit::AddList, window, cx))).into_any_element(),
         });
         div().relative().flex_1().min_w(px(0.)).flex().flex_col().gap(px(16.))
-            .child(page_header(self.header_lead, page_title("To-do"), None).children(self.new_task_button(true, cx)))
+            .child(page_header(self.header_lead, page_title("To-do"), None).children(self.new_task_button(cx)))
                 .when(matches!(self.page, Page::Todo), |d| d.children(self.today.calendar_accounts.iter().filter_map(|(account, _)| {
                     let state = self.today.task_sync.get(&account.id);
                     let text = task_sync_label(self.today.task_access.contains(&account.id), state)?;
