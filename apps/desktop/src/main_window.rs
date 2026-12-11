@@ -415,6 +415,8 @@ pub struct MainWindow {
     window_active: bool,
     /// The sidebar is hidden, so the window buttons show only on hover (`traffic_lights_on_hover`).
     lights_on_hover: bool,
+    /// The window buttons are shown; in `lights_on_hover` a capsule then sits behind them.
+    lights_shown: bool,
     // The list column's width for this render's window size.
     list_w: f32,
     sidebar_w: f32,
@@ -560,6 +562,7 @@ impl MainWindow {
             list_focused: false,
             window_active: false,
             lights_on_hover: false,
+            lights_shown: true,
             list_w,
             sidebar_w,
             glass: glass::Glass::new(window),
@@ -2835,7 +2838,7 @@ impl Render for MainWindow {
                 self.web.hide();
                 // The sheet has no hover listener, so its buttons stay shown.
                 window.set_traffic_lights_visible(true);
-                self.lights_on_hover = false;
+                (self.lights_on_hover, self.lights_shown) = (false, true);
                 return self.agent_sheet(window,cx).into_any_element();
             }
         }
@@ -2867,10 +2870,12 @@ impl Render for MainWindow {
             (t < 1.).then(|| (ease_out_quint()(t), from, hiding))
         });
         if slide.is_some() { window.request_animation_frame(); } else { self.sidebar_slide = None; }
-        let on_hover = cfg!(target_os = "macos") && target == 0. && slide.is_none() && !self.welcome();
+        // The rail or no sidebar: the window buttons show only while the pointer is at the top.
+        let on_hover = cfg!(target_os = "macos") && target <= RAIL_W + 0.5 && slide.is_none() && !self.welcome();
         if on_hover != self.lights_on_hover {
             self.lights_on_hover = on_hover;
-            window.set_traffic_lights_visible(!on_hover || window.mouse_position().y < LIGHTS_ZONE);
+            self.lights_shown = !on_hover || window.mouse_position().y < LIGHTS_ZONE;
+            window.set_traffic_lights_visible(self.lights_shown);
         }
         let from = slide.map_or(target, |s| s.1);
         let drawn = slide.map_or(target, |(p, from, _)| from + (target - from) * p);
@@ -2997,7 +3002,7 @@ impl Render for MainWindow {
             .when(self.mouse_swiping(), |d| d.cursor(CursorStyle::ClosedHand))
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.web.unfocus()))
             .track_focus(&self.focus)
-            .when(self.lights_on_hover, |d| d.child(traffic_lights_on_hover()))
+            .when(self.lights_on_hover, |d| d.child(traffic_lights_on_hover(cx)))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| if this.palette.is_none() && !this.mailbox_popover && !this.compose.as_ref().is_some_and(|c| c.read(cx).is_modal()) && matches!(this.page, Page::Mail | Page::Home | Page::Todo) { this.new_task(window, cx); }))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| if !this.overlay_open(cx) { this.select(Inbox::next, cx) }))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| if !this.overlay_open(cx) { this.select(Inbox::prev, cx) }))
@@ -3102,6 +3107,7 @@ impl Render for MainWindow {
             )
             .when(!welcome && slide.is_none() && drawn > 0., |d| d.child(self.divider(Divider::Sidebar, self.sidebar_w - 3., cx)))
             // One place in every state, so the way back never moves.
+            .when(self.lights_on_hover && self.lights_shown, |d| d.child(self.controls_capsule()))
             .when(!welcome, |d| d.child(self.sidebar_button()))
             // With no sidebar, Search and New message stay on screen beside the sidebar button.
             .when(!welcome && self.panes.sidebar_hidden && drawn == 0., |d| d.child(self.hidden_row(cx)))
@@ -5669,11 +5675,18 @@ const LIGHTS_ZONE: Pixels = px(44.);
 
 /// With the sidebar hidden, the window buttons show while the pointer is in the title-bar row
 /// and fade out when it leaves.
-fn traffic_lights_on_hover() -> impl IntoElement {
-    gpui::canvas(|_, _, _| (), |_, _, window, _| {
-        window.on_mouse_event(|e: &MouseMoveEvent, phase, window, _| {
-            if phase.bubble() { window.set_traffic_lights_visible(e.position.y < LIGHTS_ZONE); }
-        });
-        window.on_mouse_event(|_: &gpui::MouseExitEvent, _, window, _| window.set_traffic_lights_visible(false));
+fn traffic_lights_on_hover(cx: &mut Context<MainWindow>) -> impl IntoElement {
+    let show = |shown: bool| move |this: &mut MainWindow, window: &mut Window, cx: &mut Context<MainWindow>| {
+        if this.lights_shown != shown {
+            this.lights_shown = shown;
+            window.set_traffic_lights_visible(shown);
+            cx.notify();
+        }
+    };
+    let on_move = cx.listener(move |this, e: &MouseMoveEvent, window, cx| show(e.position.y < LIGHTS_ZONE)(this, window, cx));
+    let on_exit = cx.listener(move |this, _: &gpui::MouseExitEvent, window, cx| show(false)(this, window, cx));
+    gpui::canvas(|_, _, _| (), move |_, _, window, _| {
+        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| if phase.bubble() { on_move(e, window, cx) });
+        window.on_mouse_event(move |e: &gpui::MouseExitEvent, _, window, cx| on_exit(e, window, cx));
     }).absolute().size(px(0.))
 }

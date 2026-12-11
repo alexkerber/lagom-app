@@ -52,6 +52,15 @@ impl MainWindow {
             .on_click(move |_, window, cx| if hidden { window.dispatch_action(Box::new(ToggleSidebar), cx) } else { window.dispatch_action(Box::new(ToggleRail), cx) })
     }
 
+    /// Behind the window buttons and the sidebar button (with no sidebar, also Search and New message)
+    /// while the pointer reveals them over the rail or the page.
+    pub(super) fn controls_capsule(&self) -> Div {
+        let t = &self.theme;
+        div().absolute().left(px(8.)).top(px(TOGGLE_Y - 4.)).h(px(ICON + 8.))
+            .w(px(controls_end(self.panes.sidebar_hidden) - 16. + 4. - 8.))
+            .rounded_full().bg(t.raised).border_1().border_color(t.line)
+    }
+
     /// With no sidebar: Search and New message right after the sidebar button, as the full sidebar's title row has them.
     pub(super) fn hidden_row(&self, cx: &mut Context<Self>) -> Div {
         div().absolute().occlude().left(px(TOGGLE_X + ICON)).top(px(TOGGLE_Y)).flex()
