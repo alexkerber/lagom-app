@@ -3124,7 +3124,8 @@ impl Render for MainWindow {
                     clip.when(rail_part < 1., |d| d.child(sidebar(cx).opacity(1. - rail_part)))
                         .when(rail_part > 0., |d| d.child(div().absolute().top_0().left_0().h_full().opacity(rail_part).child(self.rail(viewport_h, cx))))
                 };
-                d.child(div().w(px(drawn)).h_full().flex_shrink_0().flex().flex_col().when(inset > 0., |d| d.bg(t.bg))
+                d.child(div().w(px(drawn)).h_full().flex_shrink_0().flex().flex_col().relative()
+                    .when(inset > 0., |d| d.child(glass::gutter(t.bg, inset, WINDOW_RADIUS - inset)))
                     // The title row above the rail is the page colour: the page header continues across it to the
                     // window controls. The window itself is transparent.
                     .when(!cfg!(target_os = "macos"), |d| d.child(div().h(px(rail::TITLE_ROW * rail_part)).flex_shrink_0().bg(t.bg))).child(clip))

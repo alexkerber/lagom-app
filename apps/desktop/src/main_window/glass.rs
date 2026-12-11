@@ -50,6 +50,20 @@ impl Glass {
     }
 }
 
+/// The page colour around a floating panel inset `inset` from the left, top and bottom: a ring whose inner edge is
+/// the panel's rounded outline, so the glass inside stays clear. Its outer edge runs off the window and under the
+/// content to the right.
+pub(super) fn gutter(color: Rgba, inset: f32, radius: f32) -> impl IntoElement {
+    use gpui::{point, px, size, Bounds};
+    gpui::canvas(|_, _, _| {}, move |bounds, _, window, _| {
+        let ring = 64.;
+        let panel = Bounds::new(point(bounds.origin.x + px(inset), bounds.origin.y + px(inset)),
+            size(bounds.size.width - px(inset), bounds.size.height - px(2. * inset)));
+        window.paint_quad(gpui::quad(panel.dilate(px(ring)), px(radius + ring), gpui::transparent_black(), px(ring),
+            color, gpui::BorderStyle::Solid));
+    }).absolute().inset_0()
+}
+
 #[cfg(target_os = "macos")]
 mod native {
     use gpui::{Bounds, Pixels, Window};
