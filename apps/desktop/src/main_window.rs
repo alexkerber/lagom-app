@@ -2465,10 +2465,8 @@ impl MainWindow {
                             controls.child(button(t, "Empty Trash", None).on_click(cx.listener(|this, _, _, cx| { this.confirm_empty_trash = this.can_empty_trash(); cx.notify(); })))
                         }
                     } else { filter })
-                    // The create action ends the header, as on every page; a narrow list keeps only its icon.
-                    .when(self.inbox.open_kind() != Some(Kind::Trash), |d| d.child(if self.list_w >= 400. {
-                        button(t, "New message", Some(t.accent)).on_click(cx.listener(|this, _, window, cx| this.new_message(window, cx)))
-                    } else { new_message_button(t, cx).debug_selector(|| "New message".into()) })),
+                    // The create action ends the header, as on every page. An icon: Done is the reading pane's one filled button.
+                    .when(self.inbox.open_kind() != Some(Kind::Trash), |d| d.child(new_message_button(t, cx).debug_selector(|| "New message".into()))),
             )
             .child(
                 {
