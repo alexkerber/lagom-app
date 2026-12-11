@@ -413,6 +413,16 @@ pub struct MainWindow {
     // The list has the keys and the window is active: selection in the accent. Set each render.
     list_focused: bool,
     window_active: bool,
+    /// The sidebar is hidden, so the window buttons show only on hover (`traffic_lights_on_hover`).
+    lights_on_hover: bool,
+    /// The window buttons are shown; in `lights_on_hover` a capsule then sits behind them.
+    lights_shown: bool,
+    /// The window was active at the last frame; on return the pointer is read again.
+    lights_active: bool,
+    /// The buttons' capsule and the header's step aside, 0 to 1, eased (`Fade`).
+    lights_fade: Fade,
+    /// The list count and when it last changed: it rolls in only then, not when it first shows or the list reappears.
+    left_change: (Option<usize>, Option<std::time::Instant>),
     // The list column's width for this render's window size.
     list_w: f32,
     sidebar_w: f32,
@@ -557,6 +567,11 @@ impl MainWindow {
             glide: None,
             list_focused: false,
             window_active: false,
+            lights_on_hover: false,
+            lights_shown: true,
+            lights_active: true,
+            lights_fade: Fade::default(),
+            left_change: (None, None),
             list_w,
             sidebar_w,
             glass: glass::Glass::new(window),
@@ -763,6 +778,8 @@ impl MainWindow {
     fn open_palette(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
         if crate::command_palette::move_query(query).is_some() && !self.prepare_move(query, window, cx) { return; }
         self.mailbox_popover = false;
+        // A task menu paints above the palette; it would stay clickable under it.
+        self.today.menu = None;
         // The overlay swallows the gesture's Ended, so end a swipe now.
         self.release(false, cx);
         // The overlay takes ⌘Z, so the toast's Undo would not work while it is open.
@@ -1661,9 +1678,10 @@ pub(crate) fn page_title(text: impl Into<SharedString>) -> Div {
 
 /// The header every page starts with: the title at the left gutter, an optional quiet line under it, and the
 /// page's actions, added with `.child`, at the right end. `lead` clears the window controls when the sidebar
-/// does not cover them (`MainWindow::header_lead`).
+/// does not cover them (`MainWindow::header_lead`). Top-aligned, so a title sits at one height with or without a
+/// subtitle, and the actions meet its line.
 pub(crate) fn page_header(lead: f32, title: impl IntoElement, subtitle: Option<AnyElement>) -> Div {
-    div().debug_selector(|| "page-header".into()).h(px(HEADER_H)).flex_shrink_0().flex().items_center().gap(px(8.))
+    div().debug_selector(|| "page-header".into()).h(px(HEADER_H)).flex_shrink_0().flex().items_start().pt(px(4.)).gap(px(8.))
         .pl(px(lead)).pr(px(PAGE_GUTTER))
         .child(div().debug_selector(|| "page-title".into()).flex_1().min_w(px(0.)).flex().flex_col().child(title).children(subtitle))
 }
@@ -1936,7 +1954,8 @@ impl MainWindow {
         }
         div().flex().flex_col().gap(px(2.))
             .child(self.mailbox_row(0, cx))
-            .child(nav("icons/later.svg", "Later", Some(self.inbox.later), open_kind(Kind::Later))
+            // No count: the store keeps no unread count for snoozed mail, and the sidebar counts only unread.
+            .child(nav("icons/later.svg", "Later", None, open_kind(Kind::Later))
                 .on_click(cx.listener(|this, _, _, cx| if matches!(this.page, Page::Mail | Page::Drafts) { this.open_kind(Kind::Later, cx); })))
             .child(self.mailbox_row(2, cx))
             .child(self.mailbox_row(1, cx))
@@ -1997,13 +2016,11 @@ impl MainWindow {
             // Elsewhere the same row tops the sidebar. The sidebar button floats above it (`sidebar_button`).
             .pt(px(if cfg!(target_os = "macos") { 11. } else { 12. }))
             // No tab stop: Tab would leave Compose's field cycle. ⌘K and the menu are the keyboard route.
-            // No gap, and 2 pt into the sidebar's padding: at the narrowest sidebar (180) the two buttons then just
-            // clear the sidebar button on macOS (x 114).
+            // 2 pt into the sidebar's padding. New message is the Mail header's create action, with ⌘N.
             .child(div().flex().flex_shrink_0().justify_end().mr(px(-2.))
                 .child(icon_button(t, "search", "icons/search.svg", crate::shortcuts::tip("Search", "secondary-k"))
                     // The same action as ⌘K and the menu, so all three open it on the same pages.
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx)))
-                .child(new_message_button(t, cx)))
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx))))
             .child(div().id("sidebar-content").flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&self.sidebar_scroll).flex().flex_col().gap(px(20.))
                 .child(div()
                     .flex()
@@ -2382,7 +2399,7 @@ impl MainWindow {
         let loading = self.inbox.list().is_empty() && self.list_loading();
         if loading { rows.push(calm(loading_rows(t), "list-loading")); }
 
-        let filter = div()
+        let filter = div().debug_selector(|| "list-filter".into())
             .flex().p(px(2.)).rounded(px(radius::CONTROL)).bg(t.subtle)
             .border_1().border_color(t.line).text_size(px(size::SMALL))
             .children([("All", false, "filter-all"), ("Unread", true, "filter-unread")].into_iter().map(|(label, unread, id)| {
@@ -2426,7 +2443,8 @@ impl MainWindow {
                 page_header(self.header_lead, page_title(self.list_title()).one_line(), Some(div().id("sync-status").flex().items_center().gap(px(6.))
                         // Synced is the quiet default: the cloud shows only while it syncs or fails.
                         .when(self.sync_icon() != "icons/cloud-synced.svg", |d| d.child(icon(self.sync_icon(), t.ink2, 16.)))
-                        .child(roll(mono(subtitle, t.ink2).one_line(), format!("left-{left}")))
+                        .child(if self.left_change.1.is_some_and(|at| at.elapsed() < MOTION) { roll(mono(subtitle, t.ink2).one_line(), format!("left-{left}")) }
+                            else { mono(subtitle, t.ink2).one_line().into_any_element() })
                         // A failed sync says why on hover and tries again on click.
                         .when_some(self.sync_error(), |d, error| {
                             let theme = *t;
@@ -2450,7 +2468,9 @@ impl MainWindow {
                         } else {
                             controls.child(button(t, "Empty Trash", None).on_click(cx.listener(|this, _, _, cx| { this.confirm_empty_trash = this.can_empty_trash(); cx.notify(); })))
                         }
-                    } else { filter }),
+                    } else { filter })
+                    // The create action ends the header, as on every page. An icon: Done is the reading pane's one filled button.
+                    .when(self.inbox.open_kind() != Some(Kind::Trash), |d| d.child(new_message_button(t, cx).debug_selector(|| "New message".into()))),
             )
             .child(
                 {
@@ -2545,7 +2565,8 @@ impl MainWindow {
             .flex_col()
             .child(
                 toolbar()
-                    .flex_wrap().h_auto().min_h(px(HEADER_H)).py(px(8.))
+                    // The first row centres on the page title's line (y 26), as the list's filter does.
+                    .flex_wrap().h_auto().min_h(px(HEADER_H)).pb(px(16.))
                     .pl(px(TOOLBAR_LEAD)).pr(px(PAGE_GUTTER))
                     // Reply, Later, More and Done, in the same order as iOS and Android.
                     .child(polish::shortcut_button(t, "Reply", None, self.hints.visible).on_click(cx.listener(|this, _, window, cx| this.open_compose(true, window, cx))))
@@ -2830,6 +2851,9 @@ impl Render for MainWindow {
                     self.agent_sheets.front_since = Some((sheet.serial, std::time::Instant::now()));
                 }
                 self.web.hide();
+                // The sheet has no hover listener, so its buttons stay shown.
+                window.set_traffic_lights_visible(true);
+                (self.lights_on_hover, self.lights_shown) = (false, true);
                 return self.agent_sheet(window,cx).into_any_element();
             }
         }
@@ -2861,6 +2885,21 @@ impl Render for MainWindow {
             (t < 1.).then(|| (ease_out_quint()(t), from, hiding))
         });
         if slide.is_some() { window.request_animation_frame(); } else { self.sidebar_slide = None; }
+        // Beside the rail the window buttons show only while the pointer is at the top: the rail then runs to
+        // the top with the sidebar button in it, and the page header takes the row (`rail::LIGHTS_END`).
+        let on_hover = cfg!(target_os = "macos") && target > 0. && target <= RAIL_W + 0.5 && !self.welcome();
+        if on_hover != self.lights_on_hover {
+            self.lights_on_hover = on_hover;
+            self.lights_shown = !on_hover || window.mouse_position().y < LIGHTS_ZONE;
+        }
+        // A window in the background gets no pointer moves, so it would keep them shown.
+        // Back in front, a pointer left in the top strip shows them again.
+        let active = window.is_window_active();
+        if on_hover && active != self.lights_active { self.lights_shown = active && window.mouse_position().y < LIGHTS_ZONE; }
+        self.lights_active = active;
+        if on_hover && !active { self.lights_shown = false; }
+        // Every frame, so the buttons always match the capsule; unchanged, the call does nothing.
+        window.set_traffic_lights_visible(!on_hover || self.lights_shown);
         let from = slide.map_or(target, |s| s.1);
         let drawn = slide.map_or(target, |(p, from, _)| from + (target - from) * p);
         // A sliding sidebar keeps its wider end's width; only its clip narrows. Full shows at either end: `wide`.
@@ -2882,10 +2921,22 @@ impl Render for MainWindow {
         self.forget_hidden_images(cx);
         crate::rich::release(window, cx);
         let welcome = self.welcome();
+        let left = self.inbox.shown_count();
+        if self.left_change.0 != Some(left) { self.left_change = (Some(left), self.left_change.0.map(|_| std::time::Instant::now())); }
         self.sidebar_shown_w = if welcome { 0. } else { drawn };
-        // The page header shares the window controls' row in every sidebar state, so it never moves.
-        // Beside the rail or with no sidebar, it starts after the controls instead (`header_lead`).
-        self.header_lead = if welcome { PAGE_GUTTER } else { (rail::controls_end(self.panes.sidebar_hidden) - drawn).max(PAGE_GUTTER) };
+        // The page header shares the window controls' row in every sidebar state.
+        // Beside the full sidebar or with none, it starts after the controls (`header_lead`).
+        let classic = (rail::controls_end(self.panes.sidebar_hidden) - drawn).max(PAGE_GUTTER);
+        // macOS: the rail runs to the top and holds the sidebar button, so the header starts at the rail.
+        // The window buttons fade in over its start, and it steps aside while they show.
+        let shown = self.lights_fade.step(if self.lights_on_hover && self.lights_shown { 1. } else { 0. }, window);
+        let rail_lead = PAGE_GUTTER + shown * (rail::LIGHTS_END + 16. - drawn - PAGE_GUTTER).max(0.);
+        // The sidebar button over the title row: none beside the rail, faded by how much the rail shows.
+        let (rail_shows, toggle_alpha) = if cfg!(target_os = "macos") {
+            let rail_shows = rail_part * (drawn / RAIL_W).min(1.);
+            (rail_shows, 1. - rail_shows)
+        } else { (0., 1.) };
+        self.header_lead = if welcome { PAGE_GUTTER } else { rail_lead + (classic - rail_lead) * toggle_alpha };
         // Add Account has no page header: its Back button starts below the controls when they reach into the page.
         let below_controls = matches!(self.page, Page::AddAccount(_)) && self.header_lead > PAGE_GUTTER;
         let panel_top = if welcome { 36. } else if below_controls { rail::TITLE_ROW } else { 8. };
@@ -2986,6 +3037,7 @@ impl Render for MainWindow {
             .when(self.mouse_swiping(), |d| d.cursor(CursorStyle::ClosedHand))
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.web.unfocus()))
             .track_focus(&self.focus)
+            .when(self.lights_on_hover, |d| d.child(traffic_lights_on_hover(cx)))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| if this.palette.is_none() && !this.mailbox_popover && !this.compose.as_ref().is_some_and(|c| c.read(cx).is_modal()) && matches!(this.page, Page::Mail | Page::Home | Page::Todo) { this.new_task(window, cx); }))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| if !this.overlay_open(cx) { this.select(Inbox::next, cx) }))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| if !this.overlay_open(cx) { this.select(Inbox::prev, cx) }))
@@ -3068,7 +3120,7 @@ impl Render for MainWindow {
                 d.child(div().w(px(drawn)).h_full().flex_shrink_0().flex().flex_col()
                     // The title row above the rail is the page colour: the page header continues across it to the
                     // window controls. The window itself is transparent.
-                    .child(div().h(px(rail::TITLE_ROW * rail_part)).flex_shrink_0().bg(t.bg)).child(clip))
+                    .when(!cfg!(target_os = "macos"), |d| d.child(div().h(px(rail::TITLE_ROW * rail_part)).flex_shrink_0().bg(t.bg))).child(clip))
             })
             .child(
                 // The content meets the sidebar or the rail at a straight edge.
@@ -3090,9 +3142,10 @@ impl Render for MainWindow {
             )
             .when(!welcome && slide.is_none() && drawn > 0., |d| d.child(self.divider(Divider::Sidebar, self.sidebar_w - 3., cx)))
             // One place in every state, so the way back never moves.
-            .when(!welcome, |d| d.child(self.sidebar_button()))
+            .when(shown > 0.01, |d| d.child(self.controls_capsule().opacity(shown * rail_shows)))
+            .when(!welcome && toggle_alpha > 0.01, |d| d.child(self.sidebar_button().opacity(toggle_alpha)))
             // With no sidebar, Search and New message stay on screen beside the sidebar button.
-            .when(!welcome && self.panes.sidebar_hidden && drawn == 0., |d| d.child(self.hidden_row(cx)))
+            .when(!welcome && self.panes.sidebar_hidden && drawn == 0., |d| d.child(self.hidden_row()))
             // A click anywhere outside the rail's popover closes it, and does nothing else.
             .when(self.mailbox_popover, |d| d.child(div().id("mailbox-popover-backdrop").absolute().inset_0().occlude()
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| { this.mailbox_popover = false; cx.notify(); }))))
@@ -4984,12 +5037,10 @@ mod dispatch {
         let (view, cx) = open(cx);
         frame(cx);
         let search = cx.debug_bounds("search").unwrap();
-        let new = cx.debug_bounds("new-message").unwrap();
-        // The traffic lights' row is y 11..39 (centre 25); New message ends at the sidebar's right padding, Search beside it.
+        // The traffic lights' row is y 11..39 (centre 25); Search ends at the sidebar's right padding.
         let sidebar = view.read_with(cx, |v, _| v.sidebar_w);
         let row = if cfg!(target_os = "macos") { 25. } else { 26. };
-        assert_eq!((f32::from(new.center().y), f32::from(new.right())), (row, sidebar - 10.));
-        assert_eq!((f32::from(search.center().y), search.right()), (row, new.left()));
+        assert_eq!((f32::from(search.center().y), f32::from(search.right())), (row, sidebar - 10.));
         cx.simulate_click(search.center(), Default::default());
         assert_eq!(view.read_with(cx, |v, cx| v.palette.as_ref().map(|p| p.read(cx).query(cx))).as_deref(), Some(""));
     }
@@ -5650,4 +5701,45 @@ mod dispatch {
         cx.simulate_keystrokes("cmd-shift-c");
         assert_eq!(cx.update(|window, cx| c.read(cx).focused_field(window, cx)), Some(1));
     }
+}
+
+/// A value eased toward its target over `SLIDE`; with reduced motion it jumps.
+#[derive(Default)]
+struct Fade { shown: f32, from: f32, to: f32, at: Option<std::time::Instant> }
+
+impl Fade {
+    fn step(&mut self, to: f32, window: &mut Window) -> f32 {
+        if to != self.to {
+            (self.from, self.to, self.at) = (self.shown, to, (!crate::motion::reduced()).then(std::time::Instant::now));
+        }
+        self.shown = match self.at {
+            Some(at) if at.elapsed() < SLIDE => {
+                window.request_animation_frame();
+                self.from + (self.to - self.from) * ease_out_quint()(at.elapsed().as_secs_f32() / SLIDE.as_secs_f32())
+            }
+            _ => { self.at = None; self.to }
+        };
+        self.shown
+    }
+}
+
+/// The title-bar row is y 11..39; the zone ends a little below it.
+const LIGHTS_ZONE: Pixels = px(44.);
+
+/// With the sidebar hidden, the window buttons show while the pointer is in the title-bar row
+/// and fade out when it leaves.
+fn traffic_lights_on_hover(cx: &mut Context<MainWindow>) -> impl IntoElement {
+    let show = |shown: bool| move |this: &mut MainWindow, window: &mut Window, cx: &mut Context<MainWindow>| {
+        if this.lights_shown != shown {
+            this.lights_shown = shown;
+            window.set_traffic_lights_visible(shown);
+            cx.notify();
+        }
+    };
+    let on_move = cx.listener(move |this, e: &MouseMoveEvent, window, cx| show(e.position.y < LIGHTS_ZONE)(this, window, cx));
+    let on_exit = cx.listener(move |this, _: &gpui::MouseExitEvent, window, cx| show(false)(this, window, cx));
+    gpui::canvas(|_, _, _| (), move |_, _, window, _| {
+        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| if phase.bubble() { on_move(e, window, cx) });
+        window.on_mouse_event(move |e: &gpui::MouseExitEvent, _, window, cx| on_exit(e, window, cx));
+    }).absolute().size(px(0.))
 }

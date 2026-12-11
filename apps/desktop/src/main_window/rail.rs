@@ -11,13 +11,15 @@ const POPOVER_W: f32 = 248.;
 /// The sidebar button's top left. macOS: 8 px after the traffic lights, which span x 18..78, on their centre line.
 const TOGGLE_X: f32 = if cfg!(target_os = "macos") { 86. } else { 12. };
 const TOGGLE_Y: f32 = if cfg!(target_os = "macos") { 11. } else { 12. };
+/// The capsule behind the window buttons ends here (they span x 18..78).
+pub(super) const LIGHTS_END: f32 = 88.;
 /// An icon button's side (`icon_button`).
 const ICON: f32 = 28.;
 
-/// Where the window controls end in the top row: the sidebar button, and with no sidebar Search and New message
-/// after it, plus a gap. A page header beside the rail or with no sidebar starts here.
+/// Where the window controls end in the top row: the sidebar button, and with no sidebar Search after it, plus a gap.
+/// A page header beside the rail or with no sidebar starts here.
 pub(super) fn controls_end(hidden: bool) -> f32 {
-    TOGGLE_X + ICON + if hidden { 2. * ICON } else { 0. } + 16.
+    TOGGLE_X + ICON + if hidden { ICON } else { 0. } + 16.
 }
 
 impl MainWindow {
@@ -36,7 +38,6 @@ impl MainWindow {
 
     /// The sidebar button: in the title-bar row after the traffic lights (macOS) or at the top left, in every state.
     pub(super) fn sidebar_button(&self) -> Stateful<Div> {
-        let mac = cfg!(target_os = "macos");
         let hidden = self.panes.sidebar_hidden;
         let tip = match (hidden, self.panes.sidebar_rail) {
             (true, _) => crate::shortcuts::tip("Show sidebar", "alt-secondary-s"),
@@ -52,12 +53,18 @@ impl MainWindow {
             .on_click(move |_, window, cx| if hidden { window.dispatch_action(Box::new(ToggleSidebar), cx) } else { window.dispatch_action(Box::new(ToggleRail), cx) })
     }
 
-    /// With no sidebar: Search and New message right after the sidebar button, as the full sidebar's title row has them.
-    pub(super) fn hidden_row(&self, cx: &mut Context<Self>) -> Div {
+    /// Behind the window buttons while the pointer reveals them over the top of the rail.
+    pub(super) fn controls_capsule(&self) -> Div {
+        let t = &self.theme;
+        div().absolute().left(px(8.)).top(px(TOGGLE_Y - 4.)).h(px(ICON + 8.)).w(px(LIGHTS_END - 8.))
+            .rounded_full().bg(t.raised).border_1().border_color(t.line)
+    }
+
+    /// With no sidebar: Search right after the sidebar button, as the full sidebar's title row has it.
+    pub(super) fn hidden_row(&self) -> Div {
         div().absolute().occlude().left(px(TOGGLE_X + ICON)).top(px(TOGGLE_Y)).flex()
             .child(icon_button(&self.theme, "search", "icons/search.svg", crate::shortcuts::tip("Search", "secondary-k"))
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx)))
-            .child(new_message_button(&self.theme, cx))
     }
 
     pub(super) fn rail(&self, viewport_h: f32, cx: &mut Context<Self>) -> Div {
@@ -77,10 +84,15 @@ impl MainWindow {
             .gap(px(2.))
             .pt(px(10.))
             .pb(px(10.))
+            // Running to the top, the rail keeps the title row clear for the window buttons and holds the sidebar button
+            // just below their capsule (y 7..43).
+            .when(cfg!(target_os = "macos"), |d| d.pt(px(TITLE_ROW - 2.))
+                .child(button("sidebar-toggle", "icons/sidebar.svg", crate::shortcuts::tip("Full sidebar", "shift-alt-secondary-s"), false)
+                    .debug_selector(|| "rail-sidebar-toggle".into())
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleRail), cx)))
+                .child(div().h(px(8.)).flex_shrink_0()))
             .child(button("rail-search", "icons/search.svg", crate::shortcuts::tip("Search", "secondary-k"), false)
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx)))
-            .child(button("rail-new-message", "icons/new-message.svg", "New message".into(), false)
-                .on_click(cx.listener(|this, _, window, cx| this.new_message(window, cx))))
             .child(div().h(px(8.)).flex_shrink_0())
             .children(SECTIONS.iter().enumerate().map(|(ix, &(_, path))| {
                 let active = matches!((&self.page, ix), (Page::Home, 0) | (Page::Mail | Page::Drafts, 1) | (Page::Calendar, 2) | (Page::Todo, 3));
@@ -161,11 +173,25 @@ mod tests {
     }
 
     #[gpui::test]
+    fn mail_actions_share_the_title_line(cx: &mut TestAppContext) {
+        let (_view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "inbox", window, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); });
+        // The list's filter and the message toolbar sit on the title's first line.
+        let title = cx.debug_bounds("page-title").unwrap();
+        let line = title.top() + px(15.);
+        for s in ["list-filter", "pop-out", "message-counter"] {
+            let y = cx.debug_bounds(s).unwrap().center().y;
+            assert!((y - line).abs() <= px(1.5), "{s} at {y:?}, title line at {line:?}");
+        }
+    }
+
+    #[gpui::test]
     fn every_page_has_one_header_with_its_create_action_and_a_hint_bar(cx: &mut TestAppContext) {
         let (view, cx) = super::super::dispatch::open(cx);
         cx.simulate_resize(gpui::size(px(1440.), px(900.)));
         settle(&view, cx);
-        let pages: [(&str, fn() -> Page, Option<&str>); 6] = [("today", || Page::Home, Some("New task")), ("mail", || Page::Mail, None),
+        let pages: [(&str, fn() -> Page, Option<&str>); 6] = [("today", || Page::Home, Some("New task")), ("mail", || Page::Mail, Some("New message")),
             ("calendar", || Page::Calendar, Some("New event")), ("to-do", || Page::Todo, Some("New task")),
             ("settings", || Page::Settings(None), None), ("drafts", || Page::Drafts, None)];
         let mut first: Option<(gpui::Bounds<Pixels>, gpui::Bounds<Pixels>)> = None;
@@ -190,10 +216,9 @@ mod tests {
                 assert_eq!(hint.left(), header.left(), "{name}");
             }
         }
-        // New message is on screen on every page, beside Search; it opens a new message.
-        show(&view, Page::Home, cx);
-        let new = cx.debug_bounds("new-message").unwrap();
-        assert_eq!(new.left(), cx.debug_bounds("search").unwrap().right());
+        // Mail's create action opens a new message.
+        show(&view, Page::Mail, cx);
+        let new = cx.debug_bounds("New message").unwrap();
         cx.simulate_click(new.center(), Default::default());
         cx.run_until_parked();
         assert!(view.read_with(cx, |v, _| v.compose.is_some()));
@@ -216,6 +241,13 @@ mod tests {
                 // One line at one height and one top in every mode.
                 let (top, height) = *row.get_or_insert((header.top(), header.size.height));
                 assert_eq!((header.top(), header.size.height), (top, height), "{page} hidden {hidden} rail {rail}");
+                // macOS: beside the rail the sidebar button is the rail's first button, and the title starts at the rail.
+                if cfg!(target_os = "macos") && rail && !hidden {
+                    let toggle = cx.debug_bounds("rail-sidebar-toggle").unwrap();
+                    assert!(toggle.right() <= px(RAIL_W), "{page} {toggle:?}");
+                    assert_eq!(title.left(), px(RAIL_W + PAGE_GUTTER), "{page}");
+                    continue;
+                }
                 // The title starts after the window controls on the same row.
                 let toggle = cx.debug_bounds("sidebar-toggle").unwrap();
                 assert!(toggle.center().y > header.top() - px(8.) && toggle.center().y < header.bottom());
@@ -224,7 +256,6 @@ mod tests {
                     // Search stays on screen with no sidebar, beside the sidebar button.
                     let search = cx.debug_bounds("search").unwrap();
                     assert_eq!((search.left(), search.top()), (toggle.right(), toggle.top()));
-                    assert!(title.left() >= cx.debug_bounds("new-message").unwrap().right());
                 }
             }
         }
@@ -268,11 +299,14 @@ mod tests {
         cx.dispatch_action(ToggleRail);
         settle(&view, cx);
         view.read_with(cx, |v, _| assert_eq!((v.panes.sidebar_hidden, v.panes.sidebar_rail), (false, true)));
-        // The sidebar button stays in one place: rail to full, full to rail, and hidden back to what it was.
-        let button = cx.debug_bounds("sidebar-toggle").unwrap();
+        // The sidebar button goes rail to full, full to rail, and hidden back to what it was. macOS: beside the
+        // rail it is the rail's first button; elsewhere it stays in one place.
+        // Debug bounds outlive their element, so pick the button the mode shows.
+        let beside_rail = |cx: &mut VisualTestContext| cfg!(target_os = "macos") && view.read_with(cx, |v, _| v.panes.sidebar_rail && !v.panes.sidebar_hidden);
+        let fixed = cx.debug_bounds("sidebar-toggle").unwrap();
         let click = |cx: &mut VisualTestContext| {
-            assert_eq!(cx.debug_bounds("sidebar-toggle").unwrap(), button);
-            cx.simulate_click(button.center(), Default::default());
+            let at = if beside_rail(cx) { cx.debug_bounds("rail-sidebar-toggle").unwrap() } else { fixed }.center();
+            cx.simulate_click(at, Default::default());
             settle(&view, cx);
         };
         click(cx);

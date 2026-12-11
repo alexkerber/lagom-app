@@ -408,6 +408,7 @@ struct MacWindowState {
     select_previous_tab_callback: Option<Box<dyn FnMut()>>,
     toggle_tab_bar_callback: Option<Box<dyn FnMut()>>,
     activated_least_once: bool,
+    traffic_lights_hidden: bool,
 }
 
 impl MacWindowState {
@@ -458,6 +459,12 @@ impl MacWindowState {
                 zoom_button_frame.origin = CGPoint::new(origin.x.into(), origin.y.into());
                 let _: () = msg_send![zoom_button, setFrame: zoom_button_frame];
                 origin.x += button_spacing;
+
+                // A key or size change shows the title bar again; keep hidden buttons hidden.
+                if self.traffic_lights_hidden {
+                    let bar: id = msg_send![close_button, superview];
+                    let _: () = msg_send![bar, setAlphaValue: 0.0f64];
+                }
             }
         }
     }
@@ -714,6 +721,7 @@ impl MacWindow {
                 select_previous_tab_callback: None,
                 toggle_tab_bar_callback: None,
                 activated_least_once: false,
+                traffic_lights_hidden: false,
             })));
 
             (*native_window).set_ivar(
@@ -1293,6 +1301,26 @@ impl PlatformWindow for MacWindow {
         // Changing the document edited state resets the traffic light position,
         // so we have to move it again.
         self.0.lock().move_traffic_light();
+    }
+
+    fn set_traffic_lights_visible(&self, visible: bool) {
+        let mut this = self.0.lock();
+        // Full screen keeps them: macOS shows that title bar only on hover anyway.
+        let visible = visible || this.is_fullscreen();
+        if this.traffic_lights_hidden != visible {
+            return;
+        }
+        this.move_traffic_light();
+        this.traffic_lights_hidden = !visible;
+        unsafe {
+            // Fade the buttons' title-bar view, not the buttons: changing a button lays the title bar
+            // out again, which puts the buttons back at the system position. The transparent title
+            // bar shows nothing else. Alpha, not hidden: the buttons stay clickable and reachable by VoiceOver.
+            let close: id = msg_send![this.native_window, standardWindowButton: NSWindowButton::NSWindowCloseButton];
+            let bar: id = msg_send![close, superview];
+            let animator: id = msg_send![bar, animator];
+            let _: () = msg_send![animator, setAlphaValue: if visible { 1.0f64 } else { 0.0f64 }];
+        }
     }
 
     fn show_character_palette(&self) {
