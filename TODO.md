@@ -10,6 +10,9 @@
       - iOS and Android Calendar show "Calendar not synced yet." right after sign-in, although sign-in should refresh the planner first (see the item above). #337 refreshes the planner during sign-in; not measured on a device.
       - Desktop: a second account that waits for its turn, or shows only in the unified Inbox, can show "Nothing left." before its first Inbox sync starts. Loading rows follow only the current account's sync.
       - iOS and Android To-do show the lists Work and Private but not My Tasks, which desktop shows for the same account. Not verified why.
+- [ ] Desktop, rail sidebar on macOS (branch `desktop/hover-traffic-lights`): the window buttons hide until the pointer is near the top. A normal window gets no exit event, so a pointer that leaves the window from the top strip leaves them shown until it returns.
+- [ ] Desktop task menus open at the click point plus a fixed offset. A click on either edge of the 28 px "…" button moves the menu by almost a button width. Anchor to the button's bounds.
+- [ ] Desktop sidebar counts mean unread mail. Later shows none, because the store counts all snoozed mail, read or not. Add an unread count for snoozed mail to `Store::counts` if Later should show one.
 - [ ] iOS and Android: pull to refresh in Calendar and To-do reloads only the local store. It should fetch from Google, as the Mail pull does.
 
 - [ ] Builds without Google sign-in list Gmail first under "Other mail" on iOS, Android and desktop. The row opens the shared address form, where a Gmail address uses an app password. Branch `gmail-app-password-row`; closes with its merged PR.

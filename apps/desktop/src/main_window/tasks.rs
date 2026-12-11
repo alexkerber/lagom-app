@@ -53,7 +53,7 @@ pub(super) struct Today {
     /// The newest unread Inbox mail, for Today's Mail section.
     pub(super) mail: Vec<Mail>,
     completed: HashSet<i64>,
-    menu: Option<TaskMenu>,
+    pub(super) menu: Option<TaskMenu>,
     /// Where the menu's button was clicked; the menu opens there. None: from the keyboard, at the page's top right.
     menu_at: Option<Point<Pixels>>,
     menu_focus: Option<FocusHandle>,
@@ -91,7 +91,7 @@ impl Today {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum TaskMenu { List(i64), Task(i64), Move(i64), DeleteList(i64) }
+pub(super) enum TaskMenu { List(i64), Task(i64), Move(i64), DeleteList(i64) }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Edit { Add(i64), Rename(i64), AddList, RenameList(i64) }

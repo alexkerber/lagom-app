@@ -144,7 +144,6 @@ impl MainWindow {
         let schedule = events > 0 || !has_calendar;
         div().flex_1().min_w(px(0.)).flex().flex_col().relative()
             .child(page_header(self.header_lead, page_title("Today"), None).children(self.new_task_button(cx)))
-            .children(self.task_menu(cx))
             .child(div().id("today-groups").debug_selector(|| "today-groups".into()).flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&self.today.scroll)
                 .child(// A block, not a flex column: inside a column, taffy sized task titles to their shortest sibling and cut them.
                     div().w_full().px(px(PAGE_GUTTER)).pt(px(16.)).pb(px(48.))
@@ -154,6 +153,8 @@ impl MainWindow {
                         .child(div().min_w(px(0.)).when(!stacked && schedule, |d| d.flex_1()).child(self.home_tasks(cx))))
                     .when(self.panes.today_mail, |d| d.child(self.home_mail(cx)))))
             .child(self.task_hint(window))
+            // Last, so the keyboard menu (not deferred) paints above the groups.
+            .children(self.task_menu(cx))
     }
 }
 

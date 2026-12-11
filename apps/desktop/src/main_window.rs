@@ -417,6 +417,8 @@ pub struct MainWindow {
     lights_on_hover: bool,
     /// The window buttons are shown; in `lights_on_hover` a capsule then sits behind them.
     lights_shown: bool,
+    /// The window was active at the last frame; on return the pointer is read again.
+    lights_active: bool,
     /// The buttons' capsule and the header's step aside, 0 to 1, eased (`Fade`).
     lights_fade: Fade,
     /// The list count and when it last changed: it rolls in only then, not when it first shows or the list reappears.
@@ -567,6 +569,7 @@ impl MainWindow {
             window_active: false,
             lights_on_hover: false,
             lights_shown: true,
+            lights_active: true,
             lights_fade: Fade::default(),
             left_change: (None, None),
             list_w,
@@ -775,6 +778,8 @@ impl MainWindow {
     fn open_palette(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
         if crate::command_palette::move_query(query).is_some() && !self.prepare_move(query, window, cx) { return; }
         self.mailbox_popover = false;
+        // A task menu paints above the palette; it would stay clickable under it.
+        self.today.menu = None;
         // The overlay swallows the gesture's Ended, so end a swipe now.
         self.release(false, cx);
         // The overlay takes ⌘Z, so the toast's Undo would not work while it is open.
@@ -1949,7 +1954,8 @@ impl MainWindow {
         }
         div().flex().flex_col().gap(px(2.))
             .child(self.mailbox_row(0, cx))
-            .child(nav("icons/later.svg", "Later", self.inbox.find_kind(Kind::Later).map(|f| self.inbox.unread(f)), open_kind(Kind::Later))
+            // No count: the store keeps no unread count for snoozed mail, and the sidebar counts only unread.
+            .child(nav("icons/later.svg", "Later", None, open_kind(Kind::Later))
                 .on_click(cx.listener(|this, _, _, cx| if matches!(this.page, Page::Mail | Page::Drafts) { this.open_kind(Kind::Later, cx); })))
             .child(self.mailbox_row(2, cx))
             .child(self.mailbox_row(1, cx))
@@ -2889,7 +2895,11 @@ impl Render for MainWindow {
             self.lights_shown = !on_hover || window.mouse_position().y < LIGHTS_ZONE;
         }
         // A window in the background gets no pointer moves, so it would keep them shown.
-        if on_hover && !window.is_window_active() { self.lights_shown = false; }
+        // Back in front, a pointer left in the top strip shows them again.
+        let active = window.is_window_active();
+        if on_hover && active != self.lights_active { self.lights_shown = active && window.mouse_position().y < LIGHTS_ZONE; }
+        self.lights_active = active;
+        if on_hover && !active { self.lights_shown = false; }
         // Every frame, so the buttons always match the capsule; unchanged, the call does nothing.
         window.set_traffic_lights_visible(!on_hover || self.lights_shown);
         let from = slide.map_or(target, |s| s.1);
