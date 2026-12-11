@@ -11,6 +11,8 @@ const POPOVER_W: f32 = 248.;
 /// The sidebar button's top left. macOS: 8 px after the traffic lights, which span x 18..78, on their centre line.
 const TOGGLE_X: f32 = if cfg!(target_os = "macos") { 86. } else { 12. };
 const TOGGLE_Y: f32 = if cfg!(target_os = "macos") { 11. } else { 12. };
+/// The capsule behind the window buttons ends here (they span x 18..78).
+pub(super) const LIGHTS_END: f32 = 88.;
 /// An icon button's side (`icon_button`).
 const ICON: f32 = 28.;
 
@@ -52,12 +54,10 @@ impl MainWindow {
             .on_click(move |_, window, cx| if hidden { window.dispatch_action(Box::new(ToggleSidebar), cx) } else { window.dispatch_action(Box::new(ToggleRail), cx) })
     }
 
-    /// Behind the window buttons and the sidebar button (with no sidebar, also Search and New message)
-    /// while the pointer reveals them over the rail or the page.
+    /// Behind the window buttons while the pointer reveals them over the top of the rail.
     pub(super) fn controls_capsule(&self) -> Div {
         let t = &self.theme;
-        div().absolute().left(px(8.)).top(px(TOGGLE_Y - 4.)).h(px(ICON + 8.))
-            .w(px(controls_end(self.panes.sidebar_hidden) - 16. + 4. - 8.))
+        div().absolute().left(px(8.)).top(px(TOGGLE_Y - 4.)).h(px(ICON + 8.)).w(px(LIGHTS_END - 8.))
             .rounded_full().bg(t.raised).border_1().border_color(t.line)
     }
 
@@ -86,6 +86,12 @@ impl MainWindow {
             .gap(px(2.))
             .pt(px(10.))
             .pb(px(10.))
+            // Running to the top, the rail keeps the title row clear for the window buttons and holds the sidebar button.
+            .when(cfg!(target_os = "macos"), |d| d.pt(px(TITLE_ROW + 10.))
+                .child(button("sidebar-toggle", "icons/sidebar.svg", crate::shortcuts::tip("Full sidebar", "shift-alt-secondary-s"), false)
+                    .debug_selector(|| "rail-sidebar-toggle".into())
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleRail), cx)))
+                .child(div().h(px(8.)).flex_shrink_0()))
             .child(button("rail-search", "icons/search.svg", crate::shortcuts::tip("Search", "secondary-k"), false)
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx)))
             .child(button("rail-new-message", "icons/new-message.svg", "New message".into(), false)
@@ -225,6 +231,13 @@ mod tests {
                 // One line at one height and one top in every mode.
                 let (top, height) = *row.get_or_insert((header.top(), header.size.height));
                 assert_eq!((header.top(), header.size.height), (top, height), "{page} hidden {hidden} rail {rail}");
+                // macOS: beside the rail the sidebar button is the rail's first button, and the title starts at the rail.
+                if cfg!(target_os = "macos") && rail && !hidden {
+                    let toggle = cx.debug_bounds("rail-sidebar-toggle").unwrap();
+                    assert!(toggle.right() <= px(RAIL_W), "{page} {toggle:?}");
+                    assert_eq!(title.left(), px(RAIL_W + PAGE_GUTTER), "{page}");
+                    continue;
+                }
                 // The title starts after the window controls on the same row.
                 let toggle = cx.debug_bounds("sidebar-toggle").unwrap();
                 assert!(toggle.center().y > header.top() - px(8.) && toggle.center().y < header.bottom());
@@ -277,11 +290,14 @@ mod tests {
         cx.dispatch_action(ToggleRail);
         settle(&view, cx);
         view.read_with(cx, |v, _| assert_eq!((v.panes.sidebar_hidden, v.panes.sidebar_rail), (false, true)));
-        // The sidebar button stays in one place: rail to full, full to rail, and hidden back to what it was.
-        let button = cx.debug_bounds("sidebar-toggle").unwrap();
+        // The sidebar button goes rail to full, full to rail, and hidden back to what it was. macOS: beside the
+        // rail it is the rail's first button; elsewhere it stays in one place.
+        // Debug bounds outlive their element, so pick the button the mode shows.
+        let beside_rail = |cx: &mut VisualTestContext| cfg!(target_os = "macos") && view.read_with(cx, |v, _| v.panes.sidebar_rail && !v.panes.sidebar_hidden);
+        let fixed = cx.debug_bounds("sidebar-toggle").unwrap();
         let click = |cx: &mut VisualTestContext| {
-            assert_eq!(cx.debug_bounds("sidebar-toggle").unwrap(), button);
-            cx.simulate_click(button.center(), Default::default());
+            let at = if beside_rail(cx) { cx.debug_bounds("rail-sidebar-toggle").unwrap() } else { fixed }.center();
+            cx.simulate_click(at, Default::default());
             settle(&view, cx);
         };
         click(cx);

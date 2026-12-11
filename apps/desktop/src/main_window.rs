@@ -417,6 +417,8 @@ pub struct MainWindow {
     lights_on_hover: bool,
     /// The window buttons are shown; in `lights_on_hover` a capsule then sits behind them.
     lights_shown: bool,
+    /// The buttons' capsule and the header's step aside, 0 to 1, eased (`Fade`).
+    lights_fade: Fade,
     // The list column's width for this render's window size.
     list_w: f32,
     sidebar_w: f32,
@@ -563,6 +565,7 @@ impl MainWindow {
             window_active: false,
             lights_on_hover: false,
             lights_shown: true,
+            lights_fade: Fade::default(),
             list_w,
             sidebar_w,
             glass: glass::Glass::new(window),
@@ -2870,12 +2873,18 @@ impl Render for MainWindow {
             (t < 1.).then(|| (ease_out_quint()(t), from, hiding))
         });
         if slide.is_some() { window.request_animation_frame(); } else { self.sidebar_slide = None; }
-        // The rail or no sidebar: the window buttons show only while the pointer is at the top.
-        let on_hover = cfg!(target_os = "macos") && target <= RAIL_W + 0.5 && slide.is_none() && !self.welcome();
+        // Beside the rail the window buttons show only while the pointer is at the top: the rail then runs to
+        // the top with the sidebar button in it, and the page header takes the row (`rail::LIGHTS_END`).
+        let on_hover = cfg!(target_os = "macos") && target > 0. && target <= RAIL_W + 0.5 && !self.welcome();
         if on_hover != self.lights_on_hover {
             self.lights_on_hover = on_hover;
             self.lights_shown = !on_hover || window.mouse_position().y < LIGHTS_ZONE;
             window.set_traffic_lights_visible(self.lights_shown);
+        }
+        // A window in the background gets no pointer moves, so it would keep them shown.
+        if on_hover && self.lights_shown && !window.is_window_active() {
+            self.lights_shown = false;
+            window.set_traffic_lights_visible(false);
         }
         let from = slide.map_or(target, |s| s.1);
         let drawn = slide.map_or(target, |(p, from, _)| from + (target - from) * p);
@@ -2899,9 +2908,19 @@ impl Render for MainWindow {
         crate::rich::release(window, cx);
         let welcome = self.welcome();
         self.sidebar_shown_w = if welcome { 0. } else { drawn };
-        // The page header shares the window controls' row in every sidebar state, so it never moves.
-        // Beside the rail or with no sidebar, it starts after the controls instead (`header_lead`).
-        self.header_lead = if welcome { PAGE_GUTTER } else { (rail::controls_end(self.panes.sidebar_hidden) - drawn).max(PAGE_GUTTER) };
+        // The page header shares the window controls' row in every sidebar state.
+        // Beside the full sidebar or with none, it starts after the controls (`header_lead`).
+        let classic = (rail::controls_end(self.panes.sidebar_hidden) - drawn).max(PAGE_GUTTER);
+        // macOS: the rail runs to the top and holds the sidebar button, so the header starts at the rail.
+        // The window buttons fade in over its start, and it steps aside while they show.
+        let shown = self.lights_fade.step(if self.lights_on_hover && self.lights_shown { 1. } else { 0. }, window);
+        let rail_lead = PAGE_GUTTER + shown * (rail::LIGHTS_END + 16. - drawn - PAGE_GUTTER).max(0.);
+        // The sidebar button over the title row: none beside the rail, faded by how much the rail shows.
+        let (rail_shows, toggle_alpha) = if cfg!(target_os = "macos") {
+            let rail_shows = rail_part * (drawn / RAIL_W).min(1.);
+            (rail_shows, 1. - rail_shows)
+        } else { (0., 1.) };
+        self.header_lead = if welcome { PAGE_GUTTER } else { rail_lead + (classic - rail_lead) * toggle_alpha };
         // Add Account has no page header: its Back button starts below the controls when they reach into the page.
         let below_controls = matches!(self.page, Page::AddAccount(_)) && self.header_lead > PAGE_GUTTER;
         let panel_top = if welcome { 36. } else if below_controls { rail::TITLE_ROW } else { 8. };
@@ -3085,7 +3104,7 @@ impl Render for MainWindow {
                 d.child(div().w(px(drawn)).h_full().flex_shrink_0().flex().flex_col()
                     // The title row above the rail is the page colour: the page header continues across it to the
                     // window controls. The window itself is transparent.
-                    .child(div().h(px(rail::TITLE_ROW * rail_part)).flex_shrink_0().bg(t.bg)).child(clip))
+                    .when(!cfg!(target_os = "macos"), |d| d.child(div().h(px(rail::TITLE_ROW * rail_part)).flex_shrink_0().bg(t.bg))).child(clip))
             })
             .child(
                 // The content meets the sidebar or the rail at a straight edge.
@@ -3107,8 +3126,8 @@ impl Render for MainWindow {
             )
             .when(!welcome && slide.is_none() && drawn > 0., |d| d.child(self.divider(Divider::Sidebar, self.sidebar_w - 3., cx)))
             // One place in every state, so the way back never moves.
-            .when(self.lights_on_hover && self.lights_shown, |d| d.child(self.controls_capsule()))
-            .when(!welcome, |d| d.child(self.sidebar_button()))
+            .when(shown > 0.01, |d| d.child(self.controls_capsule().opacity(shown * rail_shows)))
+            .when(!welcome && toggle_alpha > 0.01, |d| d.child(self.sidebar_button().opacity(toggle_alpha)))
             // With no sidebar, Search and New message stay on screen beside the sidebar button.
             .when(!welcome && self.panes.sidebar_hidden && drawn == 0., |d| d.child(self.hidden_row(cx)))
             // A click anywhere outside the rail's popover closes it, and does nothing else.
@@ -5667,6 +5686,26 @@ mod dispatch {
         assert_eq!(cx.update(|window, cx| c.read(cx).focused_field(window, cx)), Some(3));
         cx.simulate_keystrokes("cmd-shift-c");
         assert_eq!(cx.update(|window, cx| c.read(cx).focused_field(window, cx)), Some(1));
+    }
+}
+
+/// A value eased toward its target over `SLIDE`; with reduced motion it jumps.
+#[derive(Default)]
+struct Fade { shown: f32, from: f32, to: f32, at: Option<std::time::Instant> }
+
+impl Fade {
+    fn step(&mut self, to: f32, window: &mut Window) -> f32 {
+        if to != self.to {
+            (self.from, self.to, self.at) = (self.shown, to, (!crate::motion::reduced()).then(std::time::Instant::now));
+        }
+        self.shown = match self.at {
+            Some(at) if at.elapsed() < SLIDE => {
+                window.request_animation_frame();
+                self.from + (self.to - self.from) * ease_out_quint()(at.elapsed().as_secs_f32() / SLIDE.as_secs_f32())
+            }
+            _ => { self.at = None; self.to }
+        };
+        self.shown
     }
 }
 
