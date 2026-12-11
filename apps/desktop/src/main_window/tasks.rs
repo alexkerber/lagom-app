@@ -420,7 +420,8 @@ impl MainWindow {
     /// The page's create action at the right end of Today's and To-do's header; the inline rows stay a second way in.
     /// None with no list to add to. Neutral on Today, where Open Inbox is the page's one accent.
     pub(super) fn new_task_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        self.today.default.is_some().then(|| button(&self.theme, "New task", Some(self.theme.accent))
+        // Filled on To-do only: Today's one filled button is Open Inbox.
+        self.today.default.is_some().then(|| button(&self.theme, "New task", matches!(self.page, Page::Todo).then_some(self.theme.accent))
             .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx))))
     }
 

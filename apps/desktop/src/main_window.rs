@@ -2016,13 +2016,11 @@ impl MainWindow {
             // Elsewhere the same row tops the sidebar. The sidebar button floats above it (`sidebar_button`).
             .pt(px(if cfg!(target_os = "macos") { 11. } else { 12. }))
             // No tab stop: Tab would leave Compose's field cycle. ⌘K and the menu are the keyboard route.
-            // No gap, and 2 pt into the sidebar's padding: at the narrowest sidebar (180) the two buttons then just
-            // clear the sidebar button on macOS (x 114).
+            // 2 pt into the sidebar's padding. New message is the Mail header's create action, with ⌘N.
             .child(div().flex().flex_shrink_0().justify_end().mr(px(-2.))
                 .child(icon_button(t, "search", "icons/search.svg", crate::shortcuts::tip("Search", "secondary-k"))
                     // The same action as ⌘K and the menu, so all three open it on the same pages.
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx)))
-                .child(new_message_button(t, cx)))
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx))))
             .child(div().id("sidebar-content").flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&self.sidebar_scroll).flex().flex_col().gap(px(20.))
                 .child(div()
                     .flex()
@@ -3147,7 +3145,7 @@ impl Render for MainWindow {
             .when(shown > 0.01, |d| d.child(self.controls_capsule().opacity(shown * rail_shows)))
             .when(!welcome && toggle_alpha > 0.01, |d| d.child(self.sidebar_button().opacity(toggle_alpha)))
             // With no sidebar, Search and New message stay on screen beside the sidebar button.
-            .when(!welcome && self.panes.sidebar_hidden && drawn == 0., |d| d.child(self.hidden_row(cx)))
+            .when(!welcome && self.panes.sidebar_hidden && drawn == 0., |d| d.child(self.hidden_row()))
             // A click anywhere outside the rail's popover closes it, and does nothing else.
             .when(self.mailbox_popover, |d| d.child(div().id("mailbox-popover-backdrop").absolute().inset_0().occlude()
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| { this.mailbox_popover = false; cx.notify(); }))))
@@ -5039,12 +5037,10 @@ mod dispatch {
         let (view, cx) = open(cx);
         frame(cx);
         let search = cx.debug_bounds("search").unwrap();
-        let new = cx.debug_bounds("new-message").unwrap();
-        // The traffic lights' row is y 11..39 (centre 25); New message ends at the sidebar's right padding, Search beside it.
+        // The traffic lights' row is y 11..39 (centre 25); Search ends at the sidebar's right padding.
         let sidebar = view.read_with(cx, |v, _| v.sidebar_w);
         let row = if cfg!(target_os = "macos") { 25. } else { 26. };
-        assert_eq!((f32::from(new.center().y), f32::from(new.right())), (row, sidebar - 10.));
-        assert_eq!((f32::from(search.center().y), search.right()), (row, new.left()));
+        assert_eq!((f32::from(search.center().y), f32::from(search.right())), (row, sidebar - 10.));
         cx.simulate_click(search.center(), Default::default());
         assert_eq!(view.read_with(cx, |v, cx| v.palette.as_ref().map(|p| p.read(cx).query(cx))).as_deref(), Some(""));
     }

@@ -16,10 +16,10 @@ pub(super) const LIGHTS_END: f32 = 88.;
 /// An icon button's side (`icon_button`).
 const ICON: f32 = 28.;
 
-/// Where the window controls end in the top row: the sidebar button, and with no sidebar Search and New message
-/// after it, plus a gap. A page header beside the rail or with no sidebar starts here.
+/// Where the window controls end in the top row: the sidebar button, and with no sidebar Search after it, plus a gap.
+/// A page header beside the rail or with no sidebar starts here.
 pub(super) fn controls_end(hidden: bool) -> f32 {
-    TOGGLE_X + ICON + if hidden { 2. * ICON } else { 0. } + 16.
+    TOGGLE_X + ICON + if hidden { ICON } else { 0. } + 16.
 }
 
 impl MainWindow {
@@ -38,7 +38,6 @@ impl MainWindow {
 
     /// The sidebar button: in the title-bar row after the traffic lights (macOS) or at the top left, in every state.
     pub(super) fn sidebar_button(&self) -> Stateful<Div> {
-        let mac = cfg!(target_os = "macos");
         let hidden = self.panes.sidebar_hidden;
         let tip = match (hidden, self.panes.sidebar_rail) {
             (true, _) => crate::shortcuts::tip("Show sidebar", "alt-secondary-s"),
@@ -61,12 +60,11 @@ impl MainWindow {
             .rounded_full().bg(t.raised).border_1().border_color(t.line)
     }
 
-    /// With no sidebar: Search and New message right after the sidebar button, as the full sidebar's title row has them.
-    pub(super) fn hidden_row(&self, cx: &mut Context<Self>) -> Div {
+    /// With no sidebar: Search right after the sidebar button, as the full sidebar's title row has it.
+    pub(super) fn hidden_row(&self) -> Div {
         div().absolute().occlude().left(px(TOGGLE_X + ICON)).top(px(TOGGLE_Y)).flex()
             .child(icon_button(&self.theme, "search", "icons/search.svg", crate::shortcuts::tip("Search", "secondary-k"))
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx)))
-            .child(new_message_button(&self.theme, cx))
     }
 
     pub(super) fn rail(&self, viewport_h: f32, cx: &mut Context<Self>) -> Div {
@@ -95,8 +93,6 @@ impl MainWindow {
                 .child(div().h(px(8.)).flex_shrink_0()))
             .child(button("rail-search", "icons/search.svg", crate::shortcuts::tip("Search", "secondary-k"), false)
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx)))
-            .child(button("rail-new-message", "icons/new-message.svg", "New message".into(), false)
-                .on_click(cx.listener(|this, _, window, cx| this.new_message(window, cx))))
             .child(div().h(px(8.)).flex_shrink_0())
             .children(SECTIONS.iter().enumerate().map(|(ix, &(_, path))| {
                 let active = matches!((&self.page, ix), (Page::Home, 0) | (Page::Mail | Page::Drafts, 1) | (Page::Calendar, 2) | (Page::Todo, 3));
@@ -220,10 +216,9 @@ mod tests {
                 assert_eq!(hint.left(), header.left(), "{name}");
             }
         }
-        // New message is on screen on every page, beside Search; it opens a new message.
-        show(&view, Page::Home, cx);
-        let new = cx.debug_bounds("new-message").unwrap();
-        assert_eq!(new.left(), cx.debug_bounds("search").unwrap().right());
+        // Mail's create action opens a new message.
+        show(&view, Page::Mail, cx);
+        let new = cx.debug_bounds("New message").unwrap();
         cx.simulate_click(new.center(), Default::default());
         cx.run_until_parked();
         assert!(view.read_with(cx, |v, _| v.compose.is_some()));
@@ -261,7 +256,6 @@ mod tests {
                     // Search stays on screen with no sidebar, beside the sidebar button.
                     let search = cx.debug_bounds("search").unwrap();
                     assert_eq!((search.left(), search.top()), (toggle.right(), toggle.top()));
-                    assert!(title.left() >= cx.debug_bounds("new-message").unwrap().right());
                 }
             }
         }
