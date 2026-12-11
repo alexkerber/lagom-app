@@ -83,6 +83,7 @@
 - [x] Website: `lagommail.app` on GitHub Pages with HTTPS enforced; www redirects; `/privacy` and `/support` answer 200 (checked 2026-11-17).
 - [x] Website refresh: download buttons with a Beta tag for macOS (.dmg), Windows (.exe) and Linux (.AppImage and .deb), linked to the version-free names under `releases/latest/download`. New demo screenshots of the current app: the main window as Mail, Today, Calendar, To-do and dark behind tabs, seven detail crops, and the iPhone and iPad from the simulators. The frame shadow is gone. Rendered at 390 and 1440 px.
 - [x] Website: the macOS button needs a published release with a notarized `lagom.dmg`. v0.1.30-beta.12 is the first: Developer ID signed, notarized and stapled (`spctl`: Notarized Developer ID), with a signed Sparkle item.
+- [ ] Website: a short Getting started page next to Support, as numbered assembly steps. Cover install per platform, adding an account (Microsoft sign-in; Gmail and others through IMAP while Google sign-in is off), the four sections Today, Mail, Calendar and To-do, the keyboard shortcuts, and where mail is stored. Link Privacy and Support at the end. Write it after the Mac App Store release.
 
 ## Build
 
@@ -182,6 +183,8 @@
 - [x] Typeface: the system font (SF Pro on macOS) is the UI default. Replaced 2026-11-20 by Hauora ("One UI typeface on every platform"); `LAGOM_UI_FONT=system` compares.
 - [x] Message list: visible rows plus two-row overscan, with animated-height spacers; integrated with persisted drafts, outbox and non-blocking quit.
 - [x] Message list: Shift-arrow/Shift-click ranges, Cmd-click toggles, Cmd+A and Escape, stable selection across sync, conversation-aware batch Done/Later/Delete/Move/read status with one Undo, and a selection summary. All/Unread filters the loaded rows. Fixture and headless tests cover selection, filtering, batch undo and worker read flags. Review fixes bind rollback to worker operations, retain selected mail past page boundaries, reveal search targets, clear the hidden Trash filter, keep the sole selection readable after Cmd-click, share thread read state between labels and actions, reject failed IMAP read-status commands, retain Undo selection across replaced store rows, link HTML tasks to the sole selection, and reveal filtered popout targets before actions.
+- [ ] Message list: long threads as compact collapsed cards (sender, count, latest line); a click or Right opens them. Desktop first, then iOS and Android. Build after the Mac App Store release.
+- [ ] Newsletters: one grouped Newsletters row in Inbox for mail with a usable unsubscribe choice. Sync stores only the parsed choice (`set_unsubscribe`), so an unsupported `List-Unsubscribe` header looks like no header; group by the stored choice, or store header presence too. It opens the group, and Done or Unsubscribe act on the whole group. Build after the Mac App Store release.
 
 ## Folders: open questions
 
@@ -440,6 +443,8 @@ Spec: `docs/calendar-tasks.md` (2026-11-08). Open decisions are in its last sect
 - [x] To-do identity pass, iOS: "To-do" label, list headings with an account-cycle dot and open count, mail subject as a passive second line, "Nothing to do. A clear day." when no list has an open task. FFI `Todo` carries `mail_subject`; the demo seeds one task from mail. FFI and XCTests cover the count and subject; checked by eye in demo screenshots (Duo phone and iPad, light and dark). Opening the mail from a task row is a follow-up (mobile has no message id); VoiceOver on hardware not verified.
 - [x] iOS To-do: the mail line on a task opens its message (FFI `todo_mail` over core `task_mail`, unified Inbox route, selected by id even outside Inbox); a missing message shows "The linked mail is no longer available." FFI test and XCTest cover found and gone; tap checked on the Duo demo. Gone-mail alert not seen on screen; Android UI not wired.
 - [ ] Microsoft To Do sync (slice c).
+- [ ] Sidebar unread counts use `ink2` and measure 3.5:1 on the flat grey of a capture (under 4.5:1). Measure them on real glass over a light and a dark desktop. If they stay under 4.5:1, give the sidebar its own secondary ink.
+- [ ] To-do rows keep space for the row menu while it rests at 20 % opacity, so due chips sit inset from the list's right edge. Hide the menu until hover or focus and let the chip take its place.
 
 ## Mail core
 

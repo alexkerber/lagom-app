@@ -455,30 +455,34 @@ impl MainWindow {
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                 if e.click_count == 2 { this.edit_task(Edit::Rename(id), window, cx); }
             }))
-            .child(pressable(div().id("complete-task"), &t, false).debug_selector(move || format!("complete-task-{id}"))
-                .size(px(18.)).flex_shrink_0().flex().items_center().justify_center().border_1().border_color(t.ink2).rounded_full()
-                .when(done, |d| d.child(icon("icons/done.svg", t.ink2, 16.)))
-                .tooltip(move |_, cx| cx.new(|_| Tip(t, "Complete task · Space".into())).into())
-                .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.complete_task(id, cx); })))
             // A block, not a flex column: a column sizes one-line text to its shortest word (see home_view).
+            // The check sits on the title's line, so a two-line row keeps it beside the title (as Reminders does).
             .child(div().flex_1().min_w(px(0.))
-                .child(div().debug_selector(move || format!("task-title-{id}")).min_w(px(0.)).map(|d| match self.task_input(Edit::Rename(id)) {
-                    Some(input) => d.child(input), None => d.one_line().when(done, |d| d.text_color(t.ink2).line_through()).child(task.title.clone()),
-                }))
+                .child(div().flex().items_center().gap(px(10.)).h(px(CHECK + 2.))
+                    .child(pressable(div().id("complete-task"), &t, false).debug_selector(move || format!("complete-task-{id}"))
+                        .size(px(CHECK)).flex_shrink_0().flex().items_center().justify_center().border_1().border_color(t.ink2).rounded_full()
+                        .when(done, |d| d.child(icon("icons/done.svg", t.ink2, 16.)))
+                        .tooltip(move |_, cx| cx.new(|_| Tip(t, "Complete task · Space".into())).into())
+                        .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.complete_task(id, cx); })))
+                    .child(div().flex_1().debug_selector(move || format!("task-title-{id}")).min_w(px(0.)).map(|d| match self.task_input(Edit::Rename(id)) {
+                        Some(input) => d.child(input), None => d.one_line().when(done, |d| d.text_color(t.ink2).line_through()).child(task.title.clone()),
+                    }))
+                    // The date and menu sit on the title line too, so all of it shares one axis.
+                    // The line keeps the date chip's height; the taller menu overflows it instead of pushing the subject down.
+                    .when(task.mail_message_id.is_some() && subject_missing, |d| d.child(icon_button(&t, "task-mail", "icons/mail.svg", "Open mail")
+                        .debug_selector(move || format!("task-mail-{id}"))
+                        .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.open_task_mail(id, cx); }))))
+                    .when_some(task.due.as_deref().and_then(|due| due_label(due, &self.today.day, *DATE_LOCALE)),
+                        |d, (label, overdue)| d.child(due_chip(label, overdue, &t)))
+                    .when(matches!(self.page, Page::Todo), |d| d.child(icon_button(&t, "task-menu", "icons/more.svg", crate::shortcuts::tip("Task actions", "alt-enter"))
+                        .debug_selector(move || format!("task-menu-{id}")).opacity(if selected { 1. } else { 0.2 }).group_hover("task-row", |s| s.opacity(1.))
+                        .on_click(cx.listener(move |this, _, window, cx| { cx.stop_propagation(); this.open_task_menu(TaskMenu::Task(id), window, cx); })))))
                 .when_some(subject, |d, subject| d.child(div().id("task-mail").debug_selector(move || format!("task-mail-{id}"))
-                    .mt(px(2.)).w_full().flex().items_center().gap(px(4.)).cursor_pointer().hover(|s| s.opacity(0.7))
+                    .mt(px(2.)).ml(px(CHECK + 10.)).flex().items_center().gap(px(4.)).cursor_pointer().hover(|s| s.opacity(0.7))
                     .text_size(px(size::SMALL)).text_color(t.ink2)
                     .child(icon("icons/mail.svg", t.ink2, 12.)).child(div().flex_1().min_w(px(0.)).one_line().child(subject.clone()))
                     .tooltip(move |_, cx| cx.new(|_| Tip(t, format!("Open mail: {subject}").into())).into())
-                    .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.open_task_mail(id, cx); })))))
-            .when(task.mail_message_id.is_some() && subject_missing, |d| d.child(icon_button(&t, "task-mail", "icons/mail.svg", "Open mail")
-                .debug_selector(move || format!("task-mail-{id}"))
-                .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.open_task_mail(id, cx); }))))
-            .when_some(task.due.as_deref().and_then(|due| due_label(due, &self.today.day, *DATE_LOCALE)),
-                |d, (label, overdue)| d.child(due_chip(label, overdue, &t)))
-            .when(matches!(self.page, Page::Todo), |d| d.child(icon_button(&t, "task-menu", "icons/more.svg", crate::shortcuts::tip("Task actions", "alt-enter"))
-                .debug_selector(move || format!("task-menu-{id}")).opacity(if selected { 1. } else { 0.2 }).group_hover("task-row", |s| s.opacity(1.))
-                .on_click(cx.listener(move |this, _, window, cx| { cx.stop_propagation(); this.open_task_menu(TaskMenu::Task(id), window, cx); }))));
+                    .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.open_task_mail(id, cx); })))));
         if leaving {
             row.with_animation(("task-complete", id as usize), Animation::new(MOTION), move |row, delta| row.opacity(1. - ease_out_quint()(delta)).h(px(height * (1. - spring(delta)).max(0.))).overflow_hidden()).into_any_element()
         } else {
@@ -716,6 +720,9 @@ fn due_label(due: &str, day: &str, locale: chrono::Locale) -> Option<(String, bo
     };
     Some((label, due < day))
 }
+
+/// The complete-task circle; a mail subject lines up with the title after it.
+const CHECK: f32 = 18.;
 
 fn due_chip(label: String, overdue: bool, t: &Theme) -> Div {
     mono(label.clone(), if overdue { t.danger } else { t.ink2 }).debug_selector(move || format!("due-{label}"))
@@ -1102,7 +1109,13 @@ mod tests {
                 let title = cx.debug_bounds("task-title-1").unwrap();
                 let mail = cx.debug_bounds("task-mail-1").unwrap();
                 let due = cx.debug_bounds("due-Today").unwrap();
-                assert!(title.bottom() <= mail.top() && title.left() == mail.left() && mail.right() <= due.left());
+                assert!(title.bottom() <= mail.top() && title.left() == mail.left() && title.right() <= due.left());
+                // The row menu on To-do does not widen the gap between title and subject.
+                assert!(mail.top() - title.bottom() <= px(4.5), "{screen}: gap {:?}", mail.top() - title.bottom());
+                // The check and the date sit on the title's line, not centred across both lines.
+                for y in [cx.debug_bounds("complete-task-1").unwrap().center().y, due.center().y] {
+                    assert!(y >= title.top() && y <= title.bottom(), "{screen} dark {dark}");
+                }
                 assert!(cx.debug_bounds("task-mail-2").is_none());
                 cx.simulate_click(mail.center(), Default::default());
                 view.read_with(cx, |v, _| {
