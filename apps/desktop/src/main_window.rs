@@ -419,8 +419,8 @@ pub struct MainWindow {
     lights_shown: bool,
     /// The buttons' capsule and the header's step aside, 0 to 1, eased (`Fade`).
     lights_fade: Fade,
-    /// The list count and when it last changed: it rolls in only then, not each time the list appears.
-    left_change: (usize, Option<std::time::Instant>),
+    /// The list count and when it last changed: it rolls in only then, not when it first shows or the list reappears.
+    left_change: (Option<usize>, Option<std::time::Instant>),
     // The list column's width for this render's window size.
     list_w: f32,
     sidebar_w: f32,
@@ -568,7 +568,7 @@ impl MainWindow {
             lights_on_hover: false,
             lights_shown: true,
             lights_fade: Fade::default(),
-            left_change: (0, None),
+            left_change: (None, None),
             list_w,
             sidebar_w,
             glass: glass::Glass::new(window),
@@ -2912,7 +2912,7 @@ impl Render for MainWindow {
         crate::rich::release(window, cx);
         let welcome = self.welcome();
         let left = self.inbox.shown_count();
-        if self.left_change.0 != left { self.left_change = (left, Some(std::time::Instant::now())); }
+        if self.left_change.0 != Some(left) { self.left_change = (Some(left), self.left_change.0.map(|_| std::time::Instant::now())); }
         self.sidebar_shown_w = if welcome { 0. } else { drawn };
         // The page header shares the window controls' row in every sidebar state.
         // Beside the full sidebar or with none, it starts after the controls (`header_lead`).
