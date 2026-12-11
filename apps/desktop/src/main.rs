@@ -221,8 +221,6 @@ fn open_main_window(demo: bool, cx: &mut App) -> anyhow::Result<gpui::WindowHand
             // GPUI's test windows panic on a raw window handle.
             #[cfg(all(target_os = "windows", not(test)))]
             badge::attach(window);
-            // The pointer reveals them (`traffic_lights_on_hover`).
-            window.set_traffic_lights_visible(false);
             cx.new(|cx| MainWindow::new(demo, window, cx))
         },
     )

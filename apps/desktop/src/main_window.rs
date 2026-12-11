@@ -413,6 +413,8 @@ pub struct MainWindow {
     // The list has the keys and the window is active: selection in the accent. Set each render.
     list_focused: bool,
     window_active: bool,
+    /// The sidebar is hidden, so the window buttons show only on hover (`traffic_lights_on_hover`).
+    lights_on_hover: bool,
     // The list column's width for this render's window size.
     list_w: f32,
     sidebar_w: f32,
@@ -557,6 +559,7 @@ impl MainWindow {
             glide: None,
             list_focused: false,
             window_active: false,
+            lights_on_hover: false,
             list_w,
             sidebar_w,
             glass: glass::Glass::new(window),
@@ -2832,6 +2835,7 @@ impl Render for MainWindow {
                 self.web.hide();
                 // The sheet has no hover listener, so its buttons stay shown.
                 window.set_traffic_lights_visible(true);
+                self.lights_on_hover = false;
                 return self.agent_sheet(window,cx).into_any_element();
             }
         }
@@ -2863,6 +2867,11 @@ impl Render for MainWindow {
             (t < 1.).then(|| (ease_out_quint()(t), from, hiding))
         });
         if slide.is_some() { window.request_animation_frame(); } else { self.sidebar_slide = None; }
+        let on_hover = cfg!(target_os = "macos") && target == 0. && slide.is_none() && !self.welcome();
+        if on_hover != self.lights_on_hover {
+            self.lights_on_hover = on_hover;
+            window.set_traffic_lights_visible(!on_hover || window.mouse_position().y < LIGHTS_ZONE);
+        }
         let from = slide.map_or(target, |s| s.1);
         let drawn = slide.map_or(target, |(p, from, _)| from + (target - from) * p);
         // A sliding sidebar keeps its wider end's width; only its clip narrows. Full shows at either end: `wide`.
@@ -2988,7 +2997,7 @@ impl Render for MainWindow {
             .when(self.mouse_swiping(), |d| d.cursor(CursorStyle::ClosedHand))
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.web.unfocus()))
             .track_focus(&self.focus)
-            .when(cfg!(target_os = "macos"), |d| d.child(traffic_lights_on_hover()))
+            .when(self.lights_on_hover, |d| d.child(traffic_lights_on_hover()))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| if this.palette.is_none() && !this.mailbox_popover && !this.compose.as_ref().is_some_and(|c| c.read(cx).is_modal()) && matches!(this.page, Page::Mail | Page::Home | Page::Todo) { this.new_task(window, cx); }))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| if !this.overlay_open(cx) { this.select(Inbox::next, cx) }))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| if !this.overlay_open(cx) { this.select(Inbox::prev, cx) }))
@@ -5655,12 +5664,15 @@ mod dispatch {
     }
 }
 
-/// The window buttons show while the pointer is in the title-bar row (y 11..39) or just below it,
-/// and fade out when it leaves, as in Safari's full screen. `main.rs` hides them at open.
+/// The title-bar row is y 11..39; the zone ends a little below it.
+const LIGHTS_ZONE: Pixels = px(44.);
+
+/// With the sidebar hidden, the window buttons show while the pointer is in the title-bar row
+/// and fade out when it leaves.
 fn traffic_lights_on_hover() -> impl IntoElement {
     gpui::canvas(|_, _, _| (), |_, _, window, _| {
         window.on_mouse_event(|e: &MouseMoveEvent, phase, window, _| {
-            if phase.bubble() { window.set_traffic_lights_visible(e.position.y < px(44.)); }
+            if phase.bubble() { window.set_traffic_lights_visible(e.position.y < LIGHTS_ZONE); }
         });
         window.on_mouse_event(|_: &gpui::MouseExitEvent, _, window, _| window.set_traffic_lights_visible(false));
     }).absolute().size(px(0.))
