@@ -2840,23 +2840,32 @@ impl Window {
         self.invalidator.debug_assert_paint();
         let scale = self.scale_factor();
         let opacity = self.element_opacity();
-        if opacity <= 0. {
-            return;
-        }
         let quad = Quad {
             bounds: bounds.scale(scale),
             content_mask: self.content_mask().scale(scale),
             background: tint.into().opacity(opacity).into(),
             border_color: edge.into().opacity(opacity),
             border_widths: crate::Edges::all(ScaledPixels(1.)),
-            corner_radii: Corners::all(corner).clamp_radii_for_quad_size(bounds.size).scale(scale),
+            corner_radii: Corners::all(corner)
+                .clamp_radii_for_quad_size(bounds.size)
+                .scale(scale),
             ..Default::default()
         };
-        self.next_frame.scene.insert_primitive(crate::Primitive::Backdrop(crate::Backdrop {
+        let backdrop = crate::Backdrop {
             quad,
             radius: radius.scale(scale),
             opacity,
-        }));
+        };
+        if backdrop.opacity <= 0. {
+            return;
+        }
+        if backdrop.radius.0 > 0. && backdrop.radius.0.is_finite() {
+            self.next_frame
+                .scene
+                .insert_primitive(crate::Primitive::Backdrop(backdrop));
+        } else {
+            self.next_frame.scene.insert_primitive(backdrop.quad);
+        }
     }
 
     /// Paint one or more quads into the scene for the next frame at the current stacking context.
