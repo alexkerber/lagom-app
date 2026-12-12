@@ -2048,8 +2048,8 @@ impl MainWindow {
                         let (theme, tip) = (*t, section_tip(ix));
                         // No ⌘ keys on the rows; the tooltip still names them.
                         sidebar_nav(t, path, label, None, active, self.window_active, true).debug_selector(move || format!("section-{ix}"))
-                            // A quiet number, as on every other row; no filled pill.
-                            .when(ix == 1 && unread > 0, |d| d.child(roll(
+                            // A quiet number, as on every other row; no filled pill. Under Mail, Inbox shows the same number.
+                            .when(ix == 1 && unread > 0 && !show_mail, |d| d.child(roll(
                                 mono(unread.to_string(), t.ink2).debug_selector(|| "mail-unread-badge".into()), format!("mail-{unread}"))))
                             .tooltip(move |_, cx| cx.new(|_| Tip(theme, tip.clone())).into())
                             .on_click(cx.listener(move |this, _, window, cx| this.show_section(ix, window, cx)))
@@ -2598,7 +2598,6 @@ impl MainWindow {
                         })))
                     })
                     .child(div().flex_1())
-                    .child(mono(format!("{} / {}", self.inbox.list().iter().position(|&row| row == id).unwrap_or(0) + 1, self.inbox.shown_count()), t.ink2).debug_selector(|| "message-counter".into()))
                     .child(
                         icon_button(t, "pop-out", "icons/pop-out.svg", crate::shortcuts::tip("Open in new window", "secondary-o"))
                             .on_click(cx.listener(|this, _, window, cx| this.open_popout(window, cx))),
@@ -3124,7 +3123,8 @@ impl Render for MainWindow {
             .line_height(relative(LEADING))
             .when(!welcome && drawn > 0., |d| {
                 // The sidebar keeps its width and slides under a clip, so no row reflows.
-                let frost = if t.dark { gpui::rgb(crate::theme::SIDEBAR_DARK) } else { gpui::rgb(crate::theme::SIDEBAR_LIGHT) };
+                // Light frost covers more of the glass: over a dark desktop 55 % turned the light sidebar mid-grey.
+                let frost = if t.dark { Rgba { a: 0.55, ..gpui::rgb(crate::theme::SIDEBAR_DARK) } } else { Rgba { a: 0.9, ..gpui::rgb(crate::theme::SIDEBAR_LIGHT) } };
                 // macOS: the sidebar and the rail float, a panel inset from the window edge with rounded corners.
                 // Their content keeps the full inset's width; only the margin shrinks in the last
                 // points of a slide out, so no row reflows.
@@ -5427,10 +5427,10 @@ mod dispatch {
     fn review_reading_toolbar_order_and_reply_all(cx: &mut TestAppContext) {
         let (view, cx) = open(cx);
         assert_reading_toolbar(cx);
-        let counter = cx.debug_bounds("message-counter").unwrap();
         let popout = cx.debug_bounds("pop-out").unwrap();
-        assert!(cx.debug_bounds("More").unwrap().right() <= counter.left());
-        assert!(counter.right() <= popout.left());
+        assert!(cx.debug_bounds("More").unwrap().right() <= popout.left());
+        // The list's "N left" says how many; the toolbar repeats no count.
+        assert!(cx.debug_bounds("message-counter").is_none());
         assert!(popout.right() <= cx.debug_bounds("Done").unwrap().left());
         view.update(cx, |v, _| v.inbox.mail[0].cc = "copy@example.com".into());
         view.update(cx, |v, _| v.inbox.mail[0].unread = false);
