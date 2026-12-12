@@ -204,6 +204,7 @@ impl Render for MessageWindow {
                         .on_click(cx.listener(move |this, _, _, cx| this.act(if in_trash { Move::Inbox } else { Move::Done }, cx)))),
             )
             .child(reading_view(&t, (id, &m), !web || self.web.failed || menu_open && self.web.cover().is_none(), &self.web, px(0.), menu, on_download, on_reply, None))
+            .child(reading_fade(&self.web.scroll, t.bg))
     }
 }
 

@@ -2591,6 +2591,7 @@ impl MainWindow {
         // page stands in; the text shows only where there is no picture (Windows, a page not yet shown).
         let web = html::supported() && m.html.is_some();
         let text = !web || self.web.failed || (self.message_menu.is_some() || self.palette.is_some() || self.compose.is_some()) && self.web.cover().is_none();
+        let thread = self.inbox.group && self.reading_members.len() > 1;
         // Toasts sit just above the reply field; the web view would cover them.
         let toasts = self.toast.is_some() as usize + self.sending.iter().filter(|c| c.read(cx).undoable()).count()
             + self.live.as_ref().map_or(0, |live| live.failed.len());
@@ -2629,8 +2630,9 @@ impl MainWindow {
                             .on_click(cx.listener(move |this, _, _, cx| this.act(if trash { Move::Inbox } else { Move::Done }, cx))),
                     ),
             )
-            .when(self.inbox.group && self.reading_members.len() > 1, |d| d.child(self.conversation(cx)))
-            .when(!self.inbox.group || self.reading_members.len() <= 1, |d| d.child(reading_view(t, (id, m), text, &self.web, toast_room(toasts), self.reading_menu(id, cx), on_download, cx.listener(|this, _, window, cx| this.open_compose(true, window, cx)), self.unsubscribe_line(m, cx))))
+            .when(thread, |d| d.child(self.conversation(cx)))
+            .when(!thread, |d| d.child(reading_view(t, (id, m), text, &self.web, toast_room(toasts), self.reading_menu(id, cx), on_download, cx.listener(|this, _, window, cx| this.open_compose(true, window, cx)), self.unsubscribe_line(m, cx))))
+            .child(reading_fade(if thread { &self.reading_scroll } else { &self.web.scroll }, t.bg))
     }
 
     /// Mail that left the screen drops its decoded images (up to 128 MiB each): checked only
@@ -2672,6 +2674,25 @@ impl MainWindow {
 /// The steps after "Unsubscribe from …" is clicked.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Unsub { Confirm, Working, Done }
+
+const READING_FADE: Pixels = px(24.);
+
+fn fade_quad(scroll: &ScrollHandle, bg: Rgba) -> Option<gpui::PaintQuad> {
+    if scroll.offset().y >= px(0.) { return None; }
+    let mut bounds = scroll.bounds();
+    bounds.size.height = bounds.size.height.min(READING_FADE);
+    let top = gpui::linear_color_stop(bg, 0.);
+    let bottom = gpui::linear_color_stop(Rgba { a: 0., ..bg }, 1.);
+    Some(gpui::fill(bounds, gpui::linear_gradient(180., top, bottom)))
+}
+
+// Read the viewport after layout, including any extra rows of toolbar buttons.
+fn reading_fade(scroll: &ScrollHandle, bg: Rgba) -> impl IntoElement {
+    let scroll = scroll.clone();
+    gpui::canvas(|_, _, _| {}, move |_, _, window, _| {
+        if let Some(quad) = fade_quad(&scroll, bg) { window.paint_quad(quad); }
+    }).absolute().inset_0()
+}
 
 /// The bar above a message: buttons on a macOS toolbar's height.
 fn toolbar() -> Div {
