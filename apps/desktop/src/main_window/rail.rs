@@ -6,7 +6,7 @@ use super::*;
 /// The rail starts below this row, which holds the window controls and the sidebar button.
 /// macOS: twice the traffic lights' centre (y 25), so they sit mid-row as in a toolbar.
 pub(super) const TITLE_ROW: f32 = if cfg!(target_os = "macos") { 50. } else { 44. };
-const BUTTON: f32 = 36.;
+pub(super) const BUTTON: f32 = 36.;
 const POPOVER_W: f32 = 248.;
 /// The sidebar button's top left. macOS: 8 px after the traffic lights, which span x 18..78, on their centre line.
 const TOGGLE_X: f32 = if cfg!(target_os = "macos") { 86. } else { 12. };

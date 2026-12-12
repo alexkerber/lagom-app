@@ -3123,7 +3123,9 @@ impl Render for MainWindow {
                     // Settings stays on the page footer's line.
                     .pb(px(14. - full_inset));
                 let rail = |cx: &mut Context<Self>| self.rail(viewport_h, cx).w(px(RAIL_W - full_inset))
-                    .when(cfg!(target_os = "macos"), |d| d.pt(px(rail::TITLE_ROW - 2. - full_inset)).pb(px(10. - full_inset)));
+                    .when(cfg!(target_os = "macos"), |d| d.pt(px(rail::TITLE_ROW - 2. - full_inset))
+                        // Settings sits as far from the plate's bottom as from its sides.
+                        .pb(px((RAIL_W - full_inset - rail::BUTTON) / 2.)));
                 let clip = if hiding {
                     let content = if wide { sidebar(cx) } else { rail(cx) };
                     clip.child(content.ml(px(drawn - content_w)))
