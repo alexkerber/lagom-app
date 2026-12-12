@@ -57,7 +57,7 @@ impl MainWindow {
     pub(super) fn controls_capsule(&self) -> Div {
         let t = &self.theme;
         div().absolute().left(px(8.)).top(px(TOGGLE_Y - 4.)).h(px(ICON + 8.)).w(px(LIGHTS_END - 8.))
-            .rounded_full().bg(t.raised).border_1().border_color(t.line)
+            .debug_selector(|| "lights-capsule".into()).child(glass::capsule(t))
     }
 
     /// With no sidebar: Search right after the sidebar button, as the full sidebar's title row has it.

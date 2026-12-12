@@ -50,6 +50,23 @@ impl Glass {
     }
 }
 
+/// The same frosted surface behind the window controls and reading actions.
+pub(super) fn capsule(t: &crate::theme::Theme) -> impl IntoElement {
+    use gpui::{px, BoxShadow, Corners};
+    let tint = Rgba { a: if t.dark { 0.56 } else { 0.48 }, ..t.raised };
+    let edge = Rgba { a: if t.dark { 0.28 } else { 0.90 }, ..gpui::rgb(0xffffff) };
+    gpui::canvas(|_, _, _| {}, move |bounds, _, window, _| {
+        let corner = px(18.);
+        window.paint_shadows(bounds, Corners::all(corner), &[BoxShadow {
+            color: gpui::black().opacity(0.16),
+            offset: gpui::point(px(0.), px(1.)),
+            blur_radius: px(6.),
+            spread_radius: px(0.),
+        }]);
+        window.paint_backdrop(bounds, corner, px(6.), tint, edge);
+    }).absolute().inset_0()
+}
+
 /// The page colour around a floating panel inset `inset` from the left, top and bottom: a ring whose inner edge is
 /// the panel's rounded outline, so the glass inside stays clear. Its outer edge runs off the window and under the
 /// content to the right.

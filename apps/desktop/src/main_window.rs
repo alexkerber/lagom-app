@@ -328,6 +328,7 @@ pub struct MainWindow {
     last_read: Option<(Option<usize>, Option<String>, bool, bool)>,
     /// `LAGOM_SCREEN=loading`: the demo inbox stays in its first read, for screenshots.
     demo_loading: bool,
+    demo_glass: bool,
     seq: usize,
     swipe: Swipe,
     // The row under the pointer for the current scroll event. Rows set it before the list reads it.
@@ -514,6 +515,7 @@ impl MainWindow {
             entering: Vec::new(),
             last_read: None,
             demo_loading: demo && screen == "loading",
+            demo_glass: demo && screen == "glass",
             seq: 0,
             swipe: Swipe::Idle,
             under: None,
@@ -648,6 +650,16 @@ impl MainWindow {
             "rail" | "rail-mailboxes" => {
                 this.panes.sidebar_rail = true;
                 this.mailbox_popover = screen == "rail-mailboxes";
+            }
+            "glass" if demo => {
+                this.panes.sidebar_rail = true;
+                mail::demo_minutes(&mut this.inbox.mail[0]);
+                cx.on_next_frame(window, |this, _, cx| {
+                    if this.inbox.single() == Some(0) {
+                        this.web.scroll.set_offset(gpui::point(px(0.), px(-249.)));
+                        cx.notify();
+                    }
+                });
             }
             "sidebar-hidden" => this.panes.sidebar_hidden = true,
             "palette" => this.open_palette("done", window, cx),
@@ -2573,17 +2585,22 @@ impl MainWindow {
         // Toasts sit just above the reply field; the web view would cover them.
         let toasts = self.toast.is_some() as usize + self.sending.iter().filter(|c| c.read(cx).undoable()).count()
             + self.live.as_ref().map_or(0, |live| live.failed.len());
-        div()
-            .flex_1()
-            .min_w(px(0.))
-            .h_full()
-            .flex()
-            .flex_col()
+        let thread = self.inbox.group && self.reading_members.len() > 1;
+        // Native web views sit above Metal. Keep their viewport below the controls.
+        let overlap = cfg!(target_os = "macos") && !web && !thread;
+        // Paint the toolbar last. A wrapped row still reserves its full extra height.
+        div().flex_1().min_w(px(0.)).h_full().flex().flex_col_reverse()
+            .when(thread, |d| d.child(self.conversation(cx)))
+            .when(!thread, |d| d.child(reading_view(t, (id, m), text, &self.web, toast_room(toasts), self.reading_menu(id, cx), on_download,
+                cx.listener(|this, _, window, cx| this.open_compose(true, window, cx)), self.unsubscribe_line(m, cx))
+                .when(overlap, |d| d.mt(px(-HEADER_H)).pt(px(24. + HEADER_H)))))
             .child(
-                toolbar()
-                    // The first row centres on the page title's line (y 26), as the list's filter does.
-                    .flex_wrap().h_auto().min_h(px(HEADER_H)).pb(px(16.))
-                    .pl(px(TOOLBAR_LEAD)).pr(px(PAGE_GUTTER))
+                toolbar().flex_wrap().h_auto()
+                    .when(cfg!(target_os = "macos"), |d| d.relative().block_mouse_except_scroll()
+                        .debug_selector(|| "reading-capsule".into())
+                        .ml(px(TOOLBAR_LEAD - 4.)).mr(px(PAGE_GUTTER - 4.)).p(px(4.)).mb(px(16.))
+                        .min_h(px(HEADER_H - 16.)).child(glass::capsule(t)))
+                    .when(!cfg!(target_os = "macos"), |d| d.min_h(px(HEADER_H)).pb(px(16.)).pl(px(TOOLBAR_LEAD)).pr(px(PAGE_GUTTER)))
                     // Reply, Later, More and Done, in the same order as iOS and Android.
                     .child(polish::shortcut_button(t, "Reply", None, self.hints.visible).on_click(cx.listener(|this, _, window, cx| this.open_compose(true, window, cx))))
                     .when(!trash, |d| d.child(
@@ -2606,11 +2623,10 @@ impl MainWindow {
                     .child(
                         // The step that finishes a message sits last, as a primary button does in macOS.
                         polish::shortcut_button(t, if trash { "Move to Inbox" } else { "Done" }, Some(t.accent), self.hints.visible)
+                            .when(cfg!(target_os = "macos"), |d| d.rounded_full())
                             .on_click(cx.listener(move |this, _, _, cx| this.act(if trash { Move::Inbox } else { Move::Done }, cx))),
                     ),
             )
-            .when(self.inbox.group && self.reading_members.len() > 1, |d| d.child(self.conversation(cx)))
-            .when(!self.inbox.group || self.reading_members.len() <= 1, |d| d.child(reading_view(t, (id, m), text, &self.web, toast_room(toasts), self.reading_menu(id, cx), on_download, cx.listener(|this, _, window, cx| this.open_compose(true, window, cx)), self.unsubscribe_line(m, cx))))
     }
 
     /// Mail that left the screen drops its decoded images (up to 128 MiB each): checked only
@@ -2913,7 +2929,7 @@ impl Render for MainWindow {
         let active = window.is_window_active();
         if on_hover && active != self.lights_active { self.lights_shown = active && window.mouse_position().y < LIGHTS_ZONE; }
         self.lights_active = active;
-        if on_hover && !active { self.lights_shown = false; }
+        if on_hover && !active { self.lights_shown = self.demo_glass; }
         // Every frame, so the buttons always match the capsule; unchanged, the call does nothing.
         window.set_traffic_lights_visible(!on_hover || self.lights_shown);
         let from = slide.map_or(target, |s| s.1);
@@ -5421,6 +5437,33 @@ mod dispatch {
         frame(cx);
         let items = ["Reply all", "Forward", "Move", "Delete", "Mark unread"].map(|label| cx.debug_bounds(format!("menu-{label}").leak()).unwrap());
         for pair in items.windows(2) { assert!(pair[0].bottom() <= pair[1].top(), "More keeps its order"); }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn reading_capsule_stays_clickable_over_scrolling_text(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "glass", window, cx));
+        cx.simulate_resize(gpui::size(px(1440.), px(600.)));
+        cx.run_until_parked();
+        let scroll = view.read_with(cx, |v, _| v.web.scroll.clone());
+        scroll.set_offset(Point::default());
+        frame(cx);
+        let bar = cx.debug_bounds("reading-capsule").unwrap();
+        assert!(cx.debug_bounds("reading-subject").unwrap().top() >= bar.bottom());
+        assert!(scroll.bounds().top() <= bar.top());
+        let reply = cx.debug_bounds("Reply").unwrap().center();
+        cx.simulate_event(ScrollWheelEvent {
+            position: reply,
+            delta: ScrollDelta::Pixels(gpui::point(px(0.), px(-240.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        frame(cx);
+        assert!(scroll.offset().y < px(0.));
+        assert_eq!(cx.debug_bounds("reading-capsule").unwrap(), bar);
+        cx.simulate_click(reply, Default::default());
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.compose.is_some()));
     }
 
     #[gpui::test]
