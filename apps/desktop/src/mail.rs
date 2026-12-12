@@ -424,6 +424,54 @@ const NEWSLETTER: &str = r##"<!DOCTYPE html><html><head><meta charset="utf-8"><t
 <p style="font-family:Helvetica,Arial,sans-serif;font-size:12px;color:#8a877f;margin:16px 0 0">You get this because you use lagom. <a href="https://lagom.example/unsubscribe" style="color:#8a877f">Unsubscribe</a> · <a href="mailto:releases@lagom.example" style="color:#8a877f">Write to us</a></p>
 </td></tr></table></body></html>"##;
 
+/// The same long message in plain text and HTML for the reading edge demos.
+pub fn demo_minutes(m: &mut Mail, html: bool) {
+    m.body = paragraphs("Hi,
+
+Thursday at 16:00 works for everyone except the projector. I will bring a laptop instead. Here are the notes for those reading on the train.
+
+The library has agreed to lend us the upstairs room for the rest of the winter. We can use the side entrance after six. The key is at the desk by the returns box, on a wooden spoon large enough to discourage anyone from taking it home.
+
+Please bring the marked floor plan. The measurements in the copy I sent on Friday include the cupboard under the stairs, which explains how we managed to fit two extra tables into the drawing.
+
+16:00   Reading room
+
+We have space for six tables by the windows and three along the opposite wall. Leave the corner by the door free for the book trolley. It needs rather more room to turn than we thought.
+
+The carpenter can repair the two oak tables next week. He has asked us to put a piece of tape on the loose legs before he collects them. I have put the tape in the top drawer.
+
+16:20   Saturday rota
+
+The first shift starts at nine. Please arrive ten minutes early to open the shutters and put the sign outside. There is a spare set of keys in the office.
+
+We still need someone for the last Saturday in November. If you can take it, reply to this message and I will update the printed rota on Thursday.
+
+16:40   Winter book sale
+
+The school is lending us twelve folding tables. We can collect them on Friday afternoon and return them on Monday morning. Both trips will need a car with a large boot.
+
+Keep the old price cards. The only change this year is that the maps go on the table with the travel books. Last time we sold the map of the building by mistake.
+
+We can put the children’s books on the low shelves this year. Please keep the picture books upright in the wooden crates so that small visitors can see the covers without emptying the whole box.
+
+The café will be open until three. Anyone working the afternoon shift can leave a lunch order with the morning volunteers. Write your name on the bag this time.
+
+16:55   Next meeting
+
+We will finish at five so the choir can set up. Please take your cups back downstairs on the way out.
+
+See you on Thursday,
+
+Ingrid");
+    if html {
+        let body = format!(r#"<div style="background:white;color:#222;padding:16px;font:16px/24px Georgia"><p>{}</p></div>"#, m.body.join("</p><p>"));
+        if !cfg!(any(target_os = "macos", target_os = "windows")) {
+            m.rich = Some(std::sync::Arc::new(crate::rich::Rich::new(&body)));
+        }
+        m.html = Some(body.into());
+    }
+}
+
 /// A screenshot sent as HTML mail with attachments: the body is one tall inline (`cid:`) image
 /// with no size in the markup, so its height is known only once the image loads.
 pub fn demo_tall(m: &mut Mail) {

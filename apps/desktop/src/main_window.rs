@@ -697,6 +697,11 @@ impl MainWindow {
                 this.watch_agent_sheets(window, cx);
             }
             "shortcuts" => this.show_shortcuts(window, cx),
+            "fade" | "fade-html" if demo => {
+                let html = screen == "fade-html";
+                mail::demo_minutes(&mut this.inbox.mail[0], html);
+                this.web.demo_scrolled(0, px(if html { 265. } else { 255. }));
+            }
             // The HTML newsletter and a simple HTML message.
             "html" => this.inbox.select(INBOX_LEN - 1),
             "html-simple" => this.inbox.select(3),
@@ -5500,6 +5505,20 @@ mod dispatch {
         }
         assert!(seen[1].0 > seen[0].0, "the window buttons push the header aside: {seen:?}");
         assert!(seen.iter().all(|s| s.1 == seen[0].1), "the filter keeps its row: {seen:?}");
+    }
+
+    #[gpui::test]
+    fn reading_edge_fades_only_while_scrolled(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "fade", window, cx));
+        cx.simulate_resize(gpui::size(px(1120.), px(600.)));
+        cx.run_until_parked();
+        let (scroll, bg) = view.read_with(cx, |v, _| (v.web.scroll.clone(), v.theme.bg));
+        let quad = fade_quad(&scroll, bg).unwrap();
+        assert_eq!(quad.bounds.origin, scroll.bounds().origin);
+        assert_eq!(quad.bounds.size.height, px(24.));
+        scroll.set_offset(Point::default());
+        frame(cx);
+        assert!(fade_quad(&scroll, bg).is_none());
     }
 
     #[gpui::test]

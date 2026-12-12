@@ -312,6 +312,13 @@ impl MainWindow {
 }
 
 impl Web {
+    /// Reserve enough room for the initial offset until WebKit measures the sample.
+    pub(super) fn demo_scrolled(&mut self, id: usize, down: Pixels) {
+        self.height = Some(1400.);
+        self.scroll_for = Some(id);
+        self.scroll.set_offset(gpui::point(px(0.), -down));
+    }
+
     /// Before a frame: load `want` if it is HTML, and show the web view once it has loaded.
     /// `overlay`: something in GPUI covers the body, so the web view hides.
     #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(unused_variables))]
