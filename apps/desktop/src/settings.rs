@@ -352,9 +352,10 @@ fn default_mail_row(t: &Theme, on: bool, cx: &mut Context<MainWindow>) -> Div {
             .on_click(cx.listener(|this, _, _, cx| this.make_default_mail(cx))))
 }
 
-/// System, Light and Dark as one segmented control, as the Mail list's All and Unread.
+/// System, Light and Dark as one segmented control. On the grey plate the choice takes the selection grey, as
+/// the sidebar's selected row does.
 fn appearance_row(t: &Theme, chosen: Appearance, cx: &mut Context<MainWindow>) -> Div {
-    let segments = div().flex().p(px(2.)).rounded(px(radius::CONTROL)).bg(t.subtle)
+    let segments = div().flex().p(px(2.)).rounded(px(radius::CONTROL))
         .border_1().border_color(t.line).text_size(px(size::SMALL))
         .children(Appearance::ALL.into_iter().map(|a| {
             let on = a == chosen;
@@ -362,7 +363,7 @@ fn appearance_row(t: &Theme, chosen: Appearance, cx: &mut Context<MainWindow>) -
                 .debug_selector(move || format!("appearance-{}", a.label()))
                 .h(px(22.)).px(px(10.)).flex().items_center().rounded(px(6.))
                 .text_color(if on { t.ink } else { t.ink2 })
-                .when(on, |d| d.bg(t.raised))
+                .when(on, |d| d.bg(t.sel))
                 .child(a.label())
                 .on_click(cx.listener(move |this, _, window, cx| this.set_appearance(a, window, cx)))
         }));
