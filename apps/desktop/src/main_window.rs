@@ -5731,11 +5731,12 @@ impl Fade {
     }
 }
 
-/// The title-bar row is y 11..39; the zone ends a little below it.
 /// The macOS window's corner radius; the floating sidebar's corners sit concentric inside it.
 const WINDOW_RADIUS: f32 = 26.;
 /// The floating sidebar's gap to the window edge (macOS).
 const SIDEBAR_INSET: f32 = 8.;
+
+/// The title-bar row is y 11..39; the zone ends a little below it.
 const LIGHTS_ZONE: Pixels = px(44.);
 
 /// With the sidebar hidden, the window buttons show while the pointer is in the title-bar row
