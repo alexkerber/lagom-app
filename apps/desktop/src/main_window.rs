@@ -426,6 +426,8 @@ pub struct MainWindow {
     lights_shown: bool,
     /// The window was active at the last frame; on return the pointer is read again.
     lights_active: bool,
+    /// The pointer left the window. GPUI keeps the last position inside it, so that position cannot tell.
+    pointer_out: bool,
     /// The buttons' capsule and the header's step aside, 0 to 1, eased (`Fade`).
     lights_fade: Fade,
     /// The list count and when it last changed: it rolls in only then, not when it first shows or the list reappears.
@@ -581,6 +583,7 @@ impl MainWindow {
             lights_on_hover: false,
             lights_shown: true,
             lights_active: true,
+            pointer_out: false,
             lights_fade: Fade::default(),
             left_change: (None, None),
             list_w,
@@ -652,6 +655,11 @@ impl MainWindow {
                 this.new_event_default(window, cx);
             }
             "todo" => this.show_section(3, window, cx),
+            // A task's menu, opened from its button once the first frame has placed it.
+            "todo-menu" if demo => {
+                this.show_section(3, window, cx);
+                cx.on_next_frame(window, |this, window, cx| this.demo_task_menu(window, cx));
+            }
             // The compact sidebar, its mailbox popover, and no sidebar.
             "rail" | "rail-mailboxes" => {
                 this.panes.sidebar_rail = true;
@@ -2962,12 +2970,12 @@ impl Render for MainWindow {
         let on_hover = cfg!(target_os = "macos") && target > 0. && target <= RAIL_W + 0.5 && !self.welcome();
         if on_hover != self.lights_on_hover {
             self.lights_on_hover = on_hover;
-            self.lights_shown = !on_hover || window.mouse_position().y < LIGHTS_ZONE;
+            self.lights_shown = !on_hover || !self.pointer_out && in_lights_zone(window.mouse_position(), window);
         }
         // A window in the background gets no pointer moves, so it would keep them shown.
         // Back in front, a pointer left in the top strip shows them again.
         let active = window.is_window_active();
-        if on_hover && active != self.lights_active { self.lights_shown = active && window.mouse_position().y < LIGHTS_ZONE; }
+        if on_hover && active != self.lights_active { self.lights_shown = active && !self.pointer_out && in_lights_zone(window.mouse_position(), window); }
         self.lights_active = active;
         if on_hover && !active { self.lights_shown = false; }
         // Every frame, so the buttons always match the capsule; unchanged, the call does nothing.
@@ -3112,7 +3120,8 @@ impl Render for MainWindow {
             .when(self.mouse_swiping(), |d| d.cursor(CursorStyle::ClosedHand))
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.web.unfocus()))
             .track_focus(&self.focus)
-            .when(self.lights_on_hover, |d| d.child(traffic_lights_on_hover(cx)))
+            // In every sidebar mode, so a switch to the rail knows whether the pointer has left.
+            .child(traffic_lights_on_hover(cx))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| if this.palette.is_none() && !this.mailbox_popover && !this.compose.as_ref().is_some_and(|c| c.read(cx).is_modal()) && matches!(this.page, Page::Mail | Page::Home | Page::Todo) { this.new_task(window, cx); }))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| if !this.overlay_open(cx) { this.select(Inbox::next, cx) }))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| if !this.overlay_open(cx) { this.select(Inbox::prev, cx) }))
@@ -5540,6 +5549,39 @@ mod dispatch {
         assert!(fade_quad(cx.debug_bounds("message-card").unwrap(), scroll.bounds(), bg).is_none());
     }
 
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn window_buttons_beside_the_rail_stay_hidden_once_the_pointer_has_left(cx: &mut TestAppContext) {
+        cx.update(|cx| bind_keys(cx));
+        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "inbox", window, cx));
+        cx.update(|window, _| window.activate_window());
+        cx.dispatch_action(ToggleRail);
+        let shown = |cx: &mut gpui::VisualTestContext| { for _ in 0..3 { cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }); } view.read_with(cx, |v, _| v.lights_shown) };
+        let to = |cx: &mut gpui::VisualTestContext, y: f32| cx.simulate_mouse_move(gpui::point(px(400.), px(y)), None, Default::default());
+        to(cx, 20.);
+        assert!(shown(cx), "the top strip shows them");
+        // A drag that left across the top keeps reporting positions above the window.
+        to(cx, -10.);
+        assert!(!shown(cx), "above the window is not the top strip");
+        to(cx, 20.);
+        cx.simulate_event(gpui::MouseExitEvent { position: gpui::point(px(400.), px(20.)), pressed_button: None, modifiers: Default::default() });
+        assert!(!shown(cx), "leaving hides them");
+        // GPUI keeps the last position inside the window; back in front they must not return.
+        cx.deactivate_window();
+        let _ = shown(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert!(!shown(cx), "a pointer that left does not show them on return");
+        // Back in beside the rail, then leaving with the full sidebar and switching to the rail from the keyboard.
+        to(cx, 20.);
+        assert!(shown(cx));
+        cx.dispatch_action(ToggleRail);
+        let _ = shown(cx);
+        cx.simulate_event(gpui::MouseExitEvent { position: gpui::point(px(400.), px(20.)), pressed_button: None, modifiers: Default::default() });
+        cx.dispatch_action(ToggleRail);
+        assert!(!shown(cx), "a pointer that left under the full sidebar does not show them beside the rail");
+    }
+
     #[gpui::test]
     fn review_reading_toolbar_order_and_reply_all(cx: &mut TestAppContext) {
         let (view, cx) = open(cx);
@@ -5890,6 +5932,10 @@ fn apply_appearance_later(cx: &mut Context<MainWindow>) {
 /// The title-bar row is y 11..39; the zone ends a little below it.
 const LIGHTS_ZONE: Pixels = px(44.);
 
+fn in_lights_zone(at: Point<Pixels>, window: &Window) -> bool {
+    gpui::Bounds::new(gpui::Point::default(), window.viewport_size()).contains(&at) && at.y < LIGHTS_ZONE
+}
+
 /// With the sidebar hidden, the window buttons show while the pointer is in the title-bar row
 /// and fade out when it leaves.
 fn traffic_lights_on_hover(cx: &mut Context<MainWindow>) -> impl IntoElement {
@@ -5900,8 +5946,12 @@ fn traffic_lights_on_hover(cx: &mut Context<MainWindow>) -> impl IntoElement {
             cx.notify();
         }
     };
-    let on_move = cx.listener(move |this, e: &MouseMoveEvent, window, cx| show(e.position.y < LIGHTS_ZONE)(this, window, cx));
-    let on_exit = cx.listener(move |this, _: &gpui::MouseExitEvent, window, cx| show(false)(this, window, cx));
+    let on_move = cx.listener(move |this, e: &MouseMoveEvent, window, cx| {
+        // A drag that left the window keeps sending moves, with positions outside it.
+        this.pointer_out = !gpui::Bounds::new(gpui::Point::default(), window.viewport_size()).contains(&e.position);
+        if this.lights_on_hover { show(in_lights_zone(e.position, window))(this, window, cx) }
+    });
+    let on_exit = cx.listener(move |this, _: &gpui::MouseExitEvent, window, cx| { this.pointer_out = true; if this.lights_on_hover { show(false)(this, window, cx) } });
     gpui::canvas(|_, _, _| (), move |_, _, window, _| {
         window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| if phase.bubble() { on_move(e, window, cx) });
         window.on_mouse_event(move |e: &gpui::MouseExitEvent, _, window, cx| on_exit(e, window, cx));

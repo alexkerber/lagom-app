@@ -54,8 +54,10 @@ pub(super) struct Today {
     pub(super) mail: Vec<Mail>,
     completed: HashSet<i64>,
     pub(super) menu: Option<TaskMenu>,
-    /// Where the menu's button was clicked; the menu opens there. None: from the keyboard, at the page's top right.
-    menu_at: Option<Point<Pixels>>,
+    /// The bounds of the button that opened the menu; the menu opens under it. None: from the keyboard, at the page's top right.
+    menu_at: Option<gpui::Bounds<Pixels>>,
+    /// Each menu button's bounds this frame, so a click anchors to the button and not the click point.
+    menu_buttons: Rc<std::cell::RefCell<HashMap<TaskMenu, gpui::Bounds<Pixels>>>>,
     menu_focus: Option<FocusHandle>,
     menu_index: usize,
     focused: bool,
@@ -90,7 +92,7 @@ impl Today {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum TaskMenu { List(i64), Task(i64), Move(i64), DeleteList(i64) }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -477,9 +479,9 @@ impl MainWindow {
                         .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.open_task_mail(id, cx); }))))
                     .when_some(task.due.as_deref().and_then(|due| due_label(due, &self.today.day, *DATE_LOCALE)),
                         |d, (label, overdue)| d.child(due_chip(label, overdue, &t)))
-                    .when(matches!(self.page, Page::Home | Page::Todo), |d| d.child(icon_button(&t, "task-menu", "icons/more.svg", crate::shortcuts::tip("Task actions", "alt-enter"))
+                    .when(matches!(self.page, Page::Home | Page::Todo), |d| d.child(self.menu_button(TaskMenu::Task(id), icon_button(&t, "task-menu", "icons/more.svg", crate::shortcuts::tip("Task actions", "alt-enter"))
                         .debug_selector(move || format!("task-menu-{id}")).opacity(if selected { 1. } else { 0.2 }).group_hover("task-row", |s| s.opacity(1.))
-                        .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| { cx.stop_propagation(); this.today.menu_at = Some(e.position()); this.open_task_menu(TaskMenu::Task(id), window, cx); })))))
+                        .on_click(cx.listener(move |this, _, window, cx| { cx.stop_propagation(); this.open_task_menu_from_button(TaskMenu::Task(id), window, cx); }))))))
                 .when_some(subject, |d, subject| d.child(div().id("task-mail").debug_selector(move || format!("task-mail-{id}"))
                     .mt(px(2.)).ml(px(CHECK + 10.)).flex().items_center().gap(px(4.)).cursor_pointer().hover(|s| s.opacity(0.7))
                     .text_size(px(size::SMALL)).text_color(t.ink2)
@@ -514,6 +516,23 @@ impl MainWindow {
             .children(tasks.into_iter().map(|task| self.task_row(task, self.today.leaving.iter().any(|t| t.id == task.id), cx)))
             .when(!adding, |d| d.child(self.add_task_row(self.today.default, true, cx)))
             .children(self.task_input(Edit::AddList).map(|input| div().child(input)))
+    }
+
+    /// Wraps a menu button so its bounds are known when it is clicked.
+    fn menu_button(&self, menu: TaskMenu, button: impl IntoElement) -> Div {
+        let buttons = self.today.menu_buttons.clone();
+        div().flex_shrink_0().on_children_prepainted(move |children, _, _| {
+            if let Some(b) = children.first() { buttons.borrow_mut().insert(menu, *b); }
+        }).child(button)
+    }
+
+    pub(super) fn demo_task_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_task_menu_from_button(TaskMenu::Task(2), window, cx);
+    }
+
+    fn open_task_menu_from_button(&mut self, menu: TaskMenu, window: &mut Window, cx: &mut Context<Self>) {
+        self.today.menu_at = self.today.menu_buttons.borrow().get(&menu).copied();
+        self.open_task_menu(menu, window, cx);
     }
 
     fn open_task_menu(&mut self, menu: TaskMenu, window: &mut Window, cx: &mut Context<Self>) {
@@ -600,7 +619,7 @@ impl MainWindow {
             }));
         // Under the button that opened it, its right edge on the button's; kept inside the window.
         Some(match self.today.menu_at {
-            Some(at) => gpui::deferred(gpui::anchored().anchor(gpui::Corner::TopRight).position(at + gpui::point(px(14.), px(18.)))
+            Some(at) => gpui::deferred(gpui::anchored().anchor(gpui::Corner::TopRight).position(gpui::point(at.right(), at.bottom() + px(4.)))
                 .snap_to_window_with_margin(px(8.)).child(view)).priority(1).into_any_element(),
             None => view.absolute().top(px(58.)).right(px(24.)).into_any_element(),
         })
@@ -616,6 +635,7 @@ impl MainWindow {
             }));
         }
         self.today.bounds.borrow_mut().clear();
+        self.today.menu_buttons.borrow_mut().clear();
         if matches!(self.page, Page::Home) { return self.home_view(window, cx); }
         let t = self.theme;
         // shortcut: Todo lays out every visible task, virtualize when large lists need bounded layout.
@@ -645,9 +665,9 @@ impl MainWindow {
                             .when(open > 0, |d| d.child(div().debug_selector(move || format!("list-count-{id}"))
                                 .font_family(font::MONO).text_size(px(size::SMALL)).text_color(t.ink2).child(open.to_string()))),
                     }))
-                    .child(icon_button(&t, "list-menu", "icons/more.svg", "List actions")
+                    .child(self.menu_button(TaskMenu::List(id), icon_button(&t, "list-menu", "icons/more.svg", "List actions")
                         .debug_selector(move || format!("list-menu-{id}"))
-                        .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| { this.today.menu_at = Some(e.position()); this.open_task_menu(TaskMenu::List(id), window, cx); }))));
+                        .on_click(cx.listener(move |this, _, window, cx| this.open_task_menu_from_button(TaskMenu::List(id), window, cx))))));
             let mut rows: Vec<_> = self.today.tasks.iter().filter(|task| task.list == id && task.done_at.is_none())
                 .chain(self.today.leaving.iter().filter(|task| task.list == id)).collect();
             rows.sort_by_key(|task| (task.position, task.id));
@@ -861,6 +881,28 @@ mod tests {
         assert_eq!(today_tasks(&tasks, None, day).iter().map(|t| t.id).collect::<Vec<_>>(), [4, 1]);
         tasks[1].due = Some("2099-01-01".into());
         assert!(today_tasks(&tasks, Some(1), day).iter().any(|t| t.id == 2), "the default-list fallback includes future tasks");
+    }
+
+    #[gpui::test]
+    fn a_menu_opens_under_its_button_wherever_the_button_is_clicked(cx: &mut TestAppContext) {
+        cx.update(|cx| super::super::bind_keys(cx));
+        let (_, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "todo", window, cx));
+        cx.run_until_parked();
+        for button in ["task-menu-2", "list-menu-1"] {
+            let mut rights = Vec::new();
+            for dx in [-12., 12.] {
+                let b = cx.debug_bounds(button).unwrap();
+                cx.simulate_click(b.center() + gpui::point(px(dx), px(0.)), Default::default());
+                cx.run_until_parked();
+                let menu = cx.debug_bounds("task-actions").unwrap();
+                assert_eq!(menu.right(), b.right(), "{button}: the menu's right edge on the button's");
+                assert!(menu.top() >= b.bottom(), "{button}: the menu opens below the button");
+                rights.push(menu.right());
+                cx.simulate_keystrokes("escape");
+                cx.run_until_parked();
+            }
+            assert_eq!(rights[0], rights[1], "{button}: one place for both edges");
+        }
     }
 
     #[gpui::test]
