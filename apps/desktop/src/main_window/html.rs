@@ -203,7 +203,7 @@ fn placement(bounds: Bounds<Pixels>, mask: Bounds<Pixels>) -> (Bounds<Pixels>, B
 /// (message id, HTML length, remote images, dark, inline parts): the document on screen.
 type Key = (usize, usize, bool, bool, usize);
 type Inline = std::sync::Arc<std::sync::Mutex<Option<(i64, std::sync::Arc<Vec<lagom_core::inline::InlinePart>>)>>>;
-type Placement = (Bounds<Pixels>, Bounds<Pixels>, f32);
+type Placement = (Bounds<Pixels>, Bounds<Pixels>, f32, Pixels);
 
 /// The window's web view and what it shows.
 #[derive(Default)]
@@ -412,11 +412,11 @@ impl Web {
 
     /// The body area: the web view's slot, or its picture while an overlay hides it. `inset`:
     /// room the web view leaves at the bottom of the visible area, for toasts.
-    pub(crate) fn surface(&self, inset: Pixels) -> gpui::AnyElement {
+    pub(crate) fn surface(&self, inset: Pixels, fade: Pixels) -> gpui::AnyElement {
         match self.cover() {
             Some(Cover::Picture(picture)) => gpui::img(picture).size_full().into_any_element(),
             Some(Cover::Pending) => div().into_any_element(),
-            None => self.slot(inset).into_any_element(),
+            None => self.slot(inset, fade).into_any_element(),
         }
     }
 
@@ -424,7 +424,7 @@ impl Web {
     pub(crate) fn body(&self, inset: Pixels) -> gpui::AnyElement {
         div().w_full().flex_shrink_0().h(px(self.height.unwrap_or(DEFAULT_HEIGHT)))
             .debug_selector(|| "html-body".into())
-            .child(self.surface(inset)).into_any_element()
+            .child(self.surface(inset, READING_FADE)).into_any_element()
     }
 
     /// What to draw in the web view's place while an overlay hides it; `None` means the text part.
@@ -455,7 +455,7 @@ impl Web {
     }
 
     /// The element that keeps the web view over the body area: its bounds every frame.
-    pub(crate) fn slot(&self, inset: Pixels) -> impl IntoElement {
+    fn slot(&self, inset: Pixels, fade: Pixels) -> impl IntoElement {
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         let view = self.view.clone();
         let place = self.place.clone();
@@ -468,7 +468,9 @@ impl Web {
                 let mut mask = window.content_mask().bounds;
                 mask.size.height -= inset;
                 let (bounds, clip) = placement(bounds, mask);
-                let now = Some((bounds, clip, window.scale_factor()));
+                // Only the part of the body inside the pane's fade needs a native mask.
+                let edge = (mask.top() + fade - clip.top()).clamp(px(0.), fade);
+                let now = Some((bounds, clip, window.scale_factor(), edge));
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 if let Some(view) = &view {
                     let show = drawable.get() && clip.size.width > px(0.) && clip.size.height > px(0.);
@@ -481,7 +483,7 @@ impl Web {
                 place.set(now);
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 if let Some(view) = &view {
-                    if view.place(bounds, clip, window.scale_factor()).is_err() {
+                    if view.place(bounds, clip, window.scale_factor(), edge).is_err() {
                         visible.set(false);
                         let _ = view.set_visible(false);
                         place.set(None);
@@ -766,13 +768,19 @@ mod tests {
         let body = cx.debug_bounds("html-body").unwrap();
         assert_eq!(body.size.height, px(3000.));
         assert!(cx.debug_bounds("reply-box").unwrap().top() > body.bottom(), "attachments and reply follow the whole body");
-        let (document, clip, _) = view.read_with(cx, |v, _| v.web.place.get().unwrap());
+        let (document, clip, _, edge) = view.read_with(cx, |v, _| v.web.place.get().unwrap());
+        assert_eq!(edge, px(0.));
         assert_eq!(document.size.height, px(3000.));
         assert!(clip.size.height > px(0.) && clip.size.height < document.size.height, "the pane shows part and scrolls, not the page");
         // A wheel over the page scrolls the pane under it, and stops at the end.
-        view.update_in(cx, |v, window, cx| Web::event(v, wheel(300.), window, cx));
+        let until_edge = view.read_with(cx, |v, _| f32::from(document.top() - v.web.scroll.bounds().top()) - 12.);
+        view.update_in(cx, |v, window, cx| Web::event(v, wheel(until_edge), window, cx));
         cx.run_until_parked();
-        let moved = view.read_with(cx, |v, _| v.web.place.get().unwrap().0);
+        assert_eq!(view.read_with(cx, |v, _| v.web.place.get().unwrap().3), px(12.));
+        view.update_in(cx, |v, window, cx| Web::event(v, wheel(300. - until_edge), window, cx));
+        cx.run_until_parked();
+        let (moved, _, _, edge) = view.read_with(cx, |v, _| v.web.place.get().unwrap());
+        assert_eq!(edge, READING_FADE);
         assert_eq!(moved.top(), document.top() - px(300.));
         view.update_in(cx, |v, window, cx| Web::event(v, wheel(100_000.), window, cx));
         cx.run_until_parked();
@@ -806,6 +814,11 @@ mod tests {
         body.update_in(cx, |b, window, cx| Web::event(b, wheel(200.), window, cx));
         cx.run_until_parked();
         assert_eq!(main.read_with(cx, |m, _| m.reading_scroll.offset().y), px(-200.));
+        body.update_in(cx, |b, window, cx| Web::event(b, wheel(400.), window, cx));
+        cx.run_until_parked();
+        let (_, clip, _, edge) = body.update(cx, |b, _| b.web().place.get().unwrap());
+        assert_eq!(edge, READING_FADE);
+        assert_eq!(clip.top(), main.read_with(cx, |m, _| m.reading_scroll.bounds().top()));
     }
 
     #[gpui::test]
