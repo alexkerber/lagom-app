@@ -66,8 +66,8 @@ pub(super) const SIDEBAR_MIN: f32 = 180.;
 const SIDEBAR_MAX: f32 = 320.;
 // Dragged narrower than this, the sidebar becomes the rail; narrower than half the rail, it hides.
 const COLLAPSE_AT: f32 = 120.;
-/// The compact sidebar: icons only. Its centre line (x 25) is the first traffic light's on macOS.
-pub(super) const RAIL_W: f32 = 50.;
+/// The compact sidebar: icons only. On macOS it floats as a 50 pt plate 8 pt in from the window edge.
+pub(super) const RAIL_W: f32 = if cfg!(target_os = "macos") { 58. } else { 50. };
 pub(super) const LIST_MIN: f32 = 280.;
 const LIST_MAX: f32 = 560.;
 pub(super) const READING_MIN: f32 = 440.;

@@ -3108,11 +3108,10 @@ impl Render for MainWindow {
             .when(!welcome && drawn > 0., |d| {
                 // The sidebar keeps its width and slides under a clip, so no row reflows.
                 let frost = if t.dark { gpui::rgb(crate::theme::SIDEBAR_DARK) } else { gpui::rgb(crate::theme::SIDEBAR_LIGHT) };
-                // macOS: the full sidebar floats, a glass panel inset from the window edge. Its corners run concentric
-                // with the window's; the rail stays flush.
-                // The inset shrinks toward the rail, and the radius with it. The sidebar keeps the full inset's
-                // width; only the margin shrinks in the last points of a slide out, so no row reflows.
-                let full_inset = if cfg!(target_os = "macos") { SIDEBAR_INSET * (1. - rail_part) } else { 0. };
+                // macOS: the sidebar and the rail float, a panel inset from the window edge, its corners concentric
+                // with the window's. Their content keeps the full inset's width; only the margin shrinks in the last
+                // points of a slide out, so no row reflows.
+                let full_inset = if cfg!(target_os = "macos") { SIDEBAR_INSET } else { 0. };
                 let inset = full_inset.min(drawn / 2.);
                 let radius = (WINDOW_RADIUS - SIDEBAR_INSET) * inset / SIDEBAR_INSET;
                 let clip = div().relative().flex_1().min_h(px(0.)).flex().overflow_hidden()
@@ -3123,12 +3122,14 @@ impl Render for MainWindow {
                     .when(cfg!(target_os = "macos"), |d| d.pt(px(11. - full_inset)))
                     // Settings stays on the page footer's line.
                     .pb(px(14. - full_inset));
+                let rail = |cx: &mut Context<Self>| self.rail(viewport_h, cx).w(px(RAIL_W - full_inset))
+                    .when(cfg!(target_os = "macos"), |d| d.pt(px(rail::TITLE_ROW - 2. - full_inset)).pb(px(10. - full_inset)));
                 let clip = if hiding {
-                    let content = if wide { sidebar(cx) } else { self.rail(viewport_h, cx) };
+                    let content = if wide { sidebar(cx) } else { rail(cx) };
                     clip.child(content.ml(px(drawn - content_w)))
                 } else {
                     clip.when(rail_part < 1., |d| d.child(sidebar(cx).opacity(1. - rail_part)))
-                        .when(rail_part > 0., |d| d.child(div().absolute().top_0().left_0().h_full().opacity(rail_part).child(self.rail(viewport_h, cx))))
+                        .when(rail_part > 0., |d| d.child(div().absolute().top_0().left_0().h_full().opacity(rail_part).child(rail(cx))))
                 };
                 d.child(div().w(px(drawn)).h_full().flex_shrink_0().flex().flex_col().relative()
                     .when(inset > 0., |d| d.child(glass::gutter(t.bg, inset, radius)))
