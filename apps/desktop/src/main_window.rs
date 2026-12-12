@@ -652,6 +652,11 @@ impl MainWindow {
                 this.new_event_default(window, cx);
             }
             "todo" => this.show_section(3, window, cx),
+            // A task's menu, opened from its button once the first frame has placed it.
+            "todo-menu" if demo => {
+                this.show_section(3, window, cx);
+                cx.on_next_frame(window, |this, window, cx| this.demo_task_menu(window, cx));
+            }
             // The compact sidebar, its mailbox popover, and no sidebar.
             "rail" | "rail-mailboxes" => {
                 this.panes.sidebar_rail = true;
