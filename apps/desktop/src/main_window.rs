@@ -3120,7 +3120,8 @@ impl Render for MainWindow {
             .when(self.mouse_swiping(), |d| d.cursor(CursorStyle::ClosedHand))
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.web.unfocus()))
             .track_focus(&self.focus)
-            .when(self.lights_on_hover, |d| d.child(traffic_lights_on_hover(cx)))
+            // In every sidebar mode, so a switch to the rail knows whether the pointer has left.
+            .child(traffic_lights_on_hover(cx))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| if this.palette.is_none() && !this.mailbox_popover && !this.compose.as_ref().is_some_and(|c| c.read(cx).is_modal()) && matches!(this.page, Page::Mail | Page::Home | Page::Todo) { this.new_task(window, cx); }))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| if !this.overlay_open(cx) { this.select(Inbox::next, cx) }))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| if !this.overlay_open(cx) { this.select(Inbox::prev, cx) }))
@@ -5571,6 +5572,14 @@ mod dispatch {
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         assert!(!shown(cx), "a pointer that left does not show them on return");
+        // Back in beside the rail, then leaving with the full sidebar and switching to the rail from the keyboard.
+        to(cx, 20.);
+        assert!(shown(cx));
+        cx.dispatch_action(ToggleRail);
+        let _ = shown(cx);
+        cx.simulate_event(gpui::MouseExitEvent { position: gpui::point(px(400.), px(20.)), pressed_button: None, modifiers: Default::default() });
+        cx.dispatch_action(ToggleRail);
+        assert!(!shown(cx), "a pointer that left under the full sidebar does not show them beside the rail");
     }
 
     #[gpui::test]
@@ -5940,9 +5949,9 @@ fn traffic_lights_on_hover(cx: &mut Context<MainWindow>) -> impl IntoElement {
     let on_move = cx.listener(move |this, e: &MouseMoveEvent, window, cx| {
         // A drag that left the window keeps sending moves, with positions outside it.
         this.pointer_out = !gpui::Bounds::new(gpui::Point::default(), window.viewport_size()).contains(&e.position);
-        show(in_lights_zone(e.position, window))(this, window, cx)
+        if this.lights_on_hover { show(in_lights_zone(e.position, window))(this, window, cx) }
     });
-    let on_exit = cx.listener(move |this, _: &gpui::MouseExitEvent, window, cx| { this.pointer_out = true; show(false)(this, window, cx) });
+    let on_exit = cx.listener(move |this, _: &gpui::MouseExitEvent, window, cx| { this.pointer_out = true; if this.lights_on_hover { show(false)(this, window, cx) } });
     gpui::canvas(|_, _, _| (), move |_, _, window, _| {
         window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| if phase.bubble() { on_move(e, window, cx) });
         window.on_mouse_event(move |e: &gpui::MouseExitEvent, _, window, cx| on_exit(e, window, cx));
