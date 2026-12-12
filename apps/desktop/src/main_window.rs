@@ -3108,12 +3108,12 @@ impl Render for MainWindow {
             .when(!welcome && drawn > 0., |d| {
                 // The sidebar keeps its width and slides under a clip, so no row reflows.
                 let frost = if t.dark { gpui::rgb(crate::theme::SIDEBAR_DARK) } else { gpui::rgb(crate::theme::SIDEBAR_LIGHT) };
-                // macOS: the sidebar and the rail float, a panel inset from the window edge, its corners concentric
-                // with the window's. Their content keeps the full inset's width; only the margin shrinks in the last
+                // macOS: the sidebar and the rail float, a panel inset from the window edge with rounded corners.
+                // Their content keeps the full inset's width; only the margin shrinks in the last
                 // points of a slide out, so no row reflows.
                 let full_inset = if cfg!(target_os = "macos") { SIDEBAR_INSET } else { 0. };
                 let inset = full_inset.min(drawn / 2.);
-                let radius = (WINDOW_RADIUS - SIDEBAR_INSET) * inset / SIDEBAR_INSET;
+                let radius = PANEL_RADIUS * inset / SIDEBAR_INSET;
                 let clip = div().relative().flex_1().min_h(px(0.)).flex().overflow_hidden()
                     .ml(px(inset)).my(px(inset))
                     .child(self.glass.background(frost, rail_part, radius));
@@ -5738,8 +5738,8 @@ impl Fade {
     }
 }
 
-/// The macOS window's corner radius; the floating sidebar's corners sit concentric inside it.
-const WINDOW_RADIUS: f32 = 26.;
+/// The floating sidebar's and rail's corner radius (macOS).
+const PANEL_RADIUS: f32 = 12.;
 /// The floating sidebar's gap to the window edge (macOS).
 const SIDEBAR_INSET: f32 = 8.;
 
