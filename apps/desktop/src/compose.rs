@@ -429,6 +429,8 @@ impl Compose {
 
     /// Reopen a retained draft as it was, focus where it was.
     pub fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The appearance may have changed in Settings while the draft was away.
+        self.theme = Theme::for_appearance(window.appearance(), DEFAULT_ACCENT);
         self.load_contacts(cx);
         self.saved_before_open = true;
         self.opened = self.outgoing(cx);

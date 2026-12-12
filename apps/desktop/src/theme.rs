@@ -14,6 +14,8 @@ pub enum Appearance {
     Dark,
 }
 
+// shortcut: one choice per process, so parallel test apps share it; tests leave it at System. Move it to a GPUI
+// global if a test needs Light or Dark.
 static CHOICE: AtomicU8 = AtomicU8::new(0);
 
 impl Appearance {
