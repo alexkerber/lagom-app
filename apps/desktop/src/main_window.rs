@@ -3110,13 +3110,19 @@ impl Render for MainWindow {
                 let frost = if t.dark { gpui::rgb(crate::theme::SIDEBAR_DARK) } else { gpui::rgb(crate::theme::SIDEBAR_LIGHT) };
                 // macOS: the full sidebar floats, a glass panel inset from the window edge. Its corners run concentric
                 // with the window's; the rail stays flush.
-                let inset = if cfg!(target_os = "macos") { SIDEBAR_INSET * (1. - rail_part) } else { 0. };
+                // The inset shrinks toward the rail, and the radius with it. The sidebar keeps the full inset's
+                // width; only the margin shrinks in the last points of a slide out, so no row reflows.
+                let full_inset = if cfg!(target_os = "macos") { SIDEBAR_INSET * (1. - rail_part) } else { 0. };
+                let inset = full_inset.min(drawn / 2.);
+                let radius = (WINDOW_RADIUS - SIDEBAR_INSET) * inset / SIDEBAR_INSET;
                 let clip = div().relative().flex_1().min_h(px(0.)).flex().overflow_hidden()
                     .ml(px(inset)).my(px(inset))
-                    .child(self.glass.background(frost, rail_part, if inset > 0. { WINDOW_RADIUS - inset } else { 0. }));
-                let sidebar = |cx: &mut Context<Self>| self.sidebar(cx).w(px(self.sidebar_w - inset))
+                    .child(self.glass.background(frost, rail_part, radius));
+                let sidebar = |cx: &mut Context<Self>| self.sidebar(cx).w(px(self.sidebar_w - full_inset))
                     // The title-bar row stays at y 11..39, beside the traffic lights.
-                    .when(cfg!(target_os = "macos"), |d| d.pt(px(11. - inset)));
+                    .when(cfg!(target_os = "macos"), |d| d.pt(px(11. - full_inset)))
+                    // Settings stays on the page footer's line.
+                    .pb(px(14. - full_inset));
                 let clip = if hiding {
                     let content = if wide { sidebar(cx) } else { self.rail(viewport_h, cx) };
                     clip.child(content.ml(px(drawn - content_w)))
@@ -3125,7 +3131,7 @@ impl Render for MainWindow {
                         .when(rail_part > 0., |d| d.child(div().absolute().top_0().left_0().h_full().opacity(rail_part).child(self.rail(viewport_h, cx))))
                 };
                 d.child(div().w(px(drawn)).h_full().flex_shrink_0().flex().flex_col().relative()
-                    .when(inset > 0., |d| d.child(glass::gutter(t.bg, inset, WINDOW_RADIUS - inset)))
+                    .when(inset > 0., |d| d.child(glass::gutter(t.bg, inset, radius)))
                     // The title row above the rail is the page colour: the page header continues across it to the
                     // window controls. The window itself is transparent.
                     .when(!cfg!(target_os = "macos"), |d| d.child(div().h(px(rail::TITLE_ROW * rail_part)).flex_shrink_0().bg(t.bg))).child(clip))
