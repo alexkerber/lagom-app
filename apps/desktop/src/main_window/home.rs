@@ -619,7 +619,8 @@ mod tests {
                     assert_eq!(cx.debug_bounds(format!("{mailbox}-account-{account}").leak()).is_some(), screen == "inbox");
                 }
             }
-            assert!(cx.debug_bounds("mail-unread-badge").is_some());
+            // Under Mail, Inbox carries the unread count; elsewhere the Mail row does.
+            assert_eq!(cx.debug_bounds("mail-unread-badge").is_some(), screen != "inbox");
         }
     }
 

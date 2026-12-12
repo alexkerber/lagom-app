@@ -180,7 +180,7 @@ mod tests {
         // The list's filter and the message toolbar sit on the title's first line.
         let title = cx.debug_bounds("page-title").unwrap();
         let line = title.top() + px(15.);
-        for s in ["list-filter", "pop-out", "message-counter"] {
+        for s in ["list-filter", "pop-out"] {
             let y = cx.debug_bounds(s).unwrap().center().y;
             assert!((y - line).abs() <= px(1.5), "{s} at {y:?}, title line at {line:?}");
         }
