@@ -2643,7 +2643,6 @@ impl MainWindow {
             )
             .when(thread, |d| d.child(self.conversation(cx)))
             .when(!thread, |d| d.child(reading_view(t, (id, m), text, &self.web, toast_room(toasts), self.reading_menu(id, cx), on_download, cx.listener(|this, _, window, cx| this.open_compose(true, window, cx)), self.unsubscribe_line(m, cx))))
-            .child(reading_fade(if thread { &self.reading_scroll } else { &self.web.scroll }, t.bg))
     }
 
     /// Mail that left the screen drops its decoded images (up to 128 MiB each): checked only
@@ -2686,22 +2685,23 @@ impl MainWindow {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Unsub { Confirm, Working, Done }
 
-const READING_FADE: Pixels = px(24.);
+const READING_FADE: Pixels = px(12.);
 
-fn fade_quad(scroll: &ScrollHandle, bg: Rgba) -> Option<gpui::PaintQuad> {
-    if scroll.offset().y >= px(0.) { return None; }
-    let mut bounds = scroll.bounds();
-    bounds.size.height = bounds.size.height.min(READING_FADE);
+fn fade_quad(surface: gpui::Bounds<Pixels>, viewport: gpui::Bounds<Pixels>, bg: Rgba) -> Option<gpui::PaintQuad> {
+    // Each surface moves with the message. The first pixel of a thread scroll fades just one pixel.
+    let scrolled = viewport.top() - surface.top();
+    let mut bounds = surface.intersect(&viewport);
+    bounds.size.height = bounds.size.height.min(READING_FADE).min(scrolled);
+    if bounds.size.height <= px(0.) || bounds.size.width <= px(0.) { return None; }
     let top = gpui::linear_color_stop(bg, 0.);
     let bottom = gpui::linear_color_stop(Rgba { a: 0., ..bg }, 1.);
     Some(gpui::fill(bounds, gpui::linear_gradient(180., top, bottom)))
 }
 
-// Read the viewport after layout, including any extra rows of toolbar buttons.
-fn reading_fade(scroll: &ScrollHandle, bg: Rgba) -> impl IntoElement {
-    let scroll = scroll.clone();
-    gpui::canvas(|_, _, _| {}, move |_, _, window, _| {
-        if let Some(quad) = fade_quad(&scroll, bg) { window.paint_quad(quad); }
+// The content mask includes both the reading viewport and any outer conversation scroll.
+fn reading_fade(bg: Rgba) -> impl IntoElement + Styled {
+    gpui::canvas(|_, _, _| {}, move |bounds, _, window, _| {
+        if let Some(quad) = fade_quad(bounds, window.content_mask().bounds, bg) { window.paint_quad(quad); }
     }).absolute().inset_0()
 }
 
@@ -2833,6 +2833,7 @@ fn reading_view(
     let theme = *t;
     let address: SharedString = m.address.clone().into();
     let web = html::supported() && m.html.is_some();
+    let fade = !cfg!(target_os = "windows") || !web || text;
     let initials: String = m.from.split_whitespace().take(2).filter_map(|w| w.chars().next()).collect();
     let to = if m.to.is_empty() { "you".to_string() } else { m.to.clone() };
     let on_download = std::rc::Rc::new(on_download);
@@ -2861,7 +2862,8 @@ fn reading_view(
     div().id(("reading", id)).flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&web_view.scroll).max_w(px(760.))
         .flex().flex_col().gap(px(16.)).p(px(24.))
         .child(div().flex_shrink_0().font_family(font::DISPLAY).text_size(px(size::SUBJECT)).font_weight(FontWeight::BOLD)
-            .debug_selector(|| "reading-subject".into()).child(m.subject.clone()))
+            .debug_selector(|| "reading-subject".into()).child(m.subject.clone())
+            .when(fade, |d| d.child(reading_fade(t.bg))))
         .child(div().flex().flex_col().gap(px(20.)).p(px(20.))
             .bg(t.raised).rounded(px(radius::CARD))
             .debug_selector(|| "message-card".into())
@@ -2879,7 +2881,8 @@ fn reading_view(
                     .child(div().flex().gap(px(3.)).text_size(px(size::SMALL)).text_color(t.ink2)
                         .child("to").child(div().min_w(px(0.)).one_line().child(to))))
                 .child(div().text_size(px(size::SMALL)).text_color(t.ink2).child(mail::reading_date(m.date, chrono::Local::now())))
-                .child(menu))
+                .child(menu)
+                .when(fade && !text, |d| d.child(reading_fade(t.raised))))
             .children(notice)
             .child(div().flex().flex_col().gap(px(12.)).text_size(px(size::BODY)).line_height(relative(READING_LEADING))
                 .when(m.body.is_empty() && text, |d| d.child(div().text_color(t.ink2).child(m.snippet.clone())))
@@ -2897,7 +2900,8 @@ fn reading_view(
                     None => d.children(m.body.iter().map(|p| div().child(p.clone()))),
                 })
                 .when(web && !text, |d| d.child(web_view.body(toasts))))
-            .children(attachment()))
+            .children(attachment())
+            .when(text, |d| d.child(reading_fade(t.raised).top(px(radius::CARD)).bottom(px(radius::CARD)))))
         .child(div().flex_1())
         .child(pressable(div().id("reply-box"), t, false).debug_selector(|| "reply-box".into())
             .flex().flex_shrink_0().items_center().gap(px(8.)).w_full().h(px(36.)).px(px(12.))
@@ -5520,13 +5524,20 @@ mod dispatch {
         let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "fade", window, cx));
         cx.simulate_resize(gpui::size(px(1120.), px(600.)));
         cx.run_until_parked();
-        let (scroll, bg) = view.read_with(cx, |v, _| (v.web.scroll.clone(), v.theme.bg));
-        let quad = fade_quad(&scroll, bg).unwrap();
-        assert_eq!(quad.bounds.origin, scroll.bounds().origin);
-        assert_eq!(quad.bounds.size.height, px(24.));
+        let (scroll, bg) = view.read_with(cx, |v, _| (v.web.scroll.clone(), v.theme.raised));
+        let card = cx.debug_bounds("message-card").unwrap();
+        let viewport = scroll.bounds();
+        let quad = fade_quad(card, viewport, bg).unwrap();
+        assert_eq!(quad.bounds.top(), viewport.top());
+        assert_eq!(quad.bounds.left(), card.left());
+        assert_eq!(quad.bounds.right(), card.right());
+        assert_eq!(quad.bounds.size.height, px(12.));
+        let mut header = viewport;
+        header.origin.y -= px(1.);
+        assert_eq!(fade_quad(header, viewport, bg).unwrap().bounds.size.height, px(1.));
         scroll.set_offset(Point::default());
         frame(cx);
-        assert!(fade_quad(&scroll, bg).is_none());
+        assert!(fade_quad(cx.debug_bounds("message-card").unwrap(), scroll.bounds(), bg).is_none());
     }
 
     #[gpui::test]

@@ -63,22 +63,24 @@ fn css(c: Rgba) -> String {
 /// The web view's document for one mail: the CSP first, then the theme CSS, then the mail as
 /// sent. The mail's own `<html>`, `<head>` and `<body>` merge into this document, as in a
 /// browser; its CSS may restyle anything here, as nothing here is trusted UI.
-pub(crate) fn document(html: &str, t: &Theme, remote: bool) -> String {
+fn document(html: &str, t: &Theme, remote: bool) -> (String, bool) {
     let (bg, ink, accent) = (css(t.raised), css(t.ink), css(t.accent));
     let scheme = if t.dark { "dark" } else { "light" };
     let base = format!("html{{background:{bg}}}body{{margin:0;font:14px/1.4 -apple-system,system-ui,\"Segoe UI\",sans-serif;overflow-wrap:break-word}}");
     // Mail that sets its own colours assumes white paper: in dark mode a rounded white card.
     // Other HTML takes the theme's ink and accent and blends in.
-    let look = match (styled(html), t.dark) {
+    let paper = styled(html);
+    let look = match (paper, t.dark) {
         (true, true) => "body{background:#fff;color:#000;border-radius:10px;padding:16px}".to_string(),
         (true, false) => "body{background:#fff;color:#000}".to_string(),
         (false, _) => format!("body{{color:{ink}}}a{{color:{accent}}}img{{max-width:100%;height:auto}}"),
     };
-    format!(
+    let doc = format!(
         r#"<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{csp}"><meta http-equiv="x-dns-prefetch-control" content="off"><meta name="color-scheme" content="{scheme}"><style>{base}{look}</style></head>{mail}"#,
         csp = csp(remote, if cfg!(target_os = "windows") { "http://lagom-cid.localhost" } else { "lagom-cid:" }),
         mail = inert_tags(html),
-    )
+    );
+    (doc, paper && t.dark)
 }
 
 /// What the web view received: a finished load, a link click, Esc.
@@ -224,6 +226,8 @@ pub(crate) struct Web {
     pub(crate) failed: bool,
     visible: Rc<std::cell::Cell<bool>>,
     drawable: Rc<std::cell::Cell<bool>>,
+    /// Styled HTML has its own white paper over the raised message card.
+    white_paper: bool,
     /// The shown mail has remote images.
     pub(crate) has_remote: bool,
     /// The last document's measured height; kept across loads, so switching mail does not jump
@@ -360,7 +364,8 @@ impl Web {
                 let message = m.store.unwrap_or(-(id as i64) - 1);
                 *self.inline.lock().unwrap() = Some((message, m.inline.clone()));
                 let html = lagom_core::inline::rewrite(html, message, cfg!(target_os = "windows"));
-                let doc = document(&html, theme, m.remote);
+                let (doc, white_paper) = document(&html, theme, m.remote);
+                self.white_paper = white_paper;
                 self.ours.set(true);
                 let _ = view.set_background_color(rgba8(theme.bg));
                 // WebView2 refuses documents over 2 MB: the text part shows, never the last mail's body.
@@ -465,6 +470,7 @@ impl Web {
     fn slot(&self, inset: Pixels, fade: Pixels) -> impl IntoElement {
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         let view = self.view.clone();
+        let paper = cfg!(target_os = "macos") && self.white_paper && self.drawable.get();
         let place = self.place.clone();
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         let drawable = self.drawable.clone();
@@ -484,9 +490,12 @@ impl Web {
                     visible.set(show);
                     let _ = view.set_visible(show);
                 }
-                if place.get() == now {
-                    return;
-                }
+                let strip = (paper && edge > px(0.) && clip.size.height > px(0.) && clip.size.width > px(0.)).then(|| {
+                    let mut strip = clip;
+                    strip.size.height = strip.size.height.min(edge);
+                    gpui::ContentMask { bounds: strip }
+                });
+                if place.get() == now { return strip; }
                 place.set(now);
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 if let Some(view) = &view {
@@ -494,10 +503,18 @@ impl Web {
                         visible.set(false);
                         let _ = view.set_visible(false);
                         place.set(None);
+                        return None;
                     }
                 }
+                strip
             },
-            |_, _, _, _| {},
+            |bounds, strip, window, _| {
+                // Match the rounded paper in document() only where the WebKit mask reveals it.
+                let Some(strip) = strip else { return };
+                window.with_content_mask(Some(strip), |window| {
+                    window.paint_quad(gpui::fill(bounds, gpui::white()).corner_radii(px(10.)));
+                });
+            },
         )
         .size_full()
     }
@@ -780,10 +797,10 @@ mod tests {
         assert_eq!(document.size.height, px(3000.));
         assert!(clip.size.height > px(0.) && clip.size.height < document.size.height, "the pane shows part and scrolls, not the page");
         // A wheel over the page scrolls the pane under it, and stops at the end.
-        let until_edge = view.read_with(cx, |v, _| f32::from(document.top() - v.web.scroll.bounds().top()) - 12.);
+        let until_edge = view.read_with(cx, |v, _| f32::from(document.top() - v.web.scroll.bounds().top()) - 6.);
         view.update_in(cx, |v, window, cx| Web::event(v, wheel(until_edge), window, cx));
         cx.run_until_parked();
-        assert_eq!(view.read_with(cx, |v, _| v.web.place.get().unwrap().3), px(12.));
+        assert_eq!(view.read_with(cx, |v, _| v.web.place.get().unwrap().3), px(6.));
         view.update_in(cx, |v, window, cx| Web::event(v, wheel(300. - until_edge), window, cx));
         cx.run_until_parked();
         let (moved, _, _, edge) = view.read_with(cx, |v, _| v.web.place.get().unwrap());
@@ -985,7 +1002,7 @@ mod tests {
 
     #[test]
     fn the_document_blocks_scripts_and_remote_loads() {
-        let doc = document("<p>Hi</p>", &Theme::light(DEFAULT_ACCENT), false);
+        let (doc, _) = document("<p>Hi</p>", &Theme::light(DEFAULT_ACCENT), false);
         // The CSP comes before anything from the mail, and allows no network source.
         assert!(doc.find("Content-Security-Policy").unwrap() < doc.find("<p>Hi</p>").unwrap());
         let local = if cfg!(target_os = "windows") { "http://lagom-cid.localhost" } else { "lagom-cid:" };
@@ -993,7 +1010,7 @@ mod tests {
         // The wrapper itself loads nothing and runs nothing.
         assert!(!doc.contains("src=") && !doc.contains("<script") && !doc.contains("<link"));
         // Remote images, when asked for: images only.
-        let doc = document("", &Theme::light(DEFAULT_ACCENT), true);
+        let (doc, _) = document("", &Theme::light(DEFAULT_ACCENT), true);
         assert_eq!(csp_of(&doc), format!("default-src 'none'; img-src data: {local} https: http:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"));
     }
 
@@ -1011,7 +1028,7 @@ mod tests {
             "</body><script>alert(1)</script></html><p>after</p>",
             r#"<div style="position:fixed;inset:0;z-index:2147483647;background:#fff">From: ceo@bank.example</div>"#,
         ] {
-            let doc = document(evil, &Theme::dark(DEFAULT_ACCENT), false);
+            let (doc, _) = document(evil, &Theme::dark(DEFAULT_ACCENT), false);
             let head = &doc[..doc.find(evil).unwrap()];
             assert!(head.ends_with("</head>"), "only the head comes before the mail: {head}");
             for header in ["<main", "<h1", "avatar", "class=\"from\"", "<template"] {
@@ -1023,16 +1040,17 @@ mod tests {
     #[test]
     fn styled_mail_gets_white_paper_in_dark_mode() {
         let dark = Theme::dark(DEFAULT_ACCENT);
-        assert!(document(r##"<table bgcolor="#f4f4f4">"##, &dark, false).contains("body{background:#fff;color:#000;border-radius:10px"));
+        let (doc, white) = document(r##"<table bgcolor="#f4f4f4">"##, &dark, false);
+        assert!(white && doc.contains("body{background:#fff;color:#000;border-radius:10px"));
         // Simple HTML blends: theme ink, accent links.
-        let doc = document("<div dir=ltr>Lunch?</div>", &dark, false);
-        assert!(!doc.contains("background:#fff") && doc.contains("a{color:rgba(138,176,245,1)}"));
+        let (doc, white) = document("<div dir=ltr>Lunch?</div>", &dark, false);
+        assert!(!white && !doc.contains("background:#fff") && doc.contains("a{color:rgba(138,176,245,1)}"));
     }
 
     #[test]
     fn resource_hints_are_inert() {
         let mail = r#"<LINK rel="preconnect" href="https://t.example"><link rel=dns-prefetch href=//t.example><p>&lt;link</p>"#;
-        let doc = document(mail, &Theme::light(DEFAULT_ACCENT), false);
+        let (doc, _) = document(mail, &Theme::light(DEFAULT_ACCENT), false);
         assert!(doc.contains(r#"<x-LINK rel="preconnect""#) && doc.contains("<x-link rel=dns-prefetch") && doc.contains("<p>&lt;link</p>"));
         assert!(!doc.to_ascii_lowercase().contains("<link"));
         assert!(doc.contains(r#"<meta http-equiv="x-dns-prefetch-control" content="off">"#));

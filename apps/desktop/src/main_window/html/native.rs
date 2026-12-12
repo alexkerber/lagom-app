@@ -98,10 +98,10 @@ impl View {
     }
 
     #[cfg(target_os = "macos")]
-    fn fade_edge(&self, edge: Pixels) {
-        use objc2_foundation::NSPoint;
+    fn fade_edge(&self, edge: Pixels, size: objc2_foundation::NSSize) {
+        use objc2_foundation::{NSPoint, NSRect};
         let Some(layer) = self.clip.layer() else { return };
-        let height = layer.bounds().size.height;
+        let height = size.height;
         let show = edge > gpui::px(0.) && height > 0.;
         if !show && layer.mask().is_none() { return; }
         // The clip view is unflipped. Keep the mask fixed to the pane as the document moves.
@@ -109,7 +109,7 @@ impl View {
         CATransaction::setDisableActions(true);
         if show {
             let end = 1. - f64::from(f32::from(edge)) / height;
-            self.fade.setFrame(layer.bounds());
+            self.fade.setFrame(NSRect::new(NSPoint::default(), size));
             self.fade.setStartPoint(NSPoint::new(0.5, end + f64::from(f32::from(super::READING_FADE)) / height));
             self.fade.setEndPoint(NSPoint::new(0.5, end));
         }
@@ -130,8 +130,9 @@ impl View {
             let width = f64::from(f32::from(clip.size.width));
             let height = f64::from(f32::from(clip.size.height));
             if !parent.isFlipped() { y = parent.bounds().size.height - y - height; }
-            self.clip.setFrame(NSRect::new(NSPoint::new(x, y), NSSize::new(width, height)));
-            self.fade_edge(_edge);
+            let size = NSSize::new(width, height);
+            self.clip.setFrame(NSRect::new(NSPoint::new(x, y), size));
+            self.fade_edge(_edge, size);
             bounds.origin - clip.origin
         };
         self.web.set_bounds(wry::Rect {

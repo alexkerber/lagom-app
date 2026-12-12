@@ -204,7 +204,6 @@ impl Render for MessageWindow {
                         .on_click(cx.listener(move |this, _, _, cx| this.act(if in_trash { Move::Inbox } else { Move::Done }, cx)))),
             )
             .child(reading_view(&t, (id, &m), !web || self.web.failed || menu_open && self.web.cover().is_none(), &self.web, px(0.), menu, on_download, on_reply, None))
-            .child(reading_fade(&self.web.scroll, t.bg))
     }
 }
 
@@ -335,19 +334,19 @@ mod icon_tests {
     fn popout_scrolls_independently_through_the_fade(cx: &mut gpui::TestAppContext) {
         let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "fade", window, cx));
         view.update_in(cx, |v, window, cx| v.open_popout(window, cx));
-        let (popout, main, bg) = view.read_with(cx, |v, _| (v.popouts[0].1, v.web.scroll.clone(), v.theme.bg));
+        let (popout, main, bg) = view.read_with(cx, |v, _| (v.popouts[0].1, v.web.scroll.clone(), v.theme.raised));
         let scroll = popout.read_with(cx, |v, _| v.web.scroll.clone()).unwrap();
         let mut popup = gpui::VisualTestContext::from_window(popout.into(), cx);
         popup.simulate_resize(gpui::size(px(420.), px(500.)));
         popup.run_until_parked();
         let before = main.offset();
-        assert!(fade_quad(&scroll, bg).is_none());
+        assert!(fade_quad(popup.debug_bounds("message-card").unwrap(), scroll.bounds(), bg).is_none());
         let reply = popup.debug_bounds("Reply").unwrap();
-        let position = scroll.bounds().origin + gpui::point(px(100.), px(12.));
-        let wheel = ScrollWheelEvent { position, delta: ScrollDelta::Pixels(gpui::point(px(0.), px(-80.))), ..Default::default() };
+        let position = scroll.bounds().origin + gpui::point(px(100.), px(6.));
+        let wheel = ScrollWheelEvent { position, delta: ScrollDelta::Pixels(gpui::point(px(0.), px(-140.))), ..Default::default() };
         popup.simulate_event(wheel.clone());
         popup.run_until_parked();
-        let edge = fade_quad(&scroll, bg).unwrap().bounds;
+        let edge = fade_quad(popup.debug_bounds("message-card").unwrap(), scroll.bounds(), bg).unwrap().bounds;
         assert!(edge.top() >= reply.bottom() && edge.contains(&position));
         let offset = scroll.offset();
         popup.simulate_event(wheel);
