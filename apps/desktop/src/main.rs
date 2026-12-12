@@ -221,6 +221,11 @@ fn open_main_window(demo: bool, cx: &mut App) -> anyhow::Result<gpui::WindowHand
             // GPUI's test windows panic on a raw window handle.
             #[cfg(all(target_os = "windows", not(test)))]
             badge::attach(window);
+            // WebKit suspends painting in a fully covered window. Show the sample without taking focus.
+            #[cfg(all(target_os = "macos", not(test)))]
+            if demo && std::env::var("LAGOM_SCREEN").as_deref() == Ok("fade-html") {
+                if let Some(window) = main_window::native_window(window) { window.orderFrontRegardless(); }
+            }
             cx.new(|cx| MainWindow::new(demo, window, cx))
         },
     )

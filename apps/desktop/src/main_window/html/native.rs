@@ -1,10 +1,14 @@
 use gpui::{Bounds, Pixels};
+#[cfg(target_os = "macos")]
+use objc2_quartz_core::{CAGradientLayer, CATransaction};
 use wry::dpi::{LogicalPosition, LogicalSize};
 
 pub(super) struct View {
     web: wry::WebView,
     #[cfg(target_os = "macos")]
     clip: objc2::rc::Retained<objc2_app_kit::NSView>,
+    #[cfg(target_os = "macos")]
+    fade: objc2::rc::Retained<CAGradientLayer>,
 }
 
 /// The GPUI window a web view becomes a child of, for a task that holds no `Window`.
@@ -47,7 +51,13 @@ impl View {
             clip.setHidden(true);
             parent.addSubview(&clip);
             clip.addSubview(&native);
-            Some(Self { web, clip })
+            let fade = CAGradientLayer::layer();
+            let clear = objc2_core_graphics::CGColor::new_generic_gray(0., 0.);
+            let solid = objc2_core_graphics::CGColor::new_generic_gray(0., 1.);
+            let colors = objc2_foundation::NSArray::from_slice(&[clear.as_ref(), solid.as_ref()]);
+            // SAFETY: both entries are CGColors, retained by the array.
+            unsafe { fade.setColors(Some(&colors)); }
+            Some(Self { web, clip, fade })
         }
         #[cfg(target_os = "windows")]
         Some(Self { web })
@@ -87,7 +97,28 @@ impl View {
         self.web.set_visible(visible)
     }
 
-    pub(super) fn place(&self, bounds: Bounds<Pixels>, clip: Bounds<Pixels>, _scale: f32) -> wry::Result<()> {
+    #[cfg(target_os = "macos")]
+    fn fade_edge(&self, edge: Pixels, size: objc2_foundation::NSSize) {
+        use objc2_foundation::{NSPoint, NSRect};
+        let Some(layer) = self.clip.layer() else { return };
+        let height = size.height;
+        let show = edge > gpui::px(0.) && height > 0.;
+        if !show && layer.mask().is_none() { return; }
+        // The clip view is unflipped. Keep the mask fixed to the pane as the document moves.
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        if show {
+            let end = 1. - f64::from(f32::from(edge)) / height;
+            self.fade.setFrame(NSRect::new(NSPoint::default(), size));
+            self.fade.setStartPoint(NSPoint::new(0.5, end + f64::from(f32::from(super::READING_FADE)) / height));
+            self.fade.setEndPoint(NSPoint::new(0.5, end));
+        }
+        // SAFETY: this mask belongs only to the clip layer and has no superlayer.
+        unsafe { layer.setMask(show.then_some(&self.fade)); }
+        CATransaction::commit();
+    }
+
+    pub(super) fn place(&self, bounds: Bounds<Pixels>, clip: Bounds<Pixels>, _scale: f32, _edge: Pixels) -> wry::Result<()> {
         #[cfg(target_os = "windows")]
         let origin = bounds.origin;
         #[cfg(target_os = "macos")]
@@ -99,7 +130,9 @@ impl View {
             let width = f64::from(f32::from(clip.size.width));
             let height = f64::from(f32::from(clip.size.height));
             if !parent.isFlipped() { y = parent.bounds().size.height - y - height; }
-            self.clip.setFrame(NSRect::new(NSPoint::new(x, y), NSSize::new(width, height)));
+            let size = NSSize::new(width, height);
+            self.clip.setFrame(NSRect::new(NSPoint::new(x, y), size));
+            self.fade_edge(_edge, size);
             bounds.origin - clip.origin
         };
         self.web.set_bounds(wry::Rect {

@@ -99,6 +99,7 @@ impl MainWindow {
                             .child(div().flex_1().min_w(px(0.)).one_line().font_weight(if m.unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).child(m.from.clone()))
                             .child(mono(mail::full_date(m.date), t.ink2).flex_shrink_0()))
                         .child(div().one_line().text_color(t.ink2).child(m.snippet.clone()))
+                        .child(reading_fade(t.bg))
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_message(id, true, cx))))
                     .children(self.expanded.get(&id).cloned())
             }))

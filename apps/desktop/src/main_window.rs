@@ -697,6 +697,17 @@ impl MainWindow {
                 this.watch_agent_sheets(window, cx);
             }
             "shortcuts" => this.show_shortcuts(window, cx),
+            "fade" | "fade-html" if demo => {
+                let html = screen == "fade-html";
+                mail::demo_minutes(&mut this.inbox.mail[0], html);
+                // Keep the same line in the fade despite the dark HTML card's extra padding.
+                let down = match (html, this.theme.dark) {
+                    (true, true) => 265.,
+                    (true, false) => 249.,
+                    _ => 255.,
+                };
+                this.web.demo_scrolled(0, px(down));
+            }
             // The HTML newsletter and a simple HTML message.
             "html" => this.inbox.select(INBOX_LEN - 1),
             "html-simple" => this.inbox.select(3),
@@ -2591,6 +2602,7 @@ impl MainWindow {
         // page stands in; the text shows only where there is no picture (Windows, a page not yet shown).
         let web = html::supported() && m.html.is_some();
         let text = !web || self.web.failed || (self.message_menu.is_some() || self.palette.is_some() || self.compose.is_some()) && self.web.cover().is_none();
+        let thread = self.inbox.group && self.reading_members.len() > 1;
         // Toasts sit just above the reply field; the web view would cover them.
         let toasts = self.toast.is_some() as usize + self.sending.iter().filter(|c| c.read(cx).undoable()).count()
             + self.live.as_ref().map_or(0, |live| live.failed.len());
@@ -2629,8 +2641,8 @@ impl MainWindow {
                             .on_click(cx.listener(move |this, _, _, cx| this.act(if trash { Move::Inbox } else { Move::Done }, cx))),
                     ),
             )
-            .when(self.inbox.group && self.reading_members.len() > 1, |d| d.child(self.conversation(cx)))
-            .when(!self.inbox.group || self.reading_members.len() <= 1, |d| d.child(reading_view(t, (id, m), text, &self.web, toast_room(toasts), self.reading_menu(id, cx), on_download, cx.listener(|this, _, window, cx| this.open_compose(true, window, cx)), self.unsubscribe_line(m, cx))))
+            .when(thread, |d| d.child(self.conversation(cx)))
+            .when(!thread, |d| d.child(reading_view(t, (id, m), text, &self.web, toast_room(toasts), self.reading_menu(id, cx), on_download, cx.listener(|this, _, window, cx| this.open_compose(true, window, cx)), self.unsubscribe_line(m, cx))))
     }
 
     /// Mail that left the screen drops its decoded images (up to 128 MiB each): checked only
@@ -2672,6 +2684,26 @@ impl MainWindow {
 /// The steps after "Unsubscribe from …" is clicked.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Unsub { Confirm, Working, Done }
+
+const READING_FADE: Pixels = px(12.);
+
+fn fade_quad(surface: gpui::Bounds<Pixels>, viewport: gpui::Bounds<Pixels>, bg: Rgba) -> Option<gpui::PaintQuad> {
+    // Each surface moves with the message. The first pixel of a thread scroll fades just one pixel.
+    let scrolled = viewport.top() - surface.top();
+    let mut bounds = surface.intersect(&viewport);
+    bounds.size.height = bounds.size.height.min(READING_FADE).min(scrolled);
+    if bounds.size.height <= px(0.) || bounds.size.width <= px(0.) { return None; }
+    let top = gpui::linear_color_stop(bg, 0.);
+    let bottom = gpui::linear_color_stop(Rgba { a: 0., ..bg }, 1.);
+    Some(gpui::fill(bounds, gpui::linear_gradient(180., top, bottom)))
+}
+
+// The content mask includes both the reading viewport and any outer conversation scroll.
+fn reading_fade(bg: Rgba) -> impl IntoElement + Styled {
+    gpui::canvas(|_, _, _| {}, move |bounds, _, window, _| {
+        if let Some(quad) = fade_quad(bounds, window.content_mask().bounds, bg) { window.paint_quad(quad); }
+    }).absolute().inset_0()
+}
 
 /// The bar above a message: buttons on a macOS toolbar's height.
 fn toolbar() -> Div {
@@ -2801,6 +2833,7 @@ fn reading_view(
     let theme = *t;
     let address: SharedString = m.address.clone().into();
     let web = html::supported() && m.html.is_some();
+    let fade = !cfg!(target_os = "windows") || !web || text;
     let initials: String = m.from.split_whitespace().take(2).filter_map(|w| w.chars().next()).collect();
     let to = if m.to.is_empty() { "you".to_string() } else { m.to.clone() };
     let on_download = std::rc::Rc::new(on_download);
@@ -2829,7 +2862,8 @@ fn reading_view(
     div().id(("reading", id)).flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&web_view.scroll).max_w(px(760.))
         .flex().flex_col().gap(px(16.)).p(px(24.))
         .child(div().flex_shrink_0().font_family(font::DISPLAY).text_size(px(size::SUBJECT)).font_weight(FontWeight::BOLD)
-            .debug_selector(|| "reading-subject".into()).child(m.subject.clone()))
+            .debug_selector(|| "reading-subject".into()).child(m.subject.clone())
+            .when(fade, |d| d.child(reading_fade(t.bg))))
         .child(div().flex().flex_col().gap(px(20.)).p(px(20.))
             .bg(t.raised).rounded(px(radius::CARD))
             .debug_selector(|| "message-card".into())
@@ -2847,7 +2881,8 @@ fn reading_view(
                     .child(div().flex().gap(px(3.)).text_size(px(size::SMALL)).text_color(t.ink2)
                         .child("to").child(div().min_w(px(0.)).one_line().child(to))))
                 .child(div().text_size(px(size::SMALL)).text_color(t.ink2).child(mail::reading_date(m.date, chrono::Local::now())))
-                .child(menu))
+                .child(menu)
+                .when(fade && !text, |d| d.child(reading_fade(t.raised))))
             .children(notice)
             .child(div().flex().flex_col().gap(px(12.)).text_size(px(size::BODY)).line_height(relative(READING_LEADING))
                 .when(m.body.is_empty() && text, |d| d.child(div().text_color(t.ink2).child(m.snippet.clone())))
@@ -2865,7 +2900,8 @@ fn reading_view(
                     None => d.children(m.body.iter().map(|p| div().child(p.clone()))),
                 })
                 .when(web && !text, |d| d.child(web_view.body(toasts))))
-            .children(attachment()))
+            .children(attachment())
+            .when(text, |d| d.child(reading_fade(t.raised).top(px(radius::CARD)).bottom(px(radius::CARD)))))
         .child(div().flex_1())
         .child(pressable(div().id("reply-box"), t, false).debug_selector(|| "reply-box".into())
             .flex().flex_shrink_0().items_center().gap(px(8.)).w_full().h(px(36.)).px(px(12.))
@@ -3393,14 +3429,16 @@ fn exit_actions<E: InteractiveElement>(el: E, cx: &mut Context<MainWindow>) -> E
 fn hide_main_window(_window: &Window) {
     // GPUI has no per-window hide; keep its owner and background work alive until Dock reopen.
     #[cfg(all(target_os = "macos", not(test)))]
-    {
-        use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let Ok(handle) = HasWindowHandle::window_handle(_window) else { return; };
-        let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return; };
-        // GPUI owns the view for the lifetime of this borrowed Window.
-        let view = unsafe { &*handle.ns_view.as_ptr().cast::<objc2_app_kit::NSView>() };
-        if let Some(window) = view.window() { window.orderOut(None); }
-    }
+    if let Some(window) = native_window(_window) { window.orderOut(None); }
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+pub(crate) fn native_window(window: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw() else { return None };
+    // GPUI owns the view for the lifetime of this borrowed Window.
+    let view = unsafe { &*handle.ns_view.as_ptr().cast::<objc2_app_kit::NSView>() };
+    view.window()
 }
 
 /// Inbox and folder state as ids into `mail`. Plain Rust, so tests run without a window.
@@ -5479,6 +5517,27 @@ mod dispatch {
         }
         assert!(seen[1].0 > seen[0].0, "the window buttons push the header aside: {seen:?}");
         assert!(seen.iter().all(|s| s.1 == seen[0].1), "the filter keeps its row: {seen:?}");
+    }
+
+    #[gpui::test]
+    fn reading_edge_fades_only_while_scrolled(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "fade", window, cx));
+        cx.simulate_resize(gpui::size(px(1120.), px(600.)));
+        cx.run_until_parked();
+        let (scroll, bg) = view.read_with(cx, |v, _| (v.web.scroll.clone(), v.theme.raised));
+        let card = cx.debug_bounds("message-card").unwrap();
+        let viewport = scroll.bounds();
+        let quad = fade_quad(card, viewport, bg).unwrap();
+        assert_eq!(quad.bounds.top(), viewport.top());
+        assert_eq!(quad.bounds.left(), card.left());
+        assert_eq!(quad.bounds.right(), card.right());
+        assert_eq!(quad.bounds.size.height, px(12.));
+        let mut header = viewport;
+        header.origin.y -= px(1.);
+        assert_eq!(fade_quad(header, viewport, bg).unwrap().bounds.size.height, px(1.));
+        scroll.set_offset(Point::default());
+        frame(cx);
+        assert!(fade_quad(cx.debug_bounds("message-card").unwrap(), scroll.bounds(), bg).is_none());
     }
 
     #[gpui::test]
