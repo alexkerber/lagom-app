@@ -6,7 +6,7 @@ use super::*;
 /// The rail starts below this row, which holds the window controls and the sidebar button.
 /// macOS: twice the traffic lights' centre (y 25), so they sit mid-row as in a toolbar.
 pub(super) const TITLE_ROW: f32 = if cfg!(target_os = "macos") { 50. } else { 44. };
-const BUTTON: f32 = 36.;
+pub(super) const BUTTON: f32 = 36.;
 const POPOVER_W: f32 = 248.;
 /// The sidebar button's top left. macOS: 8 px after the traffic lights, which span x 18..78, on their centre line.
 const TOGGLE_X: f32 = if cfg!(target_os = "macos") { 86. } else { 12. };
@@ -278,7 +278,9 @@ mod tests {
             assert!(v.panes.sidebar_rail && !v.panes.sidebar_hidden);
             assert_eq!((v.sidebar_w, v.sidebar_shown_w, v.list_w), (RAIL_W, RAIL_W, full.1));
         });
-        assert_eq!(cx.debug_bounds("rail").unwrap().size.width, px(RAIL_W));
+        // macOS: the plate sits inside the rail's width, inset from the window edge.
+        let plate = if cfg!(target_os = "macos") { RAIL_W - super::SIDEBAR_INSET } else { RAIL_W };
+        assert_eq!(cx.debug_bounds("rail").unwrap().size.width, px(plate));
         assert!(cx.debug_bounds("rail-mail-badge").is_some());
         assert!(cx.debug_bounds("rail-mail-filled").is_some() && cx.debug_bounds("rail-today-idle").is_some());
         // The show-or-hide toggle hides the rail and brings it back as the rail.

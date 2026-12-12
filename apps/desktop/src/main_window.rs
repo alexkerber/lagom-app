@@ -3108,16 +3108,33 @@ impl Render for MainWindow {
             .when(!welcome && drawn > 0., |d| {
                 // The sidebar keeps its width and slides under a clip, so no row reflows.
                 let frost = if t.dark { gpui::rgb(crate::theme::SIDEBAR_DARK) } else { gpui::rgb(crate::theme::SIDEBAR_LIGHT) };
-                // The rail starts below the title row, which holds the window controls.
-                let clip = div().relative().flex_1().min_h(px(0.)).flex().overflow_hidden().child(self.glass.background(frost, rail_part));
+                // macOS: the sidebar and the rail float, a panel inset from the window edge with rounded corners.
+                // Their content keeps the full inset's width; only the margin shrinks in the last
+                // points of a slide out, so no row reflows.
+                let full_inset = if cfg!(target_os = "macos") { SIDEBAR_INSET } else { 0. };
+                let inset = full_inset.min(drawn / 2.);
+                let radius = PANEL_RADIUS * inset / SIDEBAR_INSET;
+                let clip = div().relative().flex_1().min_h(px(0.)).flex().overflow_hidden()
+                    .ml(px(inset)).my(px(inset))
+                    .child(self.glass.background(frost, rail_part, radius));
+                let sidebar = |cx: &mut Context<Self>| self.sidebar(cx).w(px(self.sidebar_w - full_inset))
+                    // The title-bar row stays at y 11..39, beside the traffic lights.
+                    .when(cfg!(target_os = "macos"), |d| d.pt(px(11. - full_inset)))
+                    // Settings stays on the page footer's line.
+                    .pb(px(14. - full_inset));
+                let rail = |cx: &mut Context<Self>| self.rail(viewport_h, cx).w(px(RAIL_W - full_inset))
+                    .when(cfg!(target_os = "macos"), |d| d.pt(px(rail::TITLE_ROW - 2. - full_inset))
+                        // Settings sits as far from the plate's bottom as from its sides.
+                        .pb(px((RAIL_W - full_inset - rail::BUTTON) / 2.)));
                 let clip = if hiding {
-                    let content = if wide { self.sidebar(cx) } else { self.rail(viewport_h, cx) };
+                    let content = if wide { sidebar(cx) } else { rail(cx) };
                     clip.child(content.ml(px(drawn - content_w)))
                 } else {
-                    clip.when(rail_part < 1., |d| d.child(self.sidebar(cx).opacity(1. - rail_part)))
-                        .when(rail_part > 0., |d| d.child(div().absolute().top_0().left_0().h_full().opacity(rail_part).child(self.rail(viewport_h, cx))))
+                    clip.when(rail_part < 1., |d| d.child(sidebar(cx).opacity(1. - rail_part)))
+                        .when(rail_part > 0., |d| d.child(div().absolute().top_0().left_0().h_full().opacity(rail_part).child(rail(cx))))
                 };
-                d.child(div().w(px(drawn)).h_full().flex_shrink_0().flex().flex_col()
+                d.child(div().w(px(drawn)).h_full().flex_shrink_0().flex().flex_col().relative()
+                    .when(inset > 0., |d| d.child(glass::gutter(t.bg, inset, radius)))
                     // The title row above the rail is the page colour: the page header continues across it to the
                     // window controls. The window itself is transparent.
                     .when(!cfg!(target_os = "macos"), |d| d.child(div().h(px(rail::TITLE_ROW * rail_part)).flex_shrink_0().bg(t.bg))).child(clip))
@@ -5722,6 +5739,11 @@ impl Fade {
         self.shown
     }
 }
+
+/// The floating sidebar's and rail's corner radius (macOS).
+const PANEL_RADIUS: f32 = 12.;
+/// The floating sidebar's gap to the window edge (macOS).
+const SIDEBAR_INSET: f32 = 8.;
 
 /// The title-bar row is y 11..39; the zone ends a little below it.
 const LIGHTS_ZONE: Pixels = px(44.);

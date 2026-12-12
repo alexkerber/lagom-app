@@ -34,19 +34,34 @@ impl Glass {
     }
 
     /// `solid` 0..1 fades the glass to an opaque fill: the rail is too narrow for a see-through strip to read well.
-    pub(super) fn background(&self, frost: Rgba, solid: f32) -> impl IntoElement {
+    /// `radius` rounds the panel, glass and fill alike.
+    pub(super) fn background(&self, frost: Rgba, solid: f32, radius: f32) -> impl IntoElement {
         let glass = self.clone();
         gpui::canvas(move |_bounds, _, _| {
             #[cfg(target_os = "macos")]
-            if let Some(view) = &glass.view { return backend(true, view.glass, view.place(_bounds)); }
+            if let Some(view) = &glass.view { return backend(true, view.glass, view.place(_bounds, radius)); }
             let _ = glass;
             // shortcut: Windows stays opaque, add Mica/Acrylic when a native backdrop is available.
             backend(cfg!(target_os = "macos"), false, false)
         }, move |bounds, backend, window, _| {
             let a = backend.alpha();
-            window.paint_quad(gpui::fill(bounds, Rgba { a: a + (1. - a) * solid, ..frost }));
+            window.paint_quad(gpui::fill(bounds, Rgba { a: a + (1. - a) * solid, ..frost }).corner_radii(gpui::px(radius)));
         }).absolute().inset_0()
     }
+}
+
+/// The page colour around a floating panel inset `inset` from the left, top and bottom: a ring whose inner edge is
+/// the panel's rounded outline, so the glass inside stays clear. Its outer edge runs off the window and under the
+/// content to the right.
+pub(super) fn gutter(color: Rgba, inset: f32, radius: f32) -> impl IntoElement {
+    use gpui::{point, px, size, Bounds};
+    gpui::canvas(|_, _, _| {}, move |bounds, _, window, _| {
+        let ring = 64.;
+        let panel = Bounds::new(point(bounds.origin.x + px(inset), bounds.origin.y + px(inset)),
+            size(bounds.size.width - px(inset), bounds.size.height - px(2. * inset)));
+        window.paint_quad(gpui::quad(panel.dilate(px(ring)), px(radius + ring), gpui::transparent_black(), px(ring),
+            color, gpui::BorderStyle::Solid));
+    }).absolute().inset_0()
 }
 
 #[cfg(target_os = "macos")]
@@ -102,7 +117,19 @@ mod native {
 
         pub(super) fn hide(&self) { self.view.setHidden(true); }
 
-        pub(super) fn place(&self, bounds: Bounds<Pixels>) -> bool {
+        fn round(&self, radius: f64) {
+            if self.glass {
+                let view: &NSGlassEffectView = unsafe { &*(&*self.view as *const NSView).cast() };
+                if view.cornerRadius() != radius { view.setCornerRadius(radius); }
+            } else {
+                self.view.setWantsLayer(true);
+                if let Some(layer) = self.view.layer() {
+                    if layer.cornerRadius() != radius { layer.setCornerRadius(radius); layer.setMasksToBounds(true); }
+                }
+            }
+        }
+
+        pub(super) fn place(&self, bounds: Bounds<Pixels>, radius: f32) -> bool {
             let Some(parent) = (unsafe { self.view.superview() }) else { return false; };
             if self.content.window().is_none() || unsafe { self.content.superview() }.as_deref() != Some(&*parent) {
                 self.hide();
@@ -111,6 +138,7 @@ mod native {
             let rect = local_rect(bounds, self.content.bounds().size.height, self.content.isFlipped());
             let frame = self.content.convertRect_toView(rect, Some(&parent));
             if self.view.frame() != frame { self.view.setFrame(frame); }
+            self.round(f64::from(radius));
             self.view.setHidden(false);
             true
         }
