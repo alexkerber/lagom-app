@@ -9,6 +9,14 @@ headless tests exercise the patch without launching an application.
 
 Local source changes:
 
+- `src/scene.rs`, `src/window.rs` and `src/platform/mac/{metal_renderer.rs,shaders.metal}`:
+  `Window::paint_backdrop` samples earlier paint under a small rounded control.
+  Draw order includes the blur margin. Metal reads the drawable directly
+  (`framebufferOnly = false`) into a reusable, control-sized texture with a
+  horizontal Gaussian pass. The fragment shader finishes the vertical blur,
+  tint and one-device-pixel edge. Each control samples the previous composite.
+  Native child views are outside this image. Blade and DirectX use a tinted quad.
+
 - `src/platform.rs`: shared reopen routing, including when another window is
   visible. A visible message popout must not prevent reopening a hidden main.
 - `src/platform/mac/platform.rs`: use that routing for the AppKit delegate

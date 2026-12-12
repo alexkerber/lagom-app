@@ -97,6 +97,43 @@ vertex QuadVertexOutput quad_vertex(uint unit_vertex_id [[vertex_id]],
       {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
 }
 
+// Symmetric Gaussian, sigma = 2.5 sample intervals. Coordinates are in device pixels.
+float3 backdrop_blur(texture2d<float> image, float2 p, float2 step) {
+  constexpr sampler linear(coord::pixel, address::clamp_to_edge, filter::linear);
+  constexpr float weights[] = {0.1610034, 0.1486248, 0.1169124, 0.0783688,
+                               0.0447649, 0.0217894, 0.0090379};
+  float3 color = image.sample(linear, p).rgb * weights[0];
+  for (int i = 1; i <= 6; ++i) {
+    float2 offset = step * float(i);
+    color += (image.sample(linear, p - offset).rgb +
+              image.sample(linear, p + offset).rgb) * weights[i];
+  }
+  return color;
+}
+
+// params: scratch origin in the drawable, blur radius, element opacity.
+kernel void backdrop_horizontal(texture2d<float> source [[texture(0)]],
+                               texture2d<float, access::write> scratch [[texture(1)]],
+                               constant float4 &params [[buffer(0)]],
+                               uint2 id [[thread_position_in_grid]]) {
+  float2 p = params.xy + float2(id) + 0.5;
+  scratch.write(float4(backdrop_blur(source, p, float2(params.z / 6., 0.)), 1.), id);
+}
+
+fragment float4 backdrop_fragment(QuadFragmentInput input [[stage_in]],
+                                  constant Quad &q [[buffer(QuadInputIndex_Quads)]],
+                                  constant float4 &params [[buffer(0)]],
+                                  texture2d<float> scratch [[texture(0)]]) {
+  float2 p = input.position.xy;
+  float d = quad_sdf(p, q.bounds, q.corner_radii);
+  float3 blurred = backdrop_blur(scratch, p - params.xy, float2(0., params.z / 6.));
+  float4 tint = input.background_solid;
+  float4 edge = input.border_color;
+  float3 color = mix(blurred, tint.rgb, tint.a / params.w);
+  color = mix(color, edge.rgb, saturate(d + 1.5) * edge.a / params.w);
+  return float4(color, saturate(0.5 - d) * params.w);
+}
+
 fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
                               constant Quad *quads
                               [[buffer(QuadInputIndex_Quads)]]) {

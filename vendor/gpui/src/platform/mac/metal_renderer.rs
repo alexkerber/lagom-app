@@ -104,6 +104,9 @@ pub(crate) struct MetalRenderer {
     paths_rasterization_pipeline_state: metal::RenderPipelineState,
     path_sprites_pipeline_state: metal::RenderPipelineState,
     shadows_pipeline_state: metal::RenderPipelineState,
+    backdrop_blur: metal::ComputePipelineState,
+    backdrop_pipeline: metal::RenderPipelineState,
+    backdrop_texture: Option<metal::Texture>,
     quads_pipeline_state: metal::RenderPipelineState,
     underlines_pipeline_state: metal::RenderPipelineState,
     monochrome_sprites_pipeline_state: metal::RenderPipelineState,
@@ -142,6 +145,7 @@ impl MetalRenderer {
         let layer = metal::MetalLayer::new();
         layer.set_device(&device);
         layer.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
+        layer.set_framebuffer_only(false);
         layer.set_opaque(false);
         layer.set_maximum_drawable_count(3);
         unsafe {
@@ -208,6 +212,19 @@ impl MetalRenderer {
             "shadow_fragment",
             MTLPixelFormat::BGRA8Unorm,
         );
+        let backdrop_blur = device
+            .new_compute_pipeline_state_with_function(
+                &library.get_function("backdrop_horizontal", None).unwrap(),
+            )
+            .expect("could not create backdrop blur pipeline");
+        let backdrop_pipeline = build_pipeline_state(
+            &device,
+            &library,
+            "backdrop",
+            "quad_vertex",
+            "backdrop_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+        );
         let quads_pipeline_state = build_pipeline_state(
             &device,
             &library,
@@ -262,6 +279,9 @@ impl MetalRenderer {
             paths_rasterization_pipeline_state,
             path_sprites_pipeline_state,
             shadows_pipeline_state,
+            backdrop_blur,
+            backdrop_pipeline,
+            backdrop_texture: None,
             quads_pipeline_state,
             underlines_pipeline_state,
             monochrome_sprites_pipeline_state,
@@ -447,6 +467,11 @@ impl MetalRenderer {
                     viewport_size,
                     command_encoder,
                 ),
+                PrimitiveBatch::Backdrop(b) => {
+                    command_encoder.end_encoding();
+                    command_encoder = self.draw_backdrop(b, command_buffer, drawable, viewport_size);
+                    true
+                }
                 PrimitiveBatch::Quads(quads) => self.draw_quads(
                     quads,
                     instance_buffer,
@@ -694,6 +719,63 @@ impl MetalRenderer {
         );
         *instance_offset = next_offset;
         true
+    }
+
+    fn draw_backdrop<'a>(
+        &mut self,
+        b: &crate::Backdrop,
+        buffer: &'a metal::CommandBufferRef,
+        drawable: &'a metal::MetalDrawableRef,
+        viewport: Size<DevicePixels>,
+    ) -> &'a metal::RenderCommandEncoderRef {
+        let q = &b.quad;
+        let bounds = q.bounds.intersect(&q.content_mask.bounds);
+        // Only the vertical pass needs extra rows. The horizontal pass reads the drawable directly.
+        let pad = b.radius.0.ceil() + 1.;
+        let x = bounds.left().0.floor();
+        let y = bounds.top().0.floor() - pad;
+        let width = (bounds.right().0.ceil() - x) as u64;
+        let height = (bounds.bottom().0.ceil() + pad - y) as u64;
+        let groups = metal::MTLSize::new(width.div_ceil(16), height.div_ceil(8), 1);
+        let width = groups.width * 16;
+        let height = groups.height * 8;
+        if self.backdrop_texture.as_ref().is_none_or(|t| t.width() < width || t.height() < height) {
+            let desc = metal::TextureDescriptor::new();
+            desc.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
+            desc.set_width(width);
+            desc.set_height(height);
+            desc.set_storage_mode(metal::MTLStorageMode::Private);
+            desc.set_usage(metal::MTLTextureUsage::ShaderRead | metal::MTLTextureUsage::ShaderWrite);
+            self.backdrop_texture = Some(self.device.new_texture(&desc));
+        }
+        let texture = self.backdrop_texture.as_deref();
+        let params = [x, y, b.radius.0, b.opacity];
+        let blur = buffer.new_compute_command_encoder();
+        blur.set_compute_pipeline_state(&self.backdrop_blur);
+        blur.set_texture(0, Some(drawable.texture()));
+        blur.set_texture(1, texture);
+        blur.set_bytes(0, mem::size_of_val(&params) as u64, params.as_ptr().cast());
+        blur.dispatch_thread_groups(groups, metal::MTLSize::new(16, 8, 1));
+        blur.end_encoding();
+
+        let encoder = new_command_encoder(buffer, drawable, viewport, |color| {
+            color.set_load_action(metal::MTLLoadAction::Load);
+        });
+        encoder.set_render_pipeline_state(&self.backdrop_pipeline);
+        encoder.set_vertex_buffer(QuadInputIndex::Vertices as u64, Some(&self.unit_vertices), 0);
+        let index = QuadInputIndex::Quads as u64;
+        let len = mem::size_of_val(q) as u64;
+        encoder.set_vertex_bytes(index, len, ptr::from_ref(q).cast());
+        encoder.set_fragment_bytes(index, len, ptr::from_ref(q).cast());
+        encoder.set_vertex_bytes(
+            QuadInputIndex::ViewportSize as u64,
+            mem::size_of_val(&viewport) as u64,
+            ptr::from_ref(&viewport).cast(),
+        );
+        encoder.set_fragment_bytes(0, mem::size_of_val(&params) as u64, params.as_ptr().cast());
+        encoder.set_fragment_texture(0, texture);
+        encoder.draw_primitives(metal::MTLPrimitiveType::Triangle, 0, 6);
+        encoder
     }
 
     fn draw_quads(

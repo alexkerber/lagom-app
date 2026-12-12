@@ -26,6 +26,7 @@ pub(crate) struct Scene {
     primitive_bounds: BoundsTree<ScaledPixels>,
     layer_stack: Vec<DrawOrder>,
     pub(crate) shadows: Vec<Shadow>,
+    backdrops: Vec<Backdrop>,
     pub(crate) quads: Vec<Quad>,
     pub(crate) paths: Vec<Path<ScaledPixels>>,
     pub(crate) underlines: Vec<Underline>,
@@ -41,6 +42,7 @@ impl Scene {
         self.layer_stack.clear();
         self.paths.clear();
         self.shadows.clear();
+        self.backdrops.clear();
         self.quads.clear();
         self.underlines.clear();
         self.monochrome_sprites.clear();
@@ -74,6 +76,11 @@ impl Scene {
             return;
         }
 
+        // A sample just beyond the edge also depends on the earlier paint there.
+        let clipped_bounds = match &primitive {
+            Primitive::Backdrop(b) => clipped_bounds.dilate(b.radius + ScaledPixels(1.)),
+            _ => clipped_bounds,
+        };
         let order = self
             .layer_stack
             .last()
@@ -83,6 +90,10 @@ impl Scene {
             Primitive::Shadow(shadow) => {
                 shadow.order = order;
                 self.shadows.push(shadow.clone());
+            }
+            Primitive::Backdrop(b) => {
+                b.quad.order = order;
+                self.backdrops.push(b.clone());
             }
             Primitive::Quad(quad) => {
                 quad.order = order;
@@ -126,6 +137,7 @@ impl Scene {
 
     pub fn finish(&mut self) {
         self.shadows.sort_by_key(|shadow| shadow.order);
+        self.backdrops.sort_by_key(|b| b.quad.order);
         self.quads.sort_by_key(|quad| quad.order);
         self.paths.sort_by_key(|path| path.order);
         self.underlines.sort_by_key(|underline| underline.order);
@@ -148,6 +160,7 @@ impl Scene {
             shadows: &self.shadows,
             shadows_start: 0,
             shadows_iter: self.shadows.iter().peekable(),
+            backdrops: self.backdrops.iter().peekable(),
             quads: &self.quads,
             quads_start: 0,
             quads_iter: self.quads.iter().peekable(),
@@ -180,6 +193,7 @@ impl Scene {
 )]
 pub(crate) enum PrimitiveKind {
     Shadow,
+    Backdrop,
     #[default]
     Quad,
     Path,
@@ -198,6 +212,7 @@ pub(crate) enum PaintOperation {
 #[derive(Clone)]
 pub(crate) enum Primitive {
     Shadow(Shadow),
+    Backdrop(Backdrop),
     Quad(Quad),
     Path(Path<ScaledPixels>),
     Underline(Underline),
@@ -210,6 +225,7 @@ impl Primitive {
     pub fn bounds(&self) -> &Bounds<ScaledPixels> {
         match self {
             Primitive::Shadow(shadow) => &shadow.bounds,
+            Primitive::Backdrop(b) => &b.quad.bounds,
             Primitive::Quad(quad) => &quad.bounds,
             Primitive::Path(path) => &path.bounds,
             Primitive::Underline(underline) => &underline.bounds,
@@ -222,6 +238,7 @@ impl Primitive {
     pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
         match self {
             Primitive::Shadow(shadow) => &shadow.content_mask,
+            Primitive::Backdrop(b) => &b.quad.content_mask,
             Primitive::Quad(quad) => &quad.content_mask,
             Primitive::Path(path) => &path.content_mask,
             Primitive::Underline(underline) => &underline.content_mask,
@@ -243,6 +260,7 @@ struct BatchIterator<'a> {
     shadows: &'a [Shadow],
     shadows_start: usize,
     shadows_iter: Peekable<slice::Iter<'a, Shadow>>,
+    backdrops: Peekable<slice::Iter<'a, Backdrop>>,
     quads: &'a [Quad],
     quads_start: usize,
     quads_iter: Peekable<slice::Iter<'a, Quad>>,
@@ -272,6 +290,7 @@ impl<'a> Iterator for BatchIterator<'a> {
                 self.shadows_iter.peek().map(|s| s.order),
                 PrimitiveKind::Shadow,
             ),
+            (self.backdrops.peek().map(|b| b.quad.order), PrimitiveKind::Backdrop),
             (self.quads_iter.peek().map(|q| q.order), PrimitiveKind::Quad),
             (self.paths_iter.peek().map(|q| q.order), PrimitiveKind::Path),
             (
@@ -317,6 +336,13 @@ impl<'a> Iterator for BatchIterator<'a> {
                 Some(PrimitiveBatch::Shadows(
                     &self.shadows[shadows_start..shadows_end],
                 ))
+            }
+            PrimitiveKind::Backdrop => {
+                let b = self.backdrops.next()?;
+                #[cfg(all(target_os = "macos", not(feature = "macos-blade")))]
+                return Some(PrimitiveBatch::Backdrop(b));
+                #[cfg(not(all(target_os = "macos", not(feature = "macos-blade"))))]
+                return Some(PrimitiveBatch::Quads(slice::from_ref(&b.quad)));
             }
             PrimitiveKind::Quad => {
                 let quads_start = self.quads_start;
@@ -434,6 +460,8 @@ impl<'a> Iterator for BatchIterator<'a> {
 )]
 pub(crate) enum PrimitiveBatch<'a> {
     Shadows(&'a [Shadow]),
+    #[cfg(all(target_os = "macos", not(feature = "macos-blade")))]
+    Backdrop(&'a Backdrop),
     Quads(&'a [Quad]),
     Paths(&'a [Path<ScaledPixels>]),
     Underlines(&'a [Underline]),
@@ -446,6 +474,13 @@ pub(crate) enum PrimitiveBatch<'a> {
         sprites: &'a [PolychromeSprite],
     },
     Surfaces(&'a [PaintSurface]),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Backdrop {
+    pub quad: Quad,
+    pub radius: ScaledPixels,
+    pub opacity: f32,
 }
 
 #[derive(Default, Debug, Clone)]
