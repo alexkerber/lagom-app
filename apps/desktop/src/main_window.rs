@@ -505,7 +505,7 @@ impl MainWindow {
         let (sidebar_w, list_w) = panes.fit(viewport);
         panes.appearance.choose();
         #[cfg(target_os = "macos")]
-        crate::icon::apply_appearance();
+        apply_appearance_later(cx);
         let mut this = Self {
             theme: Theme::for_appearance(window.appearance(), DEFAULT_ACCENT),
             inbox,
@@ -1812,7 +1812,7 @@ impl MainWindow {
         appearance.choose();
         // macOS: every window follows the app's appearance and redraws itself.
         #[cfg(target_os = "macos")]
-        crate::icon::apply_appearance();
+        apply_appearance_later(cx);
         // shortcut: on Windows and Linux other open windows keep their theme until they reopen; refresh them when
         // those platforms ship.
         self.theme = Theme::for_appearance(window.appearance(), DEFAULT_ACCENT);
@@ -1839,7 +1839,7 @@ impl MainWindow {
         let Some(resize) = self.resize.as_mut() else { return };
         if x == resize.start_x && !resize.moved { return; }
         resize.moved = true;
-        self.panes = Panes { start_page: self.panes.start_page, window: self.panes.window, ..resize.start_panes };
+        self.panes = Panes { start_page: self.panes.start_page, appearance: self.panes.appearance, window: self.panes.window, ..resize.start_panes };
         let width = resize.start_width + f32::from(x - resize.start_x);
         let viewport = f32::from(window.viewport_size().width);
         match resize.divider {
@@ -5761,6 +5761,14 @@ impl Fade {
 const PANEL_RADIUS: f32 = 12.;
 /// The floating sidebar's gap to the window edge (macOS).
 const SIDEBAR_INSET: f32 = 8.;
+
+/// AppKit reports the new appearance to every window while `setAppearance` still runs. Inside a GPUI update
+/// those reports are dropped (the app is borrowed), so the windows would keep the old one: set it on the next
+/// turn of the main loop.
+#[cfg(target_os = "macos")]
+fn apply_appearance_later(cx: &mut Context<MainWindow>) {
+    cx.spawn(async move |_, _| crate::icon::apply_appearance()).detach();
+}
 
 /// The title-bar row is y 11..39; the zone ends a little below it.
 const LIGHTS_ZONE: Pixels = px(44.);

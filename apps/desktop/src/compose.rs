@@ -429,8 +429,6 @@ impl Compose {
 
     /// Reopen a retained draft as it was, focus where it was.
     pub fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The appearance may have changed in Settings while the draft was away.
-        self.theme = Theme::for_appearance(window.appearance(), DEFAULT_ACCENT);
         self.load_contacts(cx);
         self.saved_before_open = true;
         self.opened = self.outgoing(cx);
@@ -889,6 +887,8 @@ impl Render for Compose {
         if self.phase == Phase::Gone {
             return div();
         }
+        // Read each frame: a draft kept away, reopened or restored by Undo follows a change made in Settings meanwhile.
+        self.theme = Theme::for_appearance(window.appearance(), DEFAULT_ACCENT);
         self.web_frame(window, cx);
         let t = self.theme;
         // A light veil, as AppKit sheets barely dim the window behind them.
