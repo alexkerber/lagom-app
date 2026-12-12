@@ -279,7 +279,7 @@ fn main() {
             }
         }).detach();
         #[cfg(target_os = "macos")]
-        { icon::install(); icon::force_appearance(); }
+        icon::install();
     });
 }
 

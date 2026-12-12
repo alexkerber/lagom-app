@@ -503,6 +503,9 @@ impl MainWindow {
             }
         };
         let (sidebar_w, list_w) = panes.fit(viewport);
+        panes.appearance.choose();
+        #[cfg(target_os = "macos")]
+        crate::icon::apply_appearance();
         let mut this = Self {
             theme: Theme::for_appearance(window.appearance(), DEFAULT_ACCENT),
             inbox,
@@ -1804,6 +1807,19 @@ impl MainWindow {
         cx.notify();
     }
 
+    pub(crate) fn set_appearance(&mut self, appearance: crate::theme::Appearance, window: &mut Window, cx: &mut Context<Self>) {
+        self.panes.appearance = appearance;
+        appearance.choose();
+        // macOS: every window follows the app's appearance and redraws itself.
+        #[cfg(target_os = "macos")]
+        crate::icon::apply_appearance();
+        // shortcut: on Windows and Linux other open windows keep their theme until they reopen; refresh them when
+        // those platforms ship.
+        self.theme = Theme::for_appearance(window.appearance(), DEFAULT_ACCENT);
+        self.save_panes(cx);
+        cx.notify();
+    }
+
     fn save_panes(&mut self, cx: &mut Context<Self>) {
         if let Some(path) = &self.preferences_path {
             panes::Writes::save(self.panes, path.clone(), cx);
@@ -2985,6 +3001,7 @@ impl Render for MainWindow {
                     group: self.panes.group_conversations,
                     notifications: self.panes.notifications,
                     today_mail: self.panes.today_mail,
+                    appearance: self.panes.appearance,
                     task_lists: &self.today.lists,
                     default_list: self.today.default,
                     names: &self.names,
@@ -5025,7 +5042,7 @@ mod dispatch {
     fn divider_clicks_preserve_preferences_in_a_narrow_window(cx: &mut TestAppContext) {
         let (view, cx) = open(cx);
         let path = std::env::temp_dir().join(format!("lagom-divider-click-{}.json", std::process::id()));
-        let panes = Panes { sidebar: 320., list: 560., sidebar_hidden: false, sidebar_rail: false, group_conversations: true, notifications: true, today_mail: true, start_page: StartPage::Mail, window: None };
+        let panes = Panes { sidebar: 320., list: 560., sidebar_hidden: false, sidebar_rail: false, group_conversations: true, notifications: true, today_mail: true, start_page: StartPage::Mail, appearance: Default::default(), window: None };
         // Valid JSON with trailing whitespace also detects an unnecessary save.
         let bytes = format!("{}\n", serde_json::to_string(&panes).unwrap());
         std::fs::write(&path, &bytes).unwrap();

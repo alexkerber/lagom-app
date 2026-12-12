@@ -101,6 +101,8 @@ pub(super) struct Panes {
     pub today_mail: bool,
     #[serde(default)]
     pub start_page: StartPage,
+    #[serde(default)]
+    pub appearance: crate::theme::Appearance,
     /// Where the main window was, to open there next time.
     #[serde(default)]
     pub window: Option<SavedWindow>,
@@ -156,6 +158,7 @@ impl Panes {
             notifications: true,
             today_mail: true,
             start_page: StartPage::Mail,
+            appearance: Default::default(),
             window: None,
         }
     }
@@ -285,10 +288,13 @@ mod tests {
     fn old_preferences_group_by_default_and_off_roundtrips() {
         let mut panes: Panes = serde_json::from_str(r#"{"sidebar":220,"list":420,"sidebar_hidden":false}"#).unwrap();
         assert!(panes.group_conversations && !panes.sidebar_rail && panes.today_mail);
+        assert_eq!(panes.appearance, crate::theme::Appearance::System);
         panes.group_conversations = false;
         panes.today_mail = false;
+        panes.appearance = crate::theme::Appearance::Dark;
         let restored: Panes = serde_json::from_str(&serde_json::to_string(&panes).unwrap()).unwrap();
         assert!(!restored.group_conversations && !restored.today_mail);
+        assert_eq!(restored.appearance, crate::theme::Appearance::Dark);
     }
 
     #[test]
@@ -344,6 +350,7 @@ mod tests {
             notifications: true,
             today_mail: true,
             start_page: StartPage::Mail,
+            appearance: Default::default(),
             window: None,
         };
         assert_eq!(panes.fit(1440.), (320., 560.));
@@ -424,6 +431,7 @@ mod tests {
                             notifications: true,
                             today_mail: true,
                             start_page: StartPage::Mail,
+                            appearance: Default::default(),
                             window: None,
                         };
                         let (sidebar, list) = panes.fit(viewport);
@@ -448,7 +456,7 @@ mod tests {
             for i in 0..8 {
                 let path = &path;
                 scope.spawn(move || {
-                    let panes = Panes { sidebar: 180. + i as f32, list: 560., sidebar_hidden: i % 2 == 0, sidebar_rail: false, group_conversations: true, notifications: true, today_mail: true, start_page: StartPage::Mail, window: None };
+                    let panes = Panes { sidebar: 180. + i as f32, list: 560., sidebar_hidden: i % 2 == 0, sidebar_rail: false, group_conversations: true, notifications: true, today_mail: true, start_page: StartPage::Mail, appearance: Default::default(), window: None };
                     for _ in 0..100 {
                         panes.save(path).unwrap();
                         let saved = Panes::load(path, 1440.).unwrap();

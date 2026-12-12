@@ -3,6 +3,31 @@
 #![allow(dead_code)]
 
 use gpui::{rgb, Rgba, WindowAppearance};
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// Light or dark, as chosen in Settings; `System` follows the Mac or the desktop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+static CHOICE: AtomicU8 = AtomicU8::new(0);
+
+impl Appearance {
+    pub const ALL: [Appearance; 3] = [Appearance::System, Appearance::Light, Appearance::Dark];
+
+    pub fn label(self) -> &'static str {
+        match self { Appearance::System => "System", Appearance::Light => "Light", Appearance::Dark => "Dark" }
+    }
+
+    /// The choice every window's theme follows from now on.
+    pub fn choose(self) { CHOICE.store(self as u8, Ordering::Relaxed); }
+
+    pub fn chosen() -> Self { Self::ALL[usize::from(CHOICE.load(Ordering::Relaxed)).min(2)] }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 /// The Dusk profile, from the app icon: Swedish blue leads, gold marks Later.
@@ -171,14 +196,20 @@ pub mod motion {
 }
 // END GENERATED TOKENS
 
+fn is_dark(forced: Option<&str>, chosen: Appearance, system: WindowAppearance) -> bool {
+    match (forced, chosen) {
+        (Some("dark"), _) => true,
+        (Some("light"), _) => false,
+        (_, Appearance::Dark) => true,
+        (_, Appearance::Light) => false,
+        _ => matches!(system, WindowAppearance::Dark | WindowAppearance::VibrantDark),
+    }
+}
+
 impl Theme {
-    /// `LAGOM_THEME=light|dark` overrides the system appearance.
+    /// `LAGOM_THEME=light|dark` overrides the choice in Settings, which overrides the system appearance.
     pub fn for_appearance(appearance: WindowAppearance, accent: Accent) -> Self {
-        let dark = match std::env::var("LAGOM_THEME").as_deref() {
-            Ok("dark") => true,
-            Ok("light") => false,
-            _ => matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark),
-        };
+        let dark = is_dark(std::env::var("LAGOM_THEME").ok().as_deref(), Appearance::chosen(), appearance);
         let mut t = if dark { Self::dark(accent) } else { Self::light(accent) };
         if let Some(fill) = system_selection() {
             t.sel_focus = rgb(fill);
@@ -248,6 +279,16 @@ pub mod font {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_settings_choice_beats_the_system_and_the_capture_variable_beats_both() {
+        use Appearance::*;
+        use WindowAppearance::{Dark as SysDark, Light as SysLight};
+        assert!(!is_dark(None, System, SysLight) && is_dark(None, System, SysDark));
+        assert!(is_dark(None, Dark, SysLight) && !is_dark(None, Light, SysDark));
+        assert!(!is_dark(Some("light"), Dark, SysDark) && is_dark(Some("dark"), Light, SysLight));
+        for a in Appearance::ALL { assert_eq!(Appearance::ALL[a as usize], a); }
+    }
 
     #[test]
     fn accents_match_the_dusk_profile() {
