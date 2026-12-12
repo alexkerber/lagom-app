@@ -97,14 +97,17 @@ vertex QuadVertexOutput quad_vertex(uint unit_vertex_id [[vertex_id]],
       {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
 }
 
-// Symmetric Gaussian, sigma = 2.5 sample intervals. Coordinates are in device pixels.
-float3 backdrop_blur(texture2d<float> image, float2 p, float2 step) {
+// A Gaussian with sigma = radius / 2.4. At 12 pt on Retina, linear sampling
+// averages adjacent texels in pairs so fine text cannot alias through the blur.
+float3 backdrop_blur(texture2d<float> image, float2 p, float2 radius) {
   constexpr sampler linear(coord::pixel, address::clamp_to_edge, filter::linear);
-  constexpr float weights[] = {0.1610034, 0.1486248, 0.1169124, 0.0783688,
-                               0.0447649, 0.0217894, 0.0090379};
+  constexpr float weights[] = {
+      0.04047074, 0.07993826, 0.07604913, 0.06951931, 0.06106442,
+      0.05153979, 0.04179926, 0.03257362, 0.02439130, 0.01754992,
+      0.01213352, 0.00806064, 0.00514545};
   float3 color = image.sample(linear, p).rgb * weights[0];
-  for (int i = 1; i <= 6; ++i) {
-    float2 offset = step * float(i);
+  for (int i = 1; i <= 12; ++i) {
+    float2 offset = radius * ((2. * float(i) - 0.5) / 24.);
     color += (image.sample(linear, p - offset).rgb +
               image.sample(linear, p + offset).rgb) * weights[i];
   }
@@ -117,7 +120,7 @@ kernel void backdrop_horizontal(texture2d<float> source [[texture(0)]],
                                constant float4 &params [[buffer(0)]],
                                uint2 id [[thread_position_in_grid]]) {
   float2 p = params.xy + float2(id) + 0.5;
-  scratch.write(float4(backdrop_blur(source, p, float2(params.z / 6., 0.)), 1.), id);
+  scratch.write(float4(backdrop_blur(source, p, float2(params.z, 0.)), 1.), id);
 }
 
 fragment float4 backdrop_fragment(QuadFragmentInput input [[stage_in]],
@@ -126,7 +129,7 @@ fragment float4 backdrop_fragment(QuadFragmentInput input [[stage_in]],
                                   texture2d<float> scratch [[texture(0)]]) {
   float2 p = input.position.xy;
   float d = quad_sdf(p, q.bounds, q.corner_radii);
-  float3 blurred = backdrop_blur(scratch, p - params.xy, float2(0., params.z / 6.));
+  float3 blurred = backdrop_blur(scratch, p - params.xy, float2(0., params.z));
   float4 tint = input.background_solid;
   float4 edge = input.border_color;
   float3 color = mix(blurred, tint.rgb, tint.a / params.w);

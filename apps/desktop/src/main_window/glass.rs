@@ -63,7 +63,7 @@ pub(super) fn capsule(t: &crate::theme::Theme) -> impl IntoElement {
             blur_radius: px(6.),
             spread_radius: px(0.),
         }]);
-        window.paint_backdrop(bounds, corner, px(6.), tint, edge);
+        window.paint_backdrop(bounds, corner, px(12.), tint, edge);
     }).absolute().inset_0()
 }
 
