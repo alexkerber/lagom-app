@@ -51,10 +51,6 @@ impl View {
             clip.setHidden(true);
             parent.addSubview(&clip);
             clip.addSubview(&native);
-            // WebKit suspends painting in a fully covered window. Show the demo without taking focus.
-            if std::env::var("LAGOM_DEMO").as_deref() == Ok("1") && std::env::var("LAGOM_SCREEN").as_deref() == Ok("fade-html") {
-                if let Some(window) = clip.window() { window.orderFrontRegardless(); }
-            }
             let fade = CAGradientLayer::layer();
             let clear = objc2_core_graphics::CGColor::new_generic_gray(0., 0.);
             let solid = objc2_core_graphics::CGColor::new_generic_gray(0., 1.);

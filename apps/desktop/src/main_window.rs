@@ -3425,14 +3425,16 @@ fn exit_actions<E: InteractiveElement>(el: E, cx: &mut Context<MainWindow>) -> E
 fn hide_main_window(_window: &Window) {
     // GPUI has no per-window hide; keep its owner and background work alive until Dock reopen.
     #[cfg(all(target_os = "macos", not(test)))]
-    {
-        use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let Ok(handle) = HasWindowHandle::window_handle(_window) else { return; };
-        let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return; };
-        // GPUI owns the view for the lifetime of this borrowed Window.
-        let view = unsafe { &*handle.ns_view.as_ptr().cast::<objc2_app_kit::NSView>() };
-        if let Some(window) = view.window() { window.orderOut(None); }
-    }
+    if let Some(window) = native_window(_window) { window.orderOut(None); }
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+pub(crate) fn native_window(window: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw() else { return None };
+    // GPUI owns the view for the lifetime of this borrowed Window.
+    let view = unsafe { &*handle.ns_view.as_ptr().cast::<objc2_app_kit::NSView>() };
+    view.window()
 }
 
 /// Inbox and folder state as ids into `mail`. Plain Rust, so tests run without a window.
