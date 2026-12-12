@@ -887,6 +887,8 @@ impl Render for Compose {
         if self.phase == Phase::Gone {
             return div();
         }
+        // Read each frame: a draft kept away, reopened or restored by Undo follows a change made in Settings meanwhile.
+        self.theme = Theme::for_appearance(window.appearance(), DEFAULT_ACCENT);
         self.web_frame(window, cx);
         let t = self.theme;
         // A light veil, as AppKit sheets barely dim the window behind them.

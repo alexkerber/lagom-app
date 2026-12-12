@@ -28,13 +28,18 @@ pub fn set_badge(count: usize) {
     NSApplication::sharedApplication(main_thread).dockTile().setBadgeLabel(label.as_deref());
 }
 
-/// `LAGOM_THEME=light|dark` also sets the window material (sidebar), so captures match a Mac in that mode.
-pub fn force_appearance() {
+/// The app's appearance, so the window material, menus and mail views follow the choice in Settings.
+/// `LAGOM_THEME=light|dark` wins, so captures match a Mac in that mode.
+pub fn apply_appearance() {
+    use crate::theme::Appearance;
     let Some(main_thread) = MainThreadMarker::new() else { return };
-    let name = match std::env::var("LAGOM_THEME").as_deref() {
-        Ok("light") => unsafe { NSAppearanceNameAqua },
-        Ok("dark") => unsafe { NSAppearanceNameDarkAqua },
-        _ => return,
+    let name = match (std::env::var("LAGOM_THEME").as_deref(), Appearance::chosen()) {
+        (Ok("light"), _) => Some(unsafe { NSAppearanceNameAqua }),
+        (Ok("dark"), _) => Some(unsafe { NSAppearanceNameDarkAqua }),
+        (_, Appearance::Light) => Some(unsafe { NSAppearanceNameAqua }),
+        (_, Appearance::Dark) => Some(unsafe { NSAppearanceNameDarkAqua }),
+        (_, Appearance::System) => None,
     };
-    NSApplication::sharedApplication(main_thread).setAppearance(NSAppearance::appearanceNamed(name).as_deref());
+    let appearance = name.and_then(NSAppearance::appearanceNamed);
+    NSApplication::sharedApplication(main_thread).setAppearance(appearance.as_deref());
 }
