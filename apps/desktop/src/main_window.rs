@@ -409,6 +409,9 @@ pub struct MainWindow {
     sidebar_shown_w: f32,
     /// Where page headers start this frame: the gutter, or after the window controls when the sidebar does not cover them.
     header_lead: f32,
+    /// `header_lead` with the window buttons shown: the list header picks its rows by it, so they hold still
+    /// while the buttons fade in and out.
+    header_lead_max: f32,
     scroll: ScrollHandle,
     // (list offset when the trackpad gesture started, hold it): a sideways swipe and its momentum
     // keep the list where it was, including the drift before the direction locked.
@@ -569,6 +572,7 @@ impl MainWindow {
             mailbox_popover: false,
             sidebar_shown_w: 0.,
             header_lead: PAGE_GUTTER,
+            header_lead_max: PAGE_GUTTER,
             scroll: ScrollHandle::new(),
             scroll_hold: (Pixels::ZERO, false),
             glide: None,
@@ -2531,7 +2535,7 @@ impl MainWindow {
 
     /// The title, its count, the filter and the create action need about this much on one row.
     fn list_header_two_rows(&self) -> bool {
-        self.list_w - self.header_lead - PAGE_GUTTER < LIST_HEADER_ONE_ROW
+        self.list_w - self.header_lead_max - PAGE_GUTTER < LIST_HEADER_ONE_ROW
     }
 
     /// The list on screen, for its header and the window title.
@@ -2969,6 +2973,8 @@ impl Render for MainWindow {
             (rail_shows, 1. - rail_shows)
         } else { (0., 1.) };
         self.header_lead = if welcome { PAGE_GUTTER } else { rail_lead + (classic - rail_lead) * toggle_alpha };
+        let rail_lead_max = PAGE_GUTTER + (rail::LIGHTS_END + 16. - drawn - PAGE_GUTTER).max(0.);
+        self.header_lead_max = if welcome { PAGE_GUTTER } else { rail_lead_max + (classic - rail_lead_max) * toggle_alpha };
         // Add Account has no page header: its Back button starts below the controls when they reach into the page.
         let below_controls = matches!(self.page, Page::AddAccount(_)) && self.header_lead > PAGE_GUTTER;
         let panel_top = if welcome { 36. } else if below_controls { rail::TITLE_ROW } else { 8. };
@@ -5454,6 +5460,25 @@ mod dispatch {
             assert!(filter.right() <= list.right() && cx.debug_bounds("New message").unwrap().right() <= list.right(), "{screen}: the controls stay in the list");
             assert_eq!(filter.top() >= title.bottom(), two_rows, "{screen}: a second row only when one is too narrow");
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn the_list_header_rows_hold_still_while_the_window_buttons_fade_in_beside_the_rail(cx: &mut TestAppContext) {
+        cx.update(|cx| bind_keys(cx));
+        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "inbox", window, cx));
+        cx.update(|window, _| window.activate_window());
+        cx.dispatch_action(ToggleRail);
+        // 836 pt leaves a list whose one-row room sits between the indent with and without the window buttons.
+        cx.simulate_resize(gpui::size(px(836.), px(900.)));
+        let mut seen = Vec::new();
+        for y in [400., 26., 400.] {
+            cx.simulate_mouse_move(gpui::point(px(400.), px(y)), None, Default::default());
+            for _ in 0..30 { cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }); }
+            seen.push((view.read_with(cx, |v, _| v.header_lead), cx.debug_bounds("list-filter").unwrap().top()));
+        }
+        assert!(seen[1].0 > seen[0].0, "the window buttons push the header aside: {seen:?}");
+        assert!(seen.iter().all(|s| s.1 == seen[0].1), "the filter keeps its row: {seen:?}");
     }
 
     #[gpui::test]
