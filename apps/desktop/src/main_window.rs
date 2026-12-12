@@ -123,6 +123,10 @@ const SIDEBAR_ROW: f32 = 28.;
 const FOLDERS_MAX: f32 = 34. + 6. * (SIDEBAR_ROW + 2.);
 /// Every page header and the reading pane's toolbar, a macOS toolbar's height.
 const HEADER_H: f32 = 52.;
+/// The list header's second row, for the filter and New message when one row is too narrow.
+const LIST_CONTROLS_ROW: f32 = 36.;
+/// "Inbox" with its count about 70 pt, All and Unread about 150, New message 28, two gaps 16.
+const LIST_HEADER_ONE_ROW: f32 = 270.;
 /// The left and right margin of every page: titles, row content and the hint bar start on it.
 pub(crate) const PAGE_GUTTER: f32 = 24.;
 /// The hint bar at the foot of a page.
@@ -2415,6 +2419,7 @@ impl MainWindow {
         let loading = self.inbox.list().is_empty() && self.list_loading();
         if loading { rows.push(calm(loading_rows(t), "list-loading")); }
 
+        let two_rows = self.list_header_two_rows();
         let filter = div().debug_selector(|| "list-filter".into())
             .flex().p(px(2.)).rounded(px(radius::CONTROL)).bg(t.subtle)
             .border_1().border_color(t.line).text_size(px(size::SMALL))
@@ -2455,8 +2460,8 @@ impl MainWindow {
             .flex_col()
             .border_r_1()
             .border_color(t.line)
-            .child(
-                page_header(self.header_lead, page_title(self.list_title()).one_line(), Some(div().id("sync-status").flex().items_center().gap(px(6.))
+            .child({
+                let header = page_header(self.header_lead, page_title(self.list_title()).one_line(), Some(div().id("sync-status").flex().items_center().gap(px(6.))
                         // Synced is the quiet default: the cloud shows only while it syncs or fails.
                         .when(self.sync_icon() != "icons/cloud-synced.svg", |d| d.child(icon(self.sync_icon(), t.ink2, 16.)))
                         .child(if self.left_change.1.is_some_and(|at| at.elapsed() < MOTION) { roll(mono(subtitle, t.ink2).one_line(), format!("left-{left}")) }
@@ -2469,9 +2474,9 @@ impl MainWindow {
                                 .tooltip(move |_, cx| cx.new(|_| Tip(theme, tip.clone())).into())
                                 .on_click(cx.listener(|this, _, _, cx| { this.sync_now(); cx.notify(); }))
                         }).into_any_element()))
-                    .h(px(self.list_header_height()))
-                    .when(self.confirm_empty_trash, |d| d.flex_col().items_start().py(px(8.)))
-                    .child(if self.inbox.open_kind() == Some(Kind::Trash) {
+                    .h(px(self.list_header_height() - if two_rows { LIST_CONTROLS_ROW } else { 0. }))
+                    .when(self.confirm_empty_trash, |d| d.flex_col().items_start().py(px(8.)));
+                let controls = div().flex().items_center().gap(px(8.)).child(if self.inbox.open_kind() == Some(Kind::Trash) {
                         let controls = div().flex().gap(px(8.));
                         if self.emptying_trash() {
                             controls.child(mono("Emptying…", t.ink2))
@@ -2486,8 +2491,14 @@ impl MainWindow {
                         }
                     } else { filter })
                     // The create action ends the header, as on every page. An icon: Done is the reading pane's one filled button.
-                    .when(self.inbox.open_kind() != Some(Kind::Trash), |d| d.child(new_message_button(t, cx).debug_selector(|| "New message".into()))),
-            )
+                    .when(self.inbox.open_kind() != Some(Kind::Trash), |d| d.child(new_message_button(t, cx).debug_selector(|| "New message".into())));
+                // A narrow list, or one beside the window controls, keeps its title and count on the first row and
+                // moves the filter and the create action to a second.
+                if two_rows {
+                    div().flex().flex_col().flex_shrink_0().child(header)
+                        .child(controls.h(px(LIST_CONTROLS_ROW)).flex_shrink_0().px(px(PAGE_GUTTER)).justify_between())
+                } else { header.child(controls) }
+            })
             .child(
                 {
                     let mut list = div()
@@ -2514,7 +2525,13 @@ impl MainWindow {
     }
 
     fn list_header_height(&self) -> f32 {
-        HEADER_H + if self.confirm_empty_trash && self.inbox.open_kind() == Some(Kind::Trash) { 32. } else { 0. }
+        let confirm = if self.confirm_empty_trash && self.inbox.open_kind() == Some(Kind::Trash) { 32. } else { 0. };
+        HEADER_H + confirm + if self.list_header_two_rows() { LIST_CONTROLS_ROW } else { 0. }
+    }
+
+    /// The title, its count, the filter and the create action need about this much on one row.
+    fn list_header_two_rows(&self) -> bool {
+        self.list_w - self.header_lead - PAGE_GUTTER < LIST_HEADER_ONE_ROW
     }
 
     /// The list on screen, for its header and the window title.
@@ -5421,6 +5438,22 @@ mod dispatch {
         frame(cx);
         let items = ["Reply all", "Forward", "Move", "Delete", "Mark unread"].map(|label| cx.debug_bounds(format!("menu-{label}").leak()).unwrap());
         for pair in items.windows(2) { assert!(pair[0].bottom() <= pair[1].top(), "More keeps its order"); }
+    }
+
+    #[gpui::test]
+    fn a_narrow_list_moves_its_filter_to_a_second_row_and_keeps_title_and_count(cx: &mut TestAppContext) {
+        cx.update(|cx| bind_keys(cx));
+        // Beside the window controls at the smallest window, and beside the full sidebar on a wide one.
+        for (screen, width, two_rows) in [("sidebar-hidden", 720., true), ("inbox", 1440., false)] {
+            let (_, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, screen, window, cx));
+            cx.simulate_resize(gpui::size(px(width), px(900.)));
+            cx.run_until_parked();
+            for _ in 0..2 { cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }); }
+            let (title, filter, list) = (cx.debug_bounds("page-title").unwrap(), cx.debug_bounds("list-filter").unwrap(), cx.debug_bounds("list-pane").unwrap());
+            assert!(title.size.width >= px(70.), "{screen}: the title and its count keep room, {title:?}");
+            assert!(filter.right() <= list.right() && cx.debug_bounds("New message").unwrap().right() <= list.right(), "{screen}: the controls stay in the list");
+            assert_eq!(filter.top() >= title.bottom(), two_rows, "{screen}: a second row only when one is too narrow");
+        }
     }
 
     #[gpui::test]
