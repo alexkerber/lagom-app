@@ -700,7 +700,13 @@ impl MainWindow {
             "fade" | "fade-html" if demo => {
                 let html = screen == "fade-html";
                 mail::demo_minutes(&mut this.inbox.mail[0], html);
-                this.web.demo_scrolled(0, px(if html { 265. } else { 255. }));
+                // Keep the same line in the fade despite the dark HTML card's extra padding.
+                let down = match (html, this.theme.dark) {
+                    (true, true) => 265.,
+                    (true, false) => 249.,
+                    _ => 255.,
+                };
+                this.web.demo_scrolled(0, px(down));
             }
             // The HTML newsletter and a simple HTML message.
             "html" => this.inbox.select(INBOX_LEN - 1),
