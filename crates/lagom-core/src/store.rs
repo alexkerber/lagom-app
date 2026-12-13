@@ -1099,6 +1099,12 @@ impl Store {
         Ok(self.db.query_row("SELECT min(snoozed_until) FROM messages WHERE account=?1 AND snoozed_until>?2",
             params![account, now], |r| r.get(0))?)
     }
+    /// Unread mail on Later: ids, so the window can leave out mail it has read and the store not yet.
+    pub fn later_unread(&self, account: &str, now: i64) -> Result<Vec<i64>> {
+        let mut stmt = self.db.prepare("SELECT id FROM messages WHERE account=?1 AND snoozed_until>?2 AND NOT seen")?;
+        let rows = stmt.query_map(params![account, now], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
     pub fn counts(&self, account: &str, now: i64) -> Result<Counts> {
         Ok(self.db.query_row("SELECT count(CASE WHEN f.role='inbox' AND (m.snoozed_until IS NULL OR m.snoozed_until<=?2) THEN 1 END),count(CASE WHEN m.snoozed_until>?2 THEN 1 END) FROM messages m JOIN folders f ON f.id=coalesce(m.move_target,m.folder) WHERE m.account=?1",params![account,now],|r|Ok(Counts { inbox:r.get(0)?,later:r.get(1)? }))?)
     }
@@ -1646,6 +1652,11 @@ pub(crate) mod mail_tests {
         assert_eq!(s.list_messages(f, 100, 10, 0).unwrap().len(), 1);
         assert_eq!(s.search(&a.id, "sqlite", 100, 10, 0).unwrap().len(), 1);
         assert_eq!(s.counts(&a.id, 100).unwrap(), Counts { inbox: 1, later: 1 });
+        assert_eq!(s.later_unread(&a.id, 100).unwrap(), [id]);
+        assert!(s.later_unread(&a.id, 200).unwrap().is_empty(), "awake again");
+        s.set_seen(f, 1, true).unwrap();
+        assert!(s.later_unread(&a.id, 100).unwrap().is_empty());
+        s.set_seen(f, 1, false).unwrap();
         assert_eq!(s.later(&a.id, 100, 10, 0).unwrap().len(), 1);
         assert_eq!(s.folders(&a.id, 100).unwrap()[0].unread, 1);
         m.body_text = "replacement".into();

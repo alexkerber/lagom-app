@@ -18,7 +18,7 @@ use crate::accounts::{AddAccount, Connect};
 use crate::command_palette::{CommandPalette, MoveTo, Run};
 use crate::compose::{Compose, ComposeEvent};
 use crate::folders::{self, Folder, Kind};
-use crate::mail::{self, LaterWhen, Mail, ComposeKind, INBOX_LEN, LATER_SAMPLE};
+use crate::mail::{self, LaterWhen, Mail, ComposeKind, INBOX_LEN};
 use crate::motion::{spring, travel};
 use crate::sync::{Act, Bridge, Cmd, Delivery, Event, SyncState};
 use crate::text_input::{TextInput, TextInputEvent};
@@ -1997,8 +1997,7 @@ impl MainWindow {
         }
         div().flex().flex_col().gap(px(2.))
             .child(self.mailbox_row(0, cx))
-            // No count: the store keeps no unread count for snoozed mail, and the sidebar counts only unread.
-            .child(nav("icons/later.svg", "Later", None, open_kind(Kind::Later))
+            .child(nav("icons/later.svg", "Later", Some(self.inbox.later), open_kind(Kind::Later))
                 .on_click(cx.listener(|this, _, _, cx| if matches!(this.page, Page::Mail | Page::Drafts) { this.open_kind(Kind::Later, cx); })))
             .child(self.mailbox_row(2, cx))
             .child(self.mailbox_row(1, cx))
@@ -3473,7 +3472,10 @@ struct Inbox {
     date_headers: Vec<(usize, String)>,
     // Explicitly unread messages stay unread until the user selects again.
     keep_unread: HashSet<usize>,
+    /// Unread mail on Later in the current account: the sidebar's Later count.
     later: usize,
+    /// The account `later` counts. None in the demo: every account.
+    later_account: Option<String>,
     /// Deleted message ids, newest first.
     trash: Vec<usize>,
     // (what, message id, list it left, index it left from, worker operation).
@@ -3492,12 +3494,12 @@ struct Inbox {
 
 impl Inbox {
     fn new(len: usize, later: usize) -> Self {
-        Self { mail: mail::demo(), by_store: HashMap::new(), items: (0..len).collect(), extra: 0, folders: Vec::new(), open: None, selected: 0, chosen: None, anchor: None, unread_only: false, account_filter: None, account_unread: HashMap::new(), date_headers: Vec::new(), keep_unread: HashSet::new(), later, trash: Vec::new(), history: Vec::new(), batches: Vec::new(), group: false, rows: Vec::new(), members: HashMap::new(), landed: None, first_sync: false }
+        Self { mail: mail::demo(), by_store: HashMap::new(), items: (0..len).collect(), extra: 0, folders: Vec::new(), open: None, selected: 0, chosen: None, anchor: None, unread_only: false, account_filter: None, account_unread: HashMap::new(), date_headers: Vec::new(), keep_unread: HashSet::new(), later, later_account: None, trash: Vec::new(), history: Vec::new(), batches: Vec::new(), group: false, rows: Vec::new(), members: HashMap::new(), landed: None, first_sync: false }
     }
 
     /// The sample inbox and folders, with their unread counts.
     fn demo(len: usize) -> Self {
-        let mut inbox = Self { folders: folders::sample(), ..Self::new(len, LATER_SAMPLE) };
+        let mut inbox = Self { folders: folders::sample(), ..Self::new(len, 0) };
         let today = chrono::Local::now().date_naive();
         for (id, m) in inbox.mail.iter_mut().enumerate() {
             m.account = if id == 2 || id == 6 { "work" } else { "personal" }.into();
@@ -3647,6 +3649,12 @@ impl Inbox {
         self.list().get(self.selected).copied()
     }
 
+    /// Counted on Later: unread, snoozed now and in the counted account, whichever list it was loaded from.
+    fn on_later(&self, id: usize) -> bool {
+        self.later_account.as_deref().is_none_or(|a| a == self.mail[id].account)
+            && self.mail[id].snoozed_until.is_some_and(|until| until > chrono::Local::now().timestamp())
+    }
+
     fn select(&mut self, ix: usize) {
         self.selected = ix.min(self.list().len().saturating_sub(1));
         self.chosen = None;
@@ -3676,14 +3684,15 @@ impl Inbox {
             }
         }
         let step = |n: &mut usize, k: usize, up: bool| if up { *n += k } else { *n = n.saturating_sub(k) };
+        let later = if self.later_account.as_deref().is_none_or(|a| a == self.mail[id].account) { unread } else { 0 };
         if let Some(f) = from {
             step(&mut self.folders[f].unread, unread, back);
             if self.folders[f].kind == Kind::Later {
-                step(&mut self.later, 1, back);
+                step(&mut self.later, later, back);
             }
         }
         match what {
-            Move::Later => step(&mut self.later, 1, !back),
+            Move::Later => step(&mut self.later, later, !back),
             Move::Folder(f) => step(&mut self.folders[f].unread, unread, !back),
             Move::Inbox | Move::Done | Move::Delete | Move::Read(_) => {}
         }
@@ -3888,7 +3897,9 @@ impl Inbox {
         let keep = self.current().and_then(|id| self.mail[id].store);
         self.items = snap.inbox.iter().map(|m| self.intern(m, seen, now)).collect();
         self.extra = (snap.inbox_total as usize).saturating_sub(self.items.len());
-        self.later = snap.later_total as usize;
+        // Like the unread counts above: a message read here may not be read in the store yet.
+        self.later = snap.later_unread.iter().filter(|id| !seen.contains(id)).count();
+        self.later_account = Some(snap.account);
         folders::merge(&mut self.folders, &snap.folders);
         if let Some(f) = self.open {
             if self.folders[f].gone && !matches!(self.folders[f].kind, Kind::Done | Kind::Sent) {
@@ -4049,10 +4060,39 @@ mod tests {
 
     #[test]
     fn later_counts_up() {
-        let mut inbox = Inbox::new(2, LATER_SAMPLE);
+        let mut inbox = Inbox::new(2, 0);
         inbox.act_at(inbox.selected, Move::Later);
-        assert_eq!(inbox.later, LATER_SAMPLE + 1);
+        assert_eq!(inbox.later, 1);
         assert_eq!(inbox.items, [1]);
+    }
+
+    #[test]
+    fn later_counts_only_unread_mail() {
+        let mut inbox = Inbox::new(3, 0);
+        inbox.mail[1].unread = false;
+        inbox.act_at(1, Move::Later);
+        assert_eq!(inbox.later, 0);
+        inbox.act_at(0, Move::Later);
+        assert_eq!(inbox.later, 1);
+        // Reading snoozed mail counts it down wherever it shows; marking it unread counts it up.
+        let mut inbox = Inbox::new(1, 1);
+        inbox.mail[1].snoozed_until = Some(i64::MAX);
+        inbox.set_unread(1, false);
+        assert_eq!(inbox.later, 0);
+        inbox.set_unread(1, true);
+        assert_eq!(inbox.later, 1);
+        // Snoozed mail of another account is not on this account's Later.
+        inbox.later_account = Some(format!("not-{}", inbox.mail[1].account));
+        inbox.set_unread(1, false);
+        assert_eq!(inbox.later, 1);
+    }
+
+    #[test]
+    fn later_count_leaves_out_mail_read_here_but_not_yet_in_the_store() {
+        let mut inbox = Inbox::live();
+        let snap = mail::Snapshot { later_unread: vec![5, 6], account: "a".into(), ..Default::default() };
+        inbox.apply(snap, &HashSet::from([5, 9]), chrono::Local::now());
+        assert_eq!((inbox.later, inbox.later_account.as_deref()), (1, Some("a")));
     }
 
     #[test]
