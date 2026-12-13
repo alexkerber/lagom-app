@@ -101,6 +101,8 @@ const MOTION: Duration = crate::theme::motion::ROW;
 const SLIDE: Duration = crate::theme::motion::SPRING;
 /// Colour change behind a swiped row when it crosses a threshold.
 const TINT_FADE: Duration = crate::theme::motion::TINT;
+/// How long a message shows before it counts as read: a glance or a list switch reads nothing.
+const READ_PAUSE: Duration = Duration::from_millis(1500);
 /// Vertical padding and line gap inside a message row.
 const ROW_PAD: f32 = 8.;
 const ROW_GAP: f32 = 2.;
@@ -445,6 +447,11 @@ pub struct MainWindow {
     web: html::Web,
     reading_thread: Option<usize>,
     reading_dirty: bool,
+    /// READ_PAUSE; zero in tests, which test the pause on their own.
+    read_pause: Duration,
+    /// The store id whose pause ran out, and the timer for the one shown now.
+    read_ready: Option<i64>,
+    read_wait: Option<(i64, Task<()>)>,
     reading_scroll: ScrollHandle,
     reading_members: Vec<usize>,
     expanded: HashMap<usize, Entity<conversation::MessageBody>>,
@@ -596,6 +603,9 @@ impl MainWindow {
             web: html::Web::default(),
             reading_thread: None,
             reading_dirty: false,
+            read_pause: if cfg!(test) { Duration::ZERO } else { READ_PAUSE },
+            read_ready: None,
+            read_wait: None,
             reading_scroll: ScrollHandle::new(),
             reading_members: Vec::new(),
             expanded: HashMap::new(),
@@ -2953,7 +2963,7 @@ impl Render for MainWindow {
         if !self.ghosts.is_empty() || !self.entering.is_empty() || self.spring.is_some() {
             window.request_animation_frame();
         }
-        if matches!(self.page, Page::Mail) { self.open_current(window.is_window_active(), cx); }
+        if matches!(self.page, Page::Mail) { self.open_current(window.is_window_active(), cx); } else { self.drop_read_pause(); }
         self.window_active = window.is_window_active();
         if !self.window_active || !matches!(self.page, Page::Mail) || self.palette.is_some() || self.compose.is_some() {
             self.hints.visible = false; self.hints.timer = None;
