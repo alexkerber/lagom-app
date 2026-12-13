@@ -10,7 +10,8 @@
       - iOS and Android Calendar show "Calendar not synced yet." right after sign-in, although sign-in should refresh the planner first (see the item above). #337 refreshes the planner during sign-in; not measured on a device.
       - Desktop: a second account that waits for its turn, or shows only in the unified Inbox, can show "Nothing left." before its first Inbox sync starts. Loading rows follow only the current account's sync.
       - iOS and Android To-do show the lists Work and Private but not My Tasks, which desktop shows for the same account. Not verified why.
-- [ ] Desktop sidebar counts mean unread mail. Later shows none, because the store counts all snoozed mail, read or not. Add an unread count for snoozed mail to `Store::counts` if Later should show one.
+- [ ] Desktop Later shows only the current account's mail, also in the unified view, so its sidebar count does too. Merge Later across accounts like Inbox, Done and Sent, then sum the count.
+- [ ] Desktop Later count: Undo of a Later move after the snooze ran out counts the message again until the next store read.
 - [ ] iOS and Android: pull to refresh in Calendar and To-do reloads only the local store. It should fetch from Google, as the Mail pull does.
 
 - [ ] Builds without Google sign-in list Gmail first under "Other mail" on iOS, Android and desktop. The row opens the shared address form, where a Gmail address uses an app password. Branch `gmail-app-password-row`; closes with its merged PR.

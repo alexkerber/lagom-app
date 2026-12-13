@@ -85,6 +85,9 @@ impl Inbox {
             || f.store.is_some_and(|s| self.mail[id].folder == mail::Place::Folder(s))).map(|f| f.kind) {
             self.adjust_account_unread(id, Some(kind), unread);
         }
+        if self.on_later(id) {
+            self.later = if unread { self.later + 1 } else { self.later.saturating_sub(1) };
+        }
         for folder in &mut self.folders {
             if folder.items.contains(&id) || folder.store.is_some_and(|store| self.mail[id].folder == mail::Place::Folder(store)) {
                 folder.unread = if unread { folder.unread + 1 } else { folder.unread.saturating_sub(1) };
