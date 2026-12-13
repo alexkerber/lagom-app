@@ -220,9 +220,8 @@ pub enum View {
 pub struct Snapshot {
     pub inbox: Vec<MessageSummary>,
     pub inbox_total: u64,
-    /// Unread mail on Later in `account`, by store id: the Later list shows only that account.
+    /// Unread mail on Later in every account read, by store id.
     pub later_unread: Vec<i64>,
-    pub account: String,
     pub folders: Vec<lagom_core::store::Folder>,
     /// The open folder or Later. Empty when the inbox is open.
     pub open: Vec<MessageSummary>,
@@ -278,10 +277,10 @@ pub fn load(store: &lagom_core::store::Store, account: &str, view: View, limit: 
         }
     }
     let next_due = store.next_snooze(account, now)?;
-    Ok(Snapshot { inbox, inbox_total: counts.inbox, later_unread: store.later_unread(account, now)?, account: account.into(), folders, open, next_due, account_unread: Default::default(), more: false })
+    Ok(Snapshot { inbox, inbox_total: counts.inbox, later_unread: store.later_unread(account, now)?, folders, open, next_due, account_unread: Default::default(), more: false })
 }
 
-/// System mailboxes merge bounded pages; custom folders stay with the current account.
+/// System mailboxes and Later merge bounded pages; custom folders stay with the current account.
 pub fn load_accounts(store: &lagom_core::store::Store, accounts: &[lagom_core::account::Account], current: &str, filter: Option<&str>,
     view: View, limit: u32, now: i64, pins: Vec<i64>, group: bool) -> lagom_core::Result<Snapshot> {
     use lagom_core::store::FolderRole;
@@ -293,6 +292,7 @@ pub fn load_accounts(store: &lagom_core::store::Store, accounts: &[lagom_core::a
             .map(|f| f.role).filter(|r| matches!(r, FolderRole::Archive | FolderRole::Sent)),
         _ => None,
     };
+    let merge = role.is_some() || matches!(view, View::Later);
     for account in accounts {
         // The current account's folders and counts are already in `result`.
         let other;
@@ -304,13 +304,15 @@ pub fn load_accounts(store: &lagom_core::store::Store, accounts: &[lagom_core::a
         let other_view = match role {
             Some(FolderRole::Inbox) => View::Inbox,
             Some(role) => View::Role(role),
+            None if matches!(view, View::Later) => View::Later,
             None => View::Inbox,
         };
         let other = load(store, &account.id, other_view, limit.saturating_add(1), now, pins.iter().copied(), group)?;
         result.next_due = result.next_due.into_iter().chain(other.next_due).min();
         result.inbox.extend(other.inbox);
         result.inbox_total += other.inbox_total;
-        if role.is_some() { result.open.extend(other.open); }
+        result.later_unread.extend(other.later_unread);
+        if merge { result.open.extend(other.open); }
     }
     let inbox_more = lagom_core::threading::conversation_page(&mut result.inbox, limit, filter, &pins, group);
     let open_more = lagom_core::threading::conversation_page(&mut result.open, limit, filter, &pins, group);
@@ -570,8 +572,12 @@ mod tests {
             store.snooze(ids[1], Some(200)).unwrap();
             let snap = load_accounts(&store, &accounts, "personal", None, View::Inbox, 200, 100, vec![], false).unwrap();
             assert_eq!(snap.next_due, Some(personal_due.unwrap_or(200).min(200)));
-            // Like the Later list, the count covers the current account only.
-            assert_eq!(snap.later_unread.len(), usize::from(personal_due.is_some_and(|d| d > 100)));
+            // Later merges every account: its list and its unread count.
+            let snoozed = 1 + usize::from(personal_due.is_some_and(|d| d > 100));
+            assert_eq!(snap.later_unread.len(), snoozed);
+            let later = load_accounts(&store, &accounts, "personal", None, View::Later, 200, 100, vec![], false).unwrap();
+            assert_eq!(later.open.len(), snoozed);
+            assert!(later.open.iter().any(|m| m.id == ids[1]), "the other account's Later mail");
             assert!(!snap.inbox.iter().any(|m| m.id == ids[1]));
             let awake = load_accounts(&store, &accounts, "personal", None, View::Inbox, 200, 200, vec![], false).unwrap();
             assert!(awake.inbox.iter().any(|m| m.id == ids[1]));
