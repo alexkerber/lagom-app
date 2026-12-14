@@ -272,3 +272,55 @@ What is open:
 - Whether WebView2 contacts Microsoft on its own (`TODO.md`, Privacy section).
 - Release signing from the split jobs is not verified on a real tag run (`TODO.md`).
 - Choose an assessor and ask Google which level applies.
+
+## 6. Reply to the review of 2026-12-10
+
+Google asked for three things: a justification that describes the user-facing features, scopes that match the Cloud Console, and a new demo video. The Cloud Console lists the same seven scopes the code requests (`crates/lagom-core/src/oauth.rs`, `Provider::config`): `https://mail.google.com/`, `openid`, `email`, `profile`, `calendar.events`, `calendar.calendarlist.readonly` and `tasks`.
+
+The texts below go into Data Access together with the new video link. Saving Data Access updates the verification request at once, so save only when the video is ready.
+
+### Justification: Calendar and Tasks (sensitive)
+
+```text
+lagom is an email client with a built-in calendar and to-do list. It runs on the user's device and has no server of its own.
+
+calendar.events: in the Calendar and Today views the user sees their Google Calendar events, creates new events (title, time, place and guests), changes them and deletes them. Each change appears in Google Calendar. calendar.events.readonly would show events but make create, change and delete impossible. calendar.calendarlist.readonly (non-sensitive) only lists the user's calendars so the user can choose where a new event goes. We do not request the full calendar scope.
+
+tasks: in the To-do view the user sees their Google Tasks lists, creates tasks (also from an email), edits titles and due dates, marks tasks done, deletes tasks, and creates, renames and deletes lists. Each change appears in Google Tasks. tasks.readonly would allow none of these actions.
+
+The user can decline both scopes on the consent screen; mail still works.
+```
+
+### Justification: Gmail (restricted)
+
+```text
+lagom is a full email client (macOS, Windows, Linux, iPhone, iPad, Android). It connects to Gmail over IMAP and SMTP with OAuth (XOAUTH2) and has no server of its own: mail is stored only on the user's device.
+
+What the user does with their Gmail: reads Inbox and labels, searches their mail, marks read or unread, archives (Done), moves to labels, moves to Trash, empties Trash permanently, writes, replies and forwards with attachments, and keeps drafts in sync with Gmail Drafts. Every action appears in the user's Gmail.
+
+Why https://mail.google.com/: Google's XOAUTH2 documentation states it is the only scope for IMAP and SMTP. gmail.readonly, gmail.modify, gmail.send and gmail.compose work only with the Gmail REST API; imap.gmail.com and smtp.gmail.com reject them. A client that reads, sends, moves and permanently deletes mail over IMAP and SMTP therefore needs this scope.
+```
+
+### Demo video checklist
+
+Google's rules: the consent screen shows every scope, expanded with "Show all services". The unverified app screen appears and stays in the video. Every write or delete in lagom is then shown in the Google account in a browser. The video covers all three OAuth clients: desktop, iOS and Android. Use a test account with harmless mail.
+
+1. Desktop sign-in: Add account > Gmail > Continue with Google. Show the address bar with `client_id`, the unverified app screen, and the consent screen with all scopes expanded.
+2. Gmail, each step followed by the same message in Gmail on the web:
+   - Read a message and mark it unread, then read.
+   - Search for a word.
+   - Done (archive): the message leaves the Gmail Inbox and stays in All Mail.
+   - Move to a label: the label shows in Gmail.
+   - Move to Trash, then empty Trash: the message is gone from the Gmail Trash.
+   - Write a new message with an attachment and send it: it shows in Gmail Sent with the attachment.
+   - Reply and forward: both show in Gmail Sent.
+   - Start a draft and close it: it shows in Gmail Drafts.
+3. Calendar, each step followed by Google Calendar on the web:
+   - Create an event with a place and a guest.
+   - Change its time.
+   - Delete it.
+4. Tasks, each step followed by Google Tasks on the web:
+   - Create a list, rename it.
+   - Create a task from an email, change its title and due date, mark it done, delete it.
+   - Delete the list.
+5. iOS and Android: sign-in with the unverified app screen and the consent screen, then Inbox, Calendar and To-do.
