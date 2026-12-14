@@ -112,8 +112,8 @@ pub fn init(cx: &mut App) {
                 MenuItem::separator(),
                 MenuItem::action("Show or Hide Sidebar", crate::main_window::ToggleSidebar),
                 MenuItem::action("Full or Compact Sidebar", crate::main_window::ToggleRail),
+                // macOS adds its own Enter/Exit Full Screen after this separator, at the end of a menu named View.
                 MenuItem::separator(),
-                MenuItem::action("Enter Full Screen", ToggleFullScreen),
             ],
         },
         Menu {
