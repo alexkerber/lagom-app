@@ -9,7 +9,8 @@
       - iOS: the mail list shows placeholders for about 2 minutes (screen recording, consent to first row) while the tab badge already counts unread mail and the header says "500 left · syncing". Show stored messages as they arrive. #337 shows rows as they arrive; not measured on a device.
       - iOS and Android Calendar show "Calendar not synced yet." right after sign-in, although sign-in should refresh the planner first (see the item above). #337 refreshes the planner during sign-in; not measured on a device.
       - Desktop: a second account that waits for its turn, or shows only in the unified Inbox, can show "Nothing left." before its first Inbox sync starts. Loading rows follow only the current account's sync.
-      - iOS and Android To-do show the lists Work and Private but not My Tasks, which desktop shows for the same account. Not verified why.
+      - [ ] On iOS and Android, verify on device that My Tasks appears alongside Work and Private during the first mail import with Google Tasks access granted.
+        #337 likely fixes this by refreshing Tasks while mail is still syncing.
 - [ ] Desktop Later count: Undo of a Later move after the snooze ran out counts the message again until the next store read.
 - [ ] Desktop unified Inbox, Done, Sent and Later: Move to a folder on another account's row switches the account. That replaces the list and clears Undo, also when the person cancels the palette, and leaves the list filtered to that account (`live.rs`, folder move). Read that account's folders without switching.
 - [ ] Done on snoozed mail that is already in Archive may keep the snooze: `move_on_server` returns early when the target is the current folder (`imap_sync.rs`). Not verified whether desktop clears the snooze elsewhere.
