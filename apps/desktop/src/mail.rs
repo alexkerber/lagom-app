@@ -219,7 +219,6 @@ pub enum View {
 #[derive(Default)]
 pub struct Snapshot {
     pub inbox: Vec<MessageSummary>,
-    pub inbox_total: u64,
     /// Unread mail on Later in every account read, by store id.
     pub later_unread: Vec<i64>,
     pub folders: Vec<lagom_core::store::Folder>,
@@ -236,7 +235,6 @@ pub struct Snapshot {
 /// `pins`: selected messages and a ⌘K hit stay in their list even past `limit`.
 pub fn load(store: &lagom_core::store::Store, account: &str, view: View, limit: u32, now: i64, pins: impl IntoIterator<Item = i64>, group: bool) -> lagom_core::Result<Snapshot> {
     let folders = store.folders(account, now)?;
-    let counts = store.counts(account, now)?;
     let inbox_id = folders.iter().find(|f| f.role == lagom_core::store::FolderRole::Inbox).map(|f| f.id);
     let view = match view {
         View::Role(role) => folders.iter().find(|f| f.role == role).map_or(View::Role(role), |f| View::Folder(f.id)),
@@ -277,7 +275,7 @@ pub fn load(store: &lagom_core::store::Store, account: &str, view: View, limit: 
         }
     }
     let next_due = store.next_snooze(account, now)?;
-    Ok(Snapshot { inbox, inbox_total: counts.inbox, later_unread: store.later_unread(account, now)?, folders, open, next_due, account_unread: Default::default(), more: false })
+    Ok(Snapshot { inbox, later_unread: store.later_unread(account, now)?, folders, open, next_due, account_unread: Default::default(), more: false })
 }
 
 /// System mailboxes and Later merge bounded pages; custom folders stay with the current account.
@@ -310,7 +308,6 @@ pub fn load_accounts(store: &lagom_core::store::Store, accounts: &[lagom_core::a
         let other = load(store, &account.id, other_view, limit.saturating_add(1), now, pins.iter().copied(), group)?;
         result.next_due = result.next_due.into_iter().chain(other.next_due).min();
         result.inbox.extend(other.inbox);
-        result.inbox_total += other.inbox_total;
         result.later_unread.extend(other.later_unread);
         if merge { result.open.extend(other.open); }
     }
@@ -610,7 +607,6 @@ mod tests {
         }
         for group in [false, true] {
             let snap = load_accounts(&store, &accounts, "personal", None, View::Inbox, 2, 100, vec![ids[0], ids[4]], group).unwrap();
-            assert_eq!(snap.inbox_total, 8);
             assert_eq!(snap.account_unread["personal"], [3, 3, 0]);
             assert_eq!(snap.account_unread["work"], [3, 3, 3]);
             assert_eq!(snap.inbox.len(), 4);
