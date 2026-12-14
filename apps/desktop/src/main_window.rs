@@ -433,8 +433,6 @@ pub struct MainWindow {
     pointer_out: bool,
     /// The buttons' capsule and the header's step aside, 0 to 1, eased (`Fade`).
     lights_fade: Fade,
-    /// The list count and when it last changed: it rolls in only then, not when it first shows or the list reappears.
-    left_change: (Option<usize>, Option<std::time::Instant>),
     // The list column's width for this render's window size.
     list_w: f32,
     sidebar_w: f32,
@@ -593,7 +591,6 @@ impl MainWindow {
             lights_active: true,
             pointer_out: false,
             lights_fade: Fade::default(),
-            left_change: (None, None),
             list_w,
             sidebar_w,
             glass: glass::Glass::new(window),
@@ -2141,9 +2138,10 @@ impl MainWindow {
         let row = |id: ElementId, active: bool| {
             polish::mailbox_style(div().id(id), t, active).flex().flex_shrink_0().items_center().gap(px(8.)).h(px(SIDEBAR_ROW)).px(px(10.)).rounded(px(radius::CONTROL))
         };
-        // The 28 px button's glyph ends where the row counts and chevrons end.
-        // Folder controls stop their click, so the rail's popover stays open around them.
-        let add = icon_button(t, "add-folder", "icons/new-folder.svg", "New folder").mr(px(-6.))
+        // A plain plus in a 20 px button: the heading is small text, so a folder glyph at full size outweighed it.
+        // The glyph ends where the row counts and chevrons end. Folder controls stop their click, so the rail's
+        // popover stays open around them.
+        let add = icon_button(t, "add-folder", "icons/plus.svg", "New folder").size(px(20.)).mr(px(-2.))
             .on_click(cx.listener(|this, _, window, cx| { cx.stop_propagation(); this.new_folder(window, cx) }));
         #[cfg(test)]
         let add = add.debug_selector(|| "add-folder".into());
@@ -2473,19 +2471,12 @@ impl MainWindow {
                 control
             }));
 
-        // Title and subtitle as in a macOS toolbar: the count, and a quiet sync status.
-        let left = self.inbox.shown_count();
+        // Title and subtitle as in a macOS toolbar: a quiet sync status. No count: beside "synced" it read as mail left to sync.
         let subtitle = if self.confirm_empty_trash && self.inbox.open_kind() == Some(Kind::Trash) {
             "Delete all permanently?".to_string()
-        } else if loading {
-            // "0 left" would be a guess until the read lands.
-            self.sync_state().map_or_else(|| "Loading…".into(), String::from)
         } else {
-            let count = list_count(left, self.inbox.open.is_none(), self.inbox.group);
-            match self.sync_state() {
-                Some(sync) => format!("{count} · {sync}"),
-                None => count,
-            }
+            let fallback = if loading { "Loading…" } else { "" };
+            self.sync_state().map_or_else(|| fallback.into(), String::from)
         };
         div()
             .debug_selector(|| "list-pane".into())
@@ -2501,8 +2492,7 @@ impl MainWindow {
                 let header = page_header(self.header_lead, page_title(self.list_title()).one_line(), Some(div().id("sync-status").flex().items_center().gap(px(6.))
                         // The sync button spins while a sync runs; the cloud shows only when one fails.
                         .when(self.sync_icon() == "icons/cloud-failed.svg", |d| d.child(icon(self.sync_icon(), t.ink2, 16.)))
-                        .child(if self.left_change.1.is_some_and(|at| at.elapsed() < MOTION) { roll(mono(subtitle, t.ink2).one_line(), format!("left-{left}")) }
-                            else { mono(subtitle, t.ink2).one_line().into_any_element() })
+                        .child(mono(subtitle, t.ink2).one_line())
                         // A failed sync says why on hover and tries again on click.
                         .when_some(self.sync_error(), |d, error| {
                             let theme = *t;
@@ -2733,16 +2723,6 @@ fn reading_fade(bg: Rgba) -> impl IntoElement + Styled {
 /// The bar above a message: buttons on a macOS toolbar's height.
 fn toolbar() -> Div {
     div().flex().items_center().gap(px(8.)).h(px(HEADER_H)).flex_shrink_0()
-}
-
-/// The list subtitle count: what is left to handle in Inbox, a plain count of the rows elsewhere.
-fn list_count(left: usize, inbox: bool, grouped: bool) -> String {
-    let noun = if grouped { "conversation" } else { "message" };
-    match (inbox, left) {
-        (true, _) => format!("{left} left"),
-        (false, 1) => format!("1 {noun}"),
-        _ => format!("{left} {noun}s"),
-    }
 }
 
 /// A borderless glyph button with a tooltip, as in a macOS toolbar.
@@ -3036,8 +3016,6 @@ impl Render for MainWindow {
         self.forget_hidden_images(cx);
         crate::rich::release(window, cx);
         let welcome = self.welcome();
-        let left = self.inbox.shown_count();
-        if self.left_change.0 != Some(left) { self.left_change = (Some(left), self.left_change.0.map(|_| std::time::Instant::now())); }
         self.sidebar_shown_w = if welcome { 0. } else { drawn };
         // The page header shares the window controls' row in every sidebar state.
         // Beside the full sidebar or with none, it starts after the controls (`header_lead`).
@@ -3495,8 +3473,6 @@ struct Inbox {
     by_store: HashMap<i64, usize>,
     /// The inbox.
     items: Vec<usize>,
-    /// Inbox messages in the store past the loaded page.
-    extra: usize,
     folders: Vec<Folder>,
     /// The list on screen: the inbox (`None`) or a folder.
     open: Option<usize>,
@@ -3529,7 +3505,7 @@ struct Inbox {
 
 impl Inbox {
     fn new(len: usize, later: usize) -> Self {
-        Self { mail: mail::demo(), by_store: HashMap::new(), items: (0..len).collect(), extra: 0, folders: Vec::new(), open: None, selected: 0, chosen: None, anchor: None, unread_only: false, account_filter: None, account_unread: HashMap::new(), date_headers: Vec::new(), keep_unread: HashSet::new(), later, trash: Vec::new(), history: Vec::new(), batches: Vec::new(), group: false, rows: Vec::new(), members: HashMap::new(), landed: None, first_sync: false }
+        Self { mail: mail::demo(), by_store: HashMap::new(), items: (0..len).collect(), folders: Vec::new(), open: None, selected: 0, chosen: None, anchor: None, unread_only: false, account_filter: None, account_unread: HashMap::new(), date_headers: Vec::new(), keep_unread: HashSet::new(), later, trash: Vec::new(), history: Vec::new(), batches: Vec::new(), group: false, rows: Vec::new(), members: HashMap::new(), landed: None, first_sync: false }
     }
 
     /// The sample inbox and folders, with their unread counts.
@@ -3628,20 +3604,6 @@ impl Inbox {
         match self.open {
             Some(f) => &mut self.folders[f].items,
             None => &mut self.items,
-        }
-    }
-
-    /// The Inbox count in the sidebar: what is loaded plus what is not.
-    fn count(&self) -> usize {
-        self.items.len() + self.extra
-    }
-
-    /// The count for the list on screen.
-    fn shown_count(&self) -> usize {
-        if self.group || self.unread_only || self.account_filter.is_some() { return self.rows.len(); }
-        match self.open {
-            None => self.count(),
-            Some(_) => self.list().len(),
         }
     }
 
@@ -3929,7 +3891,6 @@ impl Inbox {
         self.account_unread = snap.account_unread;
         let keep = self.current().and_then(|id| self.mail[id].store);
         self.items = snap.inbox.iter().map(|m| self.intern(m, seen, now)).collect();
-        self.extra = (snap.inbox_total as usize).saturating_sub(self.items.len());
         // Like the unread counts above: a message read here may not be read in the store yet.
         self.later = snap.later_unread.iter().filter(|id| !seen.contains(id)).count();
         folders::merge(&mut self.folders, &snap.folders);
@@ -3950,18 +3911,6 @@ impl Inbox {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn list_subtitle_counts_what_is_left_only_in_inbox() {
-        assert_eq!(list_count(3, true, false), "3 left");
-        assert_eq!(list_count(1, true, true), "1 left");
-        assert_eq!(list_count(3, false, false), "3 messages");
-        assert_eq!(list_count(1, false, false), "1 message");
-        assert_eq!(list_count(0, false, false), "0 messages");
-        // Grouped rows are conversations, so a thread of three is not "1 message".
-        assert_eq!(list_count(1, false, true), "1 conversation");
-        assert_eq!(list_count(4, false, true), "4 conversations");
-    }
 
     #[test]
     fn conversation_actions_and_undo_stay_in_the_folder() {
@@ -4387,20 +4336,19 @@ mod tests {
     fn store_reads_keep_ids_and_selection() {
         use lagom_core::store::{Folder as F, FolderRole, MessageSummary};
         let summary = |id: i64, subject: &str| MessageSummary { id, folder: 1, subject: subject.into(), seen: false, ..Default::default() };
-        let snap = |rows: Vec<MessageSummary>, total| mail::Snapshot {
+        let snap = |rows: Vec<MessageSummary>| mail::Snapshot {
             inbox: rows,
-            inbox_total: total,
             folders: vec![F { id: 1, account: "a".into(), name: "INBOX".into(), delimiter: None, role: FolderRole::Inbox, uidvalidity: None, uidnext: None, last_uid: 0, highest_modseq: None, unread: 0 }],
             ..Default::default()
         };
         let now = chrono::Local::now();
         let mut inbox = Inbox::live();
-        inbox.apply(snap(vec![summary(10, "a"), summary(11, "b"), summary(12, "c")], 5), &HashSet::new(), now);
-        assert_eq!((inbox.count(), inbox.items.len()), (5, 3));
+        inbox.apply(snap(vec![summary(10, "a"), summary(11, "b"), summary(12, "c")]), &HashSet::new(), now);
+        assert_eq!(inbox.items.len(), 3);
         inbox.select(1);
         inbox.mail[1].body = vec!["loaded".into()];
         // New mail on top, 11 marked read here: same id for 11, body kept, still selected.
-        inbox.apply(snap(vec![summary(13, "d"), summary(10, "a"), summary(11, "b")], 6), &[11].into(), now);
+        inbox.apply(snap(vec![summary(13, "d"), summary(10, "a"), summary(11, "b")]), &[11].into(), now);
         assert_eq!(inbox.items, [3, 0, 1]);
         assert_eq!((inbox.current(), inbox.mail[1].unread, inbox.mail[1].body.len()), (Some(1), false, 1));
     }
@@ -4670,8 +4618,8 @@ mod dispatch {
         let count = cx.debug_bounds("Inbox-count").unwrap().right();
         let parent = view.read_with(cx, |v, _| (0..v.inbox.folders.len()).find(|&f| folders::has_children(&v.inbox.folders, f) && v.inbox.folders[f].listed())).unwrap();
         assert_eq!(cx.debug_bounds(format!("folder-{parent}-chevron").leak()).unwrap().right() - px(4.), count);
-        // Glyph ends: the add button keeps 6 px around its 16 px glyph; the chevron box overhangs by 4.
-        assert_eq!(cx.debug_bounds("add-folder").unwrap().right() - px(6.), count);
+        // Glyph ends: the 20 px add button keeps 2 px around its 16 px glyph; the chevron box overhangs by 4.
+        assert_eq!(cx.debug_bounds("add-folder").unwrap().right() - px(2.), count);
         assert_eq!(cx.debug_bounds("disclosure-Sent").unwrap().right() - px(4.), count);
     }
 
@@ -5736,7 +5684,6 @@ mod dispatch {
         let summary = |id: i64| MessageSummary { id, folder: 1, subject: format!("m{id}"), seen: false, ..Default::default() };
         let snap = |ids: &[i64]| mail::Snapshot {
             inbox: ids.iter().map(|&id| summary(id)).collect(),
-            inbox_total: ids.len() as u64,
             folders: vec![F { id: 1, account: "a".into(), name: "INBOX".into(), delimiter: None, role: FolderRole::Inbox, uidvalidity: None, uidnext: None, last_uid: 0, highest_modseq: None, unread: 0 }],
             ..Default::default()
         };

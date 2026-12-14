@@ -6917,7 +6917,6 @@ mod tests {
                 ..Default::default()
             }, body_text: "Fixture".into(), body_html: None }).unwrap();
             v.reload(cx);
-            assert_eq!(v.inbox.count(), 2);
             assert_eq!(v.inbox.list().len(), 2);
             let row = v.inbox.list().iter().position(|&id| v.inbox.mail[id].store == Some(message)).unwrap();
             v.inbox.select(row);
