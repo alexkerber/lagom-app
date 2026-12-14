@@ -225,6 +225,15 @@ pub enum OsAction {
 
     /// The 'redo' action
     Redo,
+
+    /// The window 'minimize' action (macOS `performMiniaturize:`)
+    Minimize,
+
+    /// The window 'zoom' action (macOS `performZoom:`)
+    Zoom,
+
+    /// The 'bring all to front' action (macOS `arrangeInFront:`)
+    BringAllToFront,
 }
 
 pub(crate) fn init_app_menus(platform: &dyn Platform, cx: &App) {

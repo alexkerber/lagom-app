@@ -331,6 +331,31 @@ mod icon_tests {
     use super::*;
 
     #[gpui::test]
+    fn popout_scrolls_independently_through_the_fade(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "fade", window, cx));
+        view.update_in(cx, |v, window, cx| v.open_popout(window, cx));
+        let (popout, main, bg) = view.read_with(cx, |v, _| (v.popouts[0].1, v.web.scroll.clone(), v.theme.raised));
+        let scroll = popout.read_with(cx, |v, _| v.web.scroll.clone()).unwrap();
+        let mut popup = gpui::VisualTestContext::from_window(popout.into(), cx);
+        popup.simulate_resize(gpui::size(px(420.), px(500.)));
+        popup.run_until_parked();
+        let before = main.offset();
+        assert!(fade_quad(popup.debug_bounds("message-card").unwrap(), scroll.bounds(), bg).is_none());
+        let reply = popup.debug_bounds("Reply").unwrap();
+        let position = scroll.bounds().origin + gpui::point(px(100.), px(6.));
+        let wheel = ScrollWheelEvent { position, delta: ScrollDelta::Pixels(gpui::point(px(0.), px(-140.))), ..Default::default() };
+        popup.simulate_event(wheel.clone());
+        popup.run_until_parked();
+        let edge = fade_quad(popup.debug_bounds("message-card").unwrap(), scroll.bounds(), bg).unwrap().bounds;
+        assert!(edge.top() >= reply.bottom() && edge.contains(&position));
+        let offset = scroll.offset();
+        popup.simulate_event(wheel);
+        popup.run_until_parked();
+        assert!(scroll.offset().y < offset.y);
+        assert_eq!(main.offset(), before);
+    }
+
+    #[gpui::test]
     fn icon_toolbar_keeps_every_action_inside_a_narrow_message_window(cx: &mut gpui::TestAppContext) {
         let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "inbox", window, cx));
         view.update_in(cx, |v, window, cx| v.open_popout(window, cx));

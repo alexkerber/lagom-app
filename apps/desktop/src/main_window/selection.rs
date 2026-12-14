@@ -85,6 +85,9 @@ impl Inbox {
             || f.store.is_some_and(|s| self.mail[id].folder == mail::Place::Folder(s))).map(|f| f.kind) {
             self.adjust_account_unread(id, Some(kind), unread);
         }
+        if self.on_later(id) {
+            self.later = if unread { self.later + 1 } else { self.later.saturating_sub(1) };
+        }
         for folder in &mut self.folders {
             if folder.items.contains(&id) || folder.store.is_some_and(|store| self.mail[id].folder == mail::Place::Folder(store)) {
                 folder.unread = if unread { folder.unread + 1 } else { folder.unread.saturating_sub(1) };
@@ -173,7 +176,7 @@ impl MainWindow {
         let summary = summary.debug_selector(move || format!("{} messages selected", members.len()));
         div().flex_1().min_w(px(0.)).h_full().flex().flex_col()
             // The reading toolbar's slots: Reply stays as an empty slot, so Later and More do not move.
-            .child(toolbar().flex_wrap().h_auto().min_h(px(HEADER_H)).py(px(8.)).pl(px(TOOLBAR_LEAD)).pr(px(PAGE_GUTTER))
+            .child(toolbar().flex_wrap().h_auto().min_h(px(HEADER_H)).pb(px(16.)).pl(px(TOOLBAR_LEAD)).pr(px(PAGE_GUTTER))
                 .child(polish::shortcut_button(t, "Reply", None, self.hints.visible).invisible())
                 .when(!trash, |d| d
                     .child(polish::shortcut_button(t, "Later", None, self.hints.visible).on_click(cx.listener(|this, _, _, cx| this.act(Move::Later, cx)))))

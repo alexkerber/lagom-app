@@ -11,7 +11,7 @@ use crate::{
 use block::ConcreteBlock;
 use cocoa::{
     appkit::{
-        NSAppKitVersionNumber, NSAppKitVersionNumber12_0, NSApplication, NSBackingStoreBuffered,
+        NSApplication, NSBackingStoreBuffered,
         NSColor, NSEvent, NSEventModifierFlags, NSFilenamesPboardType, NSPasteboard, NSScreen,
         NSView, NSViewHeightSizable, NSViewWidthSizable, NSVisualEffectMaterial,
         NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowButton,
@@ -89,17 +89,6 @@ pub enum UserTabbingPreference {
     Never,
     Always,
     InFullScreen,
-}
-
-#[link(name = "CoreGraphics", kind = "framework")]
-unsafe extern "C" {
-    // Widely used private APIs; Apple uses them for their Terminal.app.
-    fn CGSMainConnectionID() -> id;
-    fn CGSSetWindowBackgroundBlurRadius(
-        connection_id: id,
-        window_id: NSInteger,
-        radius: i64,
-    ) -> i32;
 }
 
 #[ctor]
@@ -419,6 +408,7 @@ struct MacWindowState {
     select_previous_tab_callback: Option<Box<dyn FnMut()>>,
     toggle_tab_bar_callback: Option<Box<dyn FnMut()>>,
     activated_least_once: bool,
+    traffic_lights_hidden: bool,
 }
 
 impl MacWindowState {
@@ -469,6 +459,12 @@ impl MacWindowState {
                 zoom_button_frame.origin = CGPoint::new(origin.x.into(), origin.y.into());
                 let _: () = msg_send![zoom_button, setFrame: zoom_button_frame];
                 origin.x += button_spacing;
+
+                // A key or size change shows the title bar again; keep hidden buttons hidden.
+                if self.traffic_lights_hidden {
+                    let bar: id = msg_send![close_button, superview];
+                    let _: () = msg_send![bar, setAlphaValue: 0.0f64];
+                }
             }
         }
     }
@@ -725,6 +721,7 @@ impl MacWindow {
                 select_previous_tab_callback: None,
                 toggle_tab_bar_callback: None,
                 activated_least_once: false,
+                traffic_lights_hidden: false,
             })));
 
             (*native_window).set_ivar(
@@ -779,6 +776,17 @@ impl MacWindow {
                 WindowKind::Normal | WindowKind::Floating => {
                     native_window.setLevel_(NSNormalWindowLevel);
                     native_window.setAcceptsMouseMovedEvents_(YES);
+                    // Without a tracking area a normal window gets no mouseExited:, so a pointer that
+                    // leaves across the title bar leaves hover-driven UI (lagom's window buttons) shown.
+                    let tracking_area: id = msg_send![class!(NSTrackingArea), alloc];
+                    let _: () = msg_send![
+                        tracking_area,
+                        initWithRect: NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.))
+                        options: NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                        owner: native_view
+                        userInfo: nil
+                    ];
+                    let _: () = msg_send![native_view, addTrackingArea: tracking_area.autorelease()];
 
                     if let Some(tabbing_identifier) = tabbing_identifier {
                         let tabbing_id = NSString::alloc(nil).init_str(tabbing_identifier.as_str());
@@ -1270,42 +1278,27 @@ impl PlatformWindow for MacWindow {
             };
             this.native_window.setBackgroundColor_(background_color);
 
-            if NSAppKitVersionNumber < NSAppKitVersionNumber12_0 {
-                // Whether `-[NSVisualEffectView respondsToSelector:@selector(_updateProxyLayer)]`.
-                // On macOS Catalina/Big Sur `NSVisualEffectView` doesn’t own concrete sublayers
-                // but uses a `CAProxyLayer`. Use the legacy WindowServer API.
-                let blur_radius = if background_appearance == WindowBackgroundAppearance::Blurred {
-                    80
-                } else {
-                    0
-                };
-
-                let window_number = this.native_window.windowNumber();
-                CGSSetWindowBackgroundBlurRadius(CGSMainConnectionID(), window_number, blur_radius);
-            } else {
-                // On newer macOS `NSVisualEffectView` manages the effect layer directly. Using it
-                // could have a better performance (it downsamples the backdrop) and more control
-                // over the effect layer.
-                if background_appearance != WindowBackgroundAppearance::Blurred {
-                    if let Some(blur_view) = this.blurred_view {
-                        NSView::removeFromSuperview(blur_view);
-                        this.blurred_view = None;
-                    }
-                } else if this.blurred_view.is_none() {
-                    let content_view = this.native_window.contentView();
-                    let frame = NSView::bounds(content_view);
-                    let mut blur_view: id = msg_send![BLURRED_VIEW_CLASS, alloc];
-                    blur_view = NSView::initWithFrame_(blur_view, frame);
-                    blur_view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable);
-
-                    let _: () = msg_send![
-                        content_view,
-                        addSubview: blur_view
-                        positioned: NSWindowOrderingMode::NSWindowBelow
-                        relativeTo: nil
-                    ];
-                    this.blurred_view = Some(blur_view.autorelease());
+            // lagom: the legacy WindowServer blur for macOS 11 and older used private CGS calls, which the
+            // App Store rejects. lagom needs macOS 13, where `NSVisualEffectView` manages the effect layer.
+            if background_appearance != WindowBackgroundAppearance::Blurred {
+                if let Some(blur_view) = this.blurred_view {
+                    NSView::removeFromSuperview(blur_view);
+                    this.blurred_view = None;
                 }
+            } else if this.blurred_view.is_none() {
+                let content_view = this.native_window.contentView();
+                let frame = NSView::bounds(content_view);
+                let mut blur_view: id = msg_send![BLURRED_VIEW_CLASS, alloc];
+                blur_view = NSView::initWithFrame_(blur_view, frame);
+                blur_view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable);
+
+                let _: () = msg_send![
+                    content_view,
+                    addSubview: blur_view
+                    positioned: NSWindowOrderingMode::NSWindowBelow
+                    relativeTo: nil
+                ];
+                this.blurred_view = Some(blur_view.autorelease());
             }
         }
     }
@@ -1319,6 +1312,26 @@ impl PlatformWindow for MacWindow {
         // Changing the document edited state resets the traffic light position,
         // so we have to move it again.
         self.0.lock().move_traffic_light();
+    }
+
+    fn set_traffic_lights_visible(&self, visible: bool) {
+        let mut this = self.0.lock();
+        // Full screen keeps them: macOS shows that title bar only on hover anyway.
+        let visible = visible || this.is_fullscreen();
+        if this.traffic_lights_hidden != visible {
+            return;
+        }
+        this.move_traffic_light();
+        this.traffic_lights_hidden = !visible;
+        unsafe {
+            // Fade the buttons' title-bar view, not the buttons: changing a button lays the title bar
+            // out again, which puts the buttons back at the system position. The transparent title
+            // bar shows nothing else. Alpha, not hidden: the buttons stay clickable and reachable by VoiceOver.
+            let close: id = msg_send![this.native_window, standardWindowButton: NSWindowButton::NSWindowCloseButton];
+            let bar: id = msg_send![close, superview];
+            let animator: id = msg_send![bar, animator];
+            let _: () = msg_send![animator, setAlphaValue: if visible { 1.0f64 } else { 0.0f64 }];
+        }
     }
 
     fn show_character_palette(&self) {

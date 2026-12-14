@@ -90,6 +90,24 @@ final class PlannerModel {
         await reload()
     }
 
+    /// Pull to refresh on Calendar and To-do: syncs Google accounts before reloading the store.
+    func refresh() async {
+        if let core, !Storage.demo, device == nil {
+            do {
+                for account in try await core.accounts() where account.kind == "Google account" {
+                    guard !Task.isCancelled else { return }
+                    do { try await core.syncGoogle(accountId: account.id) }
+                    catch {
+                        let reason = "Google Calendar and Tasks for \(account.email): \(error.localizedDescription)"
+                        reportedSyncErrors.insert(reason)
+                        self.error = reason
+                    }
+                }
+            } catch { self.error = error.localizedDescription }
+        }
+        await reload()
+    }
+
     func reload() async {
         await reloadMail()
         await reloadTodos()

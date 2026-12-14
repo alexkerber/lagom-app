@@ -53,7 +53,11 @@ pub(super) struct Today {
     /// The newest unread Inbox mail, for Today's Mail section.
     pub(super) mail: Vec<Mail>,
     completed: HashSet<i64>,
-    menu: Option<TaskMenu>,
+    pub(super) menu: Option<TaskMenu>,
+    /// The bounds of the button that opened the menu; the menu opens under it. None: from the keyboard, at the page's top right.
+    menu_at: Option<gpui::Bounds<Pixels>>,
+    /// Each menu button's bounds this frame, so a click anchors to the button and not the click point.
+    menu_buttons: Rc<std::cell::RefCell<HashMap<TaskMenu, gpui::Bounds<Pixels>>>>,
     menu_focus: Option<FocusHandle>,
     menu_index: usize,
     focused: bool,
@@ -88,8 +92,8 @@ impl Today {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum TaskMenu { List(i64), Task(i64), Move(i64), DeleteList(i64) }
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum TaskMenu { List(i64), Task(i64), Move(i64), DeleteList(i64) }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Edit { Add(i64), Rename(i64), AddList, RenameList(i64) }
@@ -307,7 +311,7 @@ impl MainWindow {
             .on_action(cx.listener(|this, _: &Earlier, _, cx| this.reorder_task(false, cx)))
             .on_action(cx.listener(|this, _: &Later, _, cx| this.reorder_task(true, cx)))
             .on_action(cx.listener(|this, _: &OpenTaskMenu, window, cx| {
-                if let Some(id) = this.today.selected { this.open_task_menu(TaskMenu::Task(id), window, cx); }
+                if let Some(id) = this.today.selected { this.today.menu_at = None; this.open_task_menu(TaskMenu::Task(id), window, cx); }
             }))
             .on_action(cx.listener(|this, _: &Rename, window, cx| {
                 if let Some(id) = this.today.selected { this.edit_task(Edit::Rename(id), window, cx); }
@@ -417,8 +421,9 @@ impl MainWindow {
 
     /// The page's create action at the right end of Today's and To-do's header; the inline rows stay a second way in.
     /// None with no list to add to. Neutral on Today, where Open Inbox is the page's one accent.
-    pub(super) fn new_task_button(&self, accent: bool, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        self.today.default.is_some().then(|| button(&self.theme, "New task", accent.then_some(self.theme.accent))
+    pub(super) fn new_task_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        // Filled on To-do only: Today's one filled button is Open Inbox.
+        self.today.default.is_some().then(|| button(&self.theme, "New task", matches!(self.page, Page::Todo).then_some(self.theme.accent))
             .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx))))
     }
 
@@ -455,30 +460,34 @@ impl MainWindow {
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                 if e.click_count == 2 { this.edit_task(Edit::Rename(id), window, cx); }
             }))
-            .child(pressable(div().id("complete-task"), &t, false).debug_selector(move || format!("complete-task-{id}"))
-                .size(px(18.)).flex_shrink_0().flex().items_center().justify_center().border_1().border_color(t.ink2).rounded_full()
-                .when(done, |d| d.child(icon("icons/done.svg", t.ink2, 16.)))
-                .tooltip(move |_, cx| cx.new(|_| Tip(t, "Complete task · Space".into())).into())
-                .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.complete_task(id, cx); })))
             // A block, not a flex column: a column sizes one-line text to its shortest word (see home_view).
+            // The check sits on the title's line, so a two-line row keeps it beside the title (as Reminders does).
             .child(div().flex_1().min_w(px(0.))
-                .child(div().debug_selector(move || format!("task-title-{id}")).min_w(px(0.)).map(|d| match self.task_input(Edit::Rename(id)) {
-                    Some(input) => d.child(input), None => d.one_line().when(done, |d| d.text_color(t.ink2).line_through()).child(task.title.clone()),
-                }))
+                .child(div().flex().items_center().gap(px(10.)).h(px(CHECK + 2.))
+                    .child(pressable(div().id("complete-task"), &t, false).debug_selector(move || format!("complete-task-{id}"))
+                        .size(px(CHECK)).flex_shrink_0().flex().items_center().justify_center().border_1().border_color(t.ink2).rounded_full()
+                        .when(done, |d| d.child(icon("icons/done.svg", t.ink2, 16.)))
+                        .tooltip(move |_, cx| cx.new(|_| Tip(t, "Complete task · Space".into())).into())
+                        .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.complete_task(id, cx); })))
+                    .child(div().flex_1().debug_selector(move || format!("task-title-{id}")).min_w(px(0.)).map(|d| match self.task_input(Edit::Rename(id)) {
+                        Some(input) => d.child(input), None => d.one_line().when(done, |d| d.text_color(t.ink2).line_through()).child(task.title.clone()),
+                    }))
+                    // The date and menu sit on the title line too, so all of it shares one axis.
+                    // The line keeps the date chip's height; the taller menu overflows it instead of pushing the subject down.
+                    .when(task.mail_message_id.is_some() && subject_missing, |d| d.child(icon_button(&t, "task-mail", "icons/mail.svg", "Open mail")
+                        .debug_selector(move || format!("task-mail-{id}"))
+                        .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.open_task_mail(id, cx); }))))
+                    .when_some(task.due.as_deref().and_then(|due| due_label(due, &self.today.day, *DATE_LOCALE)),
+                        |d, (label, overdue)| d.child(due_chip(label, overdue, &t)))
+                    .when(matches!(self.page, Page::Home | Page::Todo), |d| d.child(self.menu_button(TaskMenu::Task(id), icon_button(&t, "task-menu", "icons/more.svg", crate::shortcuts::tip("Task actions", "alt-enter"))
+                        .debug_selector(move || format!("task-menu-{id}")).opacity(if selected { 1. } else { 0.2 }).group_hover("task-row", |s| s.opacity(1.))
+                        .on_click(cx.listener(move |this, _, window, cx| { cx.stop_propagation(); this.open_task_menu_from_button(TaskMenu::Task(id), window, cx); }))))))
                 .when_some(subject, |d, subject| d.child(div().id("task-mail").debug_selector(move || format!("task-mail-{id}"))
-                    .mt(px(2.)).w_full().flex().items_center().gap(px(4.)).cursor_pointer().hover(|s| s.opacity(0.7))
+                    .mt(px(2.)).ml(px(CHECK + 10.)).flex().items_center().gap(px(4.)).cursor_pointer().hover(|s| s.opacity(0.7))
                     .text_size(px(size::SMALL)).text_color(t.ink2)
                     .child(icon("icons/mail.svg", t.ink2, 12.)).child(div().flex_1().min_w(px(0.)).one_line().child(subject.clone()))
                     .tooltip(move |_, cx| cx.new(|_| Tip(t, format!("Open mail: {subject}").into())).into())
-                    .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.open_task_mail(id, cx); })))))
-            .when(task.mail_message_id.is_some() && subject_missing, |d| d.child(icon_button(&t, "task-mail", "icons/mail.svg", "Open mail")
-                .debug_selector(move || format!("task-mail-{id}"))
-                .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.open_task_mail(id, cx); }))))
-            .when_some(task.due.as_deref().and_then(|due| due_label(due, &self.today.day, *DATE_LOCALE)),
-                |d, (label, overdue)| d.child(due_chip(label, overdue, &t)))
-            .when(matches!(self.page, Page::Todo), |d| d.child(icon_button(&t, "task-menu", "icons/more.svg", crate::shortcuts::tip("Task actions", "alt-enter"))
-                .debug_selector(move || format!("task-menu-{id}")).opacity(if selected { 1. } else { 0.2 }).group_hover("task-row", |s| s.opacity(1.))
-                .on_click(cx.listener(move |this, _, window, cx| { cx.stop_propagation(); this.open_task_menu(TaskMenu::Task(id), window, cx); }))));
+                    .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.open_task_mail(id, cx); })))));
         if leaving {
             row.with_animation(("task-complete", id as usize), Animation::new(MOTION), move |row, delta| row.opacity(1. - ease_out_quint()(delta)).h(px(height * (1. - spring(delta)).max(0.))).overflow_hidden()).into_any_element()
         } else {
@@ -498,16 +507,36 @@ impl MainWindow {
             let due = t.due.as_deref().filter(|due| due.get(..10).unwrap_or(due) <= self.today.day.as_str());
             (due.is_none(), due, t.position, t.id)
         });
+        // The title field opens right under the heading, where the header's New task points; the row waits at the end.
+        let adding = self.today.default.is_some_and(|list| self.task_input(Edit::Add(list)).is_some());
         div().debug_selector(|| "home-tasks".into()).min_w(px(0.)).flex().flex_col().gap(px(4.))
             .child(home::heading(&t, "To-do").mb(px(8.)))
+            .when(adding, |d| d.child(self.add_task_row(self.today.default, true, cx)))
             .when(tasks.is_empty() && self.today.leaving.is_empty(), |d| d.child(div().text_color(t.ink2).py(px(4.)).child("Nothing to do today")))
             .children(tasks.into_iter().map(|task| self.task_row(task, self.today.leaving.iter().any(|t| t.id == task.id), cx)))
-            .child(self.add_task_row(self.today.default, true, cx))
+            .when(!adding, |d| d.child(self.add_task_row(self.today.default, true, cx)))
             .children(self.task_input(Edit::AddList).map(|input| div().child(input)))
     }
 
+    /// Wraps a menu button so its bounds are known when it is clicked.
+    fn menu_button(&self, menu: TaskMenu, button: impl IntoElement) -> Div {
+        let buttons = self.today.menu_buttons.clone();
+        div().flex_shrink_0().on_children_prepainted(move |children, _, _| {
+            if let Some(b) = children.first() { buttons.borrow_mut().insert(menu, *b); }
+        }).child(button)
+    }
+
+    pub(super) fn demo_task_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_task_menu_from_button(TaskMenu::Task(2), window, cx);
+    }
+
+    fn open_task_menu_from_button(&mut self, menu: TaskMenu, window: &mut Window, cx: &mut Context<Self>) {
+        self.today.menu_at = self.today.menu_buttons.borrow().get(&menu).copied();
+        self.open_task_menu(menu, window, cx);
+    }
+
     fn open_task_menu(&mut self, menu: TaskMenu, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.page, Page::Todo) { return; }
+        if !matches!(self.page, Page::Home | Page::Todo) { return; }
         let focus = self.today.menu_focus.get_or_insert_with(|| cx.focus_handle());
         window.focus(focus);
         self.today.menu = Some(menu);
@@ -561,10 +590,10 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn task_menu(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    pub(super) fn task_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.today.menu?;
         let t = self.theme;
-        Some(div().id("task-actions").debug_selector(|| "task-actions".into()).absolute().top(px(58.)).right(px(24.)).w(px(240.))
+        let view = div().id("task-actions").debug_selector(|| "task-actions".into()).w(px(240.))
             .occlude().p(px(6.)).rounded(px(radius::CONTROL)).border_1().border_color(t.line).bg(t.raised)
             .flex().flex_col().gap(px(4.)).key_context("TaskMenu").track_focus(self.today.menu_focus.as_ref()?)
             .on_mouse_down_out(cx.listener(|this, _, window, cx| { this.today.menu = None; window.focus(&this.focus); cx.notify(); }))
@@ -587,7 +616,13 @@ impl MainWindow {
                     .child(icon(item.icon, if item.danger { t.danger } else { t.ink2 }, 16.)).child(item.label)
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| { if *hovered { this.today.menu_index = ix; cx.notify(); } }))
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_task_menu(ix, window, cx)))
-            })))
+            }));
+        // Under the button that opened it, its right edge on the button's; kept inside the window.
+        Some(match self.today.menu_at {
+            Some(at) => gpui::deferred(gpui::anchored().anchor(gpui::Corner::TopRight).position(gpui::point(at.right(), at.bottom() + px(4.)))
+                .snap_to_window_with_margin(px(8.)).child(view)).priority(1).into_any_element(),
+            None => view.absolute().top(px(58.)).right(px(24.)).into_any_element(),
+        })
     }
 
     pub(super) fn tasks_view(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -600,6 +635,7 @@ impl MainWindow {
             }));
         }
         self.today.bounds.borrow_mut().clear();
+        self.today.menu_buttons.borrow_mut().clear();
         if matches!(self.page, Page::Home) { return self.home_view(window, cx); }
         let t = self.theme;
         // shortcut: Todo lays out every visible task, virtualize when large lists need bounded layout.
@@ -629,9 +665,9 @@ impl MainWindow {
                             .when(open > 0, |d| d.child(div().debug_selector(move || format!("list-count-{id}"))
                                 .font_family(font::MONO).text_size(px(size::SMALL)).text_color(t.ink2).child(open.to_string()))),
                     }))
-                    .child(icon_button(&t, "list-menu", "icons/more.svg", "List actions")
+                    .child(self.menu_button(TaskMenu::List(id), icon_button(&t, "list-menu", "icons/more.svg", "List actions")
                         .debug_selector(move || format!("list-menu-{id}"))
-                        .on_click(cx.listener(move |this, _, window, cx| { this.open_task_menu(TaskMenu::List(id), window, cx); }))));
+                        .on_click(cx.listener(move |this, _, window, cx| this.open_task_menu_from_button(TaskMenu::List(id), window, cx))))));
             let mut rows: Vec<_> = self.today.tasks.iter().filter(|task| task.list == id && task.done_at.is_none())
                 .chain(self.today.leaving.iter().filter(|task| task.list == id)).collect();
             rows.sort_by_key(|task| (task.position, task.id));
@@ -668,7 +704,7 @@ impl MainWindow {
                 .on_click(cx.listener(|this, _, window, cx| this.edit_task(Edit::AddList, window, cx))).into_any_element(),
         });
         div().relative().flex_1().min_w(px(0.)).flex().flex_col().gap(px(16.))
-            .child(page_header(self.header_lead, page_title("To-do"), None).children(self.new_task_button(true, cx)))
+            .child(page_header(self.header_lead, page_title("To-do"), None).children(self.new_task_button(cx)))
                 .when(matches!(self.page, Page::Todo), |d| d.children(self.today.calendar_accounts.iter().filter_map(|(account, _)| {
                     let state = self.today.task_sync.get(&account.id);
                     let text = task_sync_label(self.today.task_access.contains(&account.id), state)?;
@@ -716,6 +752,9 @@ fn due_label(due: &str, day: &str, locale: chrono::Locale) -> Option<(String, bo
     };
     Some((label, due < day))
 }
+
+/// The complete-task circle; a mail subject lines up with the title after it.
+const CHECK: f32 = 18.;
 
 fn due_chip(label: String, overdue: bool, t: &Theme) -> Div {
     mono(label.clone(), if overdue { t.danger } else { t.ink2 }).debug_selector(move || format!("due-{label}"))
@@ -845,6 +884,28 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_menu_opens_under_its_button_wherever_the_button_is_clicked(cx: &mut TestAppContext) {
+        cx.update(|cx| super::super::bind_keys(cx));
+        let (_, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "todo", window, cx));
+        cx.run_until_parked();
+        for button in ["task-menu-2", "list-menu-1"] {
+            let mut rights = Vec::new();
+            for dx in [-12., 12.] {
+                let b = cx.debug_bounds(button).unwrap();
+                cx.simulate_click(b.center() + gpui::point(px(dx), px(0.)), Default::default());
+                cx.run_until_parked();
+                let menu = cx.debug_bounds("task-actions").unwrap();
+                assert_eq!(menu.right(), b.right(), "{button}: the menu's right edge on the button's");
+                assert!(menu.top() >= b.bottom(), "{button}: the menu opens below the button");
+                rights.push(menu.right());
+                cx.simulate_keystrokes("escape");
+                cx.run_until_parked();
+            }
+            assert_eq!(rights[0], rights[1], "{button}: one place for both edges");
+        }
+    }
+
+    #[gpui::test]
     fn demo_inline_add_rename_completion_and_disclosure_persist_between_pages(cx: &mut TestAppContext) {
         cx.update(|cx| { super::super::bind_keys(cx); crate::text_input::bind_keys(cx); });
         let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "todo", window, cx));
@@ -965,12 +1026,15 @@ mod tests {
         cx.run_until_parked();
         let at = cx.debug_bounds("task-4").unwrap().center();
         cx.simulate_click(at, Default::default());
+        // Today has the row menu too; Escape gives the focus back to the tasks.
         cx.simulate_keystrokes("alt-enter");
         view.update_in(cx, |v, window, _| {
-            assert!(v.today.menu.is_none());
-            assert!(v.focus.is_focused(window));
+            assert!(matches!(v.today.menu, Some(TaskMenu::Task(4))));
+            assert!(v.today.menu_focus.as_ref().unwrap().is_focused(window));
             assert_eq!(v.today.selected, Some(4));
         });
+        cx.simulate_keystrokes("escape");
+        view.update_in(cx, |v, window, _| assert!(v.today.menu.is_none() && v.focus.is_focused(window)));
         cx.simulate_keystrokes("escape down enter");
         assert!(view.read_with(cx, |v, _| matches!(v.today.editor, Some((Edit::Rename(1), _)))));
     }
@@ -1102,7 +1166,13 @@ mod tests {
                 let title = cx.debug_bounds("task-title-1").unwrap();
                 let mail = cx.debug_bounds("task-mail-1").unwrap();
                 let due = cx.debug_bounds("due-Today").unwrap();
-                assert!(title.bottom() <= mail.top() && title.left() == mail.left() && mail.right() <= due.left());
+                assert!(title.bottom() <= mail.top() && title.left() == mail.left() && title.right() <= due.left());
+                // The row menu on To-do does not widen the gap between title and subject.
+                assert!(mail.top() - title.bottom() <= px(4.5), "{screen}: gap {:?}", mail.top() - title.bottom());
+                // The check and the date sit on the title's line, not centred across both lines.
+                for y in [cx.debug_bounds("complete-task-1").unwrap().center().y, due.center().y] {
+                    assert!(y >= title.top() && y <= title.bottom(), "{screen} dark {dark}");
+                }
                 assert!(cx.debug_bounds("task-mail-2").is_none());
                 cx.simulate_click(mail.center(), Default::default());
                 view.read_with(cx, |v, _| {

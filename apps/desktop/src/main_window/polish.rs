@@ -39,7 +39,8 @@ impl MainWindow {
         let multiple = accounts.len() > 1;
         let active = matches!(self.page, Page::Mail) && self.inbox.open_kind() == kind;
         let expanded = self.mailbox_expanded[slot];
-        let count = if slot == 0 { self.inbox.count() } else { 0 };
+        // Every sidebar number counts unread mail; the list header says how much is left.
+        let count = if slot == 0 { accounts.iter().map(|a| self.mailbox_unread(&a.id, 0)).sum() } else { 0 };
         let selected = active && self.inbox.account_filter.is_none();
         let row = mailbox_style(div().id(SharedString::from(format!("nav-{label}"))), t, selected)
             .debug_selector(move || format!("nav-{label}"))

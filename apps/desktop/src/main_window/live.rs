@@ -1096,15 +1096,17 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// Before a frame: the selected message's body comes from the store once, and opening a
-    /// message marks it read. One indexed row read, only when the selection changed.
+    /// Before a frame: the selected message's body comes from the store once, and a message
+    /// shown for READ_PAUSE counts as read. One indexed row read, only when the selection changed.
     pub(super) fn open_current(&mut self, mark_read: bool, cx: &mut Context<Self>) {
         let Some(id) = self.inbox.single() else {
             self.reading_thread = None;
             self.reading_members.clear();
             self.expanded.clear();
+            self.drop_read_pause();
             return;
         };
+        let mark_read = if mark_read { self.read_paused(id, cx) } else { self.drop_read_pause(); false };
         let changed = self.reading_thread != Some(id);
         if changed || self.reading_dirty {
             let was_single = self.reading_members.len() <= 1;
@@ -1142,6 +1144,26 @@ impl MainWindow {
             let expanded: Vec<_> = self.expanded.keys().copied().collect();
             for id in expanded { self.open_message(id, true, cx); }
         }
+    }
+
+    /// Whether `id` has shown for the read pause without a break; another message starts it over.
+    fn read_paused(&mut self, id: usize, cx: &mut Context<Self>) -> bool {
+        let Some(store) = self.inbox.mail[id].store else { return false };
+        if self.read_pause.is_zero() { return true; }
+        if self.read_wait.as_ref().is_none_or(|(shown, _)| *shown != store) {
+            self.read_ready = None;
+            let pause = self.read_pause;
+            self.read_wait = Some((store, cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(pause).await;
+                this.update(cx, |this, cx| { this.read_ready = Some(store); cx.notify(); }).ok();
+            })));
+        }
+        self.read_ready == Some(store)
+    }
+
+    /// No message shows, or the window is not in front: the pause starts over next time.
+    pub(super) fn drop_read_pause(&mut self) {
+        (self.read_ready, self.read_wait) = (None, None);
     }
 
     pub(super) fn open_message(&mut self, id: usize, mark_read: bool, cx: &mut Context<Self>) {
@@ -1316,6 +1338,12 @@ impl MainWindow {
         let Some(live) = &self.live else { return false };
         self.inbox.first_sync && self.inbox.open.is_none()
             && live.account().is_some_and(|a| matches!(live.sync.get(&a.id), Some(SyncState::Syncing | SyncState::SigningIn)))
+    }
+
+    /// A sync or sign-in runs now. No state yet is not one: an account waiting for a new sign-in has none.
+    pub(super) fn syncing(&self) -> bool {
+        self.live.as_ref().and_then(|live| live.account().and_then(|a| live.shown_sync(&a.id)))
+            .is_some_and(|s| matches!(s, SyncState::Syncing | SyncState::SigningIn))
     }
 
     pub(super) fn sync_icon(&self) -> &'static str {
@@ -3177,6 +3205,75 @@ mod tests {
             assert!(saved.forward_source.is_none());
             assert_eq!(saved.attachments[0].data, data);
         }
+    }
+
+    #[gpui::test]
+    fn a_message_counts_as_read_only_after_it_has_shown_for_the_pause(cx: &mut TestAppContext) {
+        let (view, cx, mut rx) = window(cx);
+        let ids = view.update(cx, |v, cx| {
+            let ids = [incoming(v, 1).id, incoming(v, 2).id];
+            v.read_pause = READ_PAUSE;
+            v.inbox = Inbox::live();
+            v.reload(cx);
+            ids
+        });
+        // An inactive window reads nothing and drops the pause.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let shown = |v: &MainWindow, _: &App| v.inbox.current().and_then(|id| v.inbox.mail[id].store).unwrap();
+        let first = view.read_with(cx, shown);
+        // A glance: the next message shows before the pause runs out, so the first stays unread.
+        view.update(cx, |v, cx| v.open_current(true, cx));
+        cx.executor().advance_clock(READ_PAUSE / 2);
+        cx.simulate_keystrokes("j");
+        let second = view.read_with(cx, shown);
+        // A frame shows it; test windows draw only when asked.
+        view.update(cx, |v, cx| v.open_current(true, cx));
+        assert_ne!(first, second);
+        assert!(ids.contains(&second));
+        cx.executor().advance_clock(READ_PAUSE / 2);
+        cx.run_until_parked();
+        let mut seen = || std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|cmd| match cmd { Cmd::MarkSeen(id) => Some(id), _ => None }).collect::<Vec<_>>();
+        assert!(seen().is_empty(), "a glance reads nothing");
+        // Shown for the whole pause: read.
+        cx.executor().advance_clock(READ_PAUSE);
+        cx.run_until_parked();
+        view.update(cx, |v, cx| v.open_current(true, cx));
+        assert_eq!(seen(), [second]);
+        // Back to the first for a moment, then to the second marked unread: the pause starts over.
+        cx.simulate_keystrokes("k");
+        view.update(cx, |v, cx| v.open_current(true, cx));
+        cx.simulate_keystrokes("j");
+        view.update(cx, |v, cx| { let id = v.inbox.current().unwrap(); v.inbox.set_unread(id, true); v.open_current(true, cx) });
+        assert!(seen().is_empty(), "a finished pause is not reused");
+        // On another page the pause stops.
+        view.update(cx, |v, cx| { v.set_page(Page::Calendar, cx); v.drop_read_pause(); });
+        cx.executor().advance_clock(READ_PAUSE * 2);
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.read_ready.is_none() && v.read_wait.is_none()));
+    }
+
+    #[gpui::test]
+    fn the_sync_button_turns_only_while_a_sync_or_sign_in_runs(cx: &mut TestAppContext) {
+        let (view, cx, _rx) = window(cx);
+        view.update(cx, |v, _| {
+            let account = v.live.as_ref().unwrap().account().unwrap().id.clone();
+            v.live.as_mut().unwrap().sync.remove(&account);
+            assert!(!v.syncing(), "no state yet: an account waiting for a sign-in");
+            for (state, turns) in [(SyncState::Syncing, true), (SyncState::SigningIn, true), (SyncState::Synced(0), false)] {
+                v.live.as_mut().unwrap().sync.insert(account.clone(), state);
+                v.live.as_mut().unwrap().quiet.remove(&account);
+                assert_eq!(v.syncing(), turns);
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn sync_now_runs_from_its_shortcut(cx: &mut TestAppContext) {
+        let (_view, cx, mut rx) = window(cx);
+        while rx.try_recv().is_ok() {}
+        cx.simulate_keystrokes("shift-secondary-n");
+        assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|cmd| matches!(cmd, Cmd::Sync(None))));
     }
 
     #[gpui::test]
@@ -6820,7 +6917,6 @@ mod tests {
                 ..Default::default()
             }, body_text: "Fixture".into(), body_html: None }).unwrap();
             v.reload(cx);
-            assert_eq!(v.inbox.count(), 2);
             assert_eq!(v.inbox.list().len(), 2);
             let row = v.inbox.list().iter().position(|&id| v.inbox.mail[id].store == Some(message)).unwrap();
             v.inbox.select(row);

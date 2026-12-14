@@ -4384,6 +4384,12 @@ impl Window {
         self.platform_window.titlebar_double_click();
     }
 
+    /// Fades the window buttons in or out. The buttons stay clickable.
+    /// This is macOS specific.
+    pub fn set_traffic_lights_visible(&self, visible: bool) {
+        self.platform_window.set_traffic_lights_visible(visible);
+    }
+
     /// Gets the window's title at the platform level.
     /// This is macOS specific.
     pub fn window_title(&self) -> String {

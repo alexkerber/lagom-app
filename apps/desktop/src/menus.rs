@@ -8,7 +8,7 @@ use crate::main_window::CloseWindow;
 
 actions!(
     lagom,
-    [Quit, Hide, HideOthers, ShowAll, Minimize, Zoom, ToggleFullScreen, OpenRepository, About]
+    [Quit, Hide, HideOthers, ShowAll, Minimize, Zoom, ToggleFullScreen, OpenRepository, About, ShowMainWindow, BringAllToFront]
 );
 
 #[cfg(lagom_sparkle)]
@@ -48,6 +48,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
+        KeyBinding::new("cmd-0", ShowMainWindow, None),
     ]);
 
     let app_menu = vec![
@@ -97,6 +98,7 @@ pub fn init(cx: &mut App) {
                 MenuItem::action("Mark Read or Unread", crate::main_window::ToggleRead),
                 MenuItem::action("Delete", crate::main_window::DeleteMessage),
                 MenuItem::separator(),
+                MenuItem::action("Sync Now", crate::main_window::SyncNow),
                 MenuItem::action("Search…", crate::main_window::OpenPalette),
             ],
         },
@@ -110,13 +112,23 @@ pub fn init(cx: &mut App) {
                 MenuItem::separator(),
                 MenuItem::action("Show or Hide Sidebar", crate::main_window::ToggleSidebar),
                 MenuItem::action("Full or Compact Sidebar", crate::main_window::ToggleRail),
+                // macOS adds its own Enter/Exit Full Screen after this separator, at the end of a menu named View.
                 MenuItem::separator(),
-                MenuItem::action("Enter Full Screen", ToggleFullScreen),
             ],
         },
         Menu {
             name: "Window".into(),
-            items: vec![MenuItem::action("Minimize", Minimize), MenuItem::action("Zoom", Zoom)],
+            // Closing the main window keeps lagom running; this item opens it again.
+            // AppKit's own selectors: the items dim without a window, and macOS adds its tiling items after Zoom.
+            items: vec![
+                MenuItem::os_action("Minimize", Minimize, OsAction::Minimize),
+                MenuItem::os_action("Zoom", Zoom, OsAction::Zoom),
+                MenuItem::separator(),
+                // NSApp handles arrangeInFront:, so the action needs no handler.
+                MenuItem::os_action("Bring All to Front", BringAllToFront, OsAction::BringAllToFront),
+                MenuItem::separator(),
+                MenuItem::action("lagom", ShowMainWindow),
+            ],
         },
         Menu {
             name: "Help".into(),

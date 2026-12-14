@@ -470,7 +470,7 @@ private const val NEW_LIST = Long.MIN_VALUE
         }
         // Calendar granted but Google Tasks declined or taken back: as the Mac's To-do, ask here.
         CalendarAccessButtons(planner, model, planner.tasksAccess, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), tasks = true)
-        Refreshable(planner, { planner.reloadTodos() }, Modifier.weight(1f)) {
+        Refreshable(planner, { planner.refresh() }, Modifier.weight(1f)) {
             // The circles' column lines up under the page title; the due chips end on its 16 dp margin.
             LazyColumn(Modifier.fillMaxSize().padding(start = 4.dp, end = 8.dp)) {
                 if (planner.lists.isEmpty() && adding != NEW_LIST) item(key = "empty") {
@@ -803,11 +803,11 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
                 MonthGrid(planner.rangeStart, selected, byDay, model.accounts, Modifier.weight(1f).padding(top = 8.dp, bottom = 8.dp),
                     showEvent = { shown = it }) { show(it, CalendarView.DAY) }
             } else if (view == CalendarView.MONTH) {
-                Refreshable(planner, { planner.reloadAgenda() }, Modifier.weight(1f).padding(top = 8.dp)) {
+                Refreshable(planner, { planner.refresh() }, Modifier.weight(1f).padding(top = 8.dp)) {
                     MonthList(planner, model, byDay, show = { shown = it }) { day -> if (day == selected) show(day, CalendarView.DAY) else show(day) }
                 }
             } else if (view == CalendarView.WEEK && !wide) {
-                Refreshable(planner, { planner.reloadAgenda() }, Modifier.weight(1f).padding(top = 8.dp)) {
+                Refreshable(planner, { planner.refresh() }, Modifier.weight(1f).padding(top = 8.dp)) {
                     WeekAgenda(planner, model, week, byDay, todayTaps) { shown = it }
                 }
             } else HourColumns(planner, model, days, byDay, view == CalendarView.WEEK) { shown = it }
@@ -836,7 +836,7 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
             }
         }
     }
-    Refreshable(planner, { planner.reloadAgenda() }, Modifier.weight(1f).padding(top = 8.dp)) {
+    Refreshable(planner, { planner.refresh() }, Modifier.weight(1f).padding(top = 8.dp)) {
         HourGrid(days, byDay, model.accounts, show)
     }
 }

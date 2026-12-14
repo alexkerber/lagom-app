@@ -219,8 +219,8 @@ pub enum View {
 #[derive(Default)]
 pub struct Snapshot {
     pub inbox: Vec<MessageSummary>,
-    pub inbox_total: u64,
-    pub later_total: u64,
+    /// Unread mail on Later in every account read, by store id.
+    pub later_unread: Vec<i64>,
     pub folders: Vec<lagom_core::store::Folder>,
     /// The open folder or Later. Empty when the inbox is open.
     pub open: Vec<MessageSummary>,
@@ -235,7 +235,6 @@ pub struct Snapshot {
 /// `pins`: selected messages and a ⌘K hit stay in their list even past `limit`.
 pub fn load(store: &lagom_core::store::Store, account: &str, view: View, limit: u32, now: i64, pins: impl IntoIterator<Item = i64>, group: bool) -> lagom_core::Result<Snapshot> {
     let folders = store.folders(account, now)?;
-    let counts = store.counts(account, now)?;
     let inbox_id = folders.iter().find(|f| f.role == lagom_core::store::FolderRole::Inbox).map(|f| f.id);
     let view = match view {
         View::Role(role) => folders.iter().find(|f| f.role == role).map_or(View::Role(role), |f| View::Folder(f.id)),
@@ -276,10 +275,10 @@ pub fn load(store: &lagom_core::store::Store, account: &str, view: View, limit: 
         }
     }
     let next_due = store.next_snooze(account, now)?;
-    Ok(Snapshot { inbox, inbox_total: counts.inbox, later_total: counts.later, folders, open, next_due, account_unread: Default::default(), more: false })
+    Ok(Snapshot { inbox, later_unread: store.later_unread(account, now)?, folders, open, next_due, account_unread: Default::default(), more: false })
 }
 
-/// System mailboxes merge bounded pages; custom folders stay with the current account.
+/// System mailboxes and Later merge bounded pages; custom folders stay with the current account.
 pub fn load_accounts(store: &lagom_core::store::Store, accounts: &[lagom_core::account::Account], current: &str, filter: Option<&str>,
     view: View, limit: u32, now: i64, pins: Vec<i64>, group: bool) -> lagom_core::Result<Snapshot> {
     use lagom_core::store::FolderRole;
@@ -291,6 +290,7 @@ pub fn load_accounts(store: &lagom_core::store::Store, accounts: &[lagom_core::a
             .map(|f| f.role).filter(|r| matches!(r, FolderRole::Archive | FolderRole::Sent)),
         _ => None,
     };
+    let merge = role.is_some() || matches!(view, View::Later);
     for account in accounts {
         // The current account's folders and counts are already in `result`.
         let other;
@@ -302,13 +302,14 @@ pub fn load_accounts(store: &lagom_core::store::Store, accounts: &[lagom_core::a
         let other_view = match role {
             Some(FolderRole::Inbox) => View::Inbox,
             Some(role) => View::Role(role),
+            None if matches!(view, View::Later) => View::Later,
             None => View::Inbox,
         };
         let other = load(store, &account.id, other_view, limit.saturating_add(1), now, pins.iter().copied(), group)?;
         result.next_due = result.next_due.into_iter().chain(other.next_due).min();
         result.inbox.extend(other.inbox);
-        result.inbox_total += other.inbox_total;
-        if role.is_some() { result.open.extend(other.open); }
+        result.later_unread.extend(other.later_unread);
+        if merge { result.open.extend(other.open); }
     }
     let inbox_more = lagom_core::threading::conversation_page(&mut result.inbox, limit, filter, &pins, group);
     let open_more = lagom_core::threading::conversation_page(&mut result.open, limit, filter, &pins, group);
@@ -335,8 +336,6 @@ macro_rules! m {
 
 /// Demo inbox length: the inbox is ids 0..INBOX_LEN, the folder contents follow (`folders::sample`).
 pub const INBOX_LEN: usize = 7;
-/// Messages already on Later in the demo.
-pub const LATER_SAMPLE: usize = 2;
 
 const SAMPLE: &[Sample] = &[
     m!("Ingrid Holm", "ingrid@holm.example", "09:42", "Board meeting moved to Thursday", "Thursday at 16:00 works for everyone except the projector.",
@@ -423,6 +422,54 @@ const NEWSLETTER: &str = r##"<!DOCTYPE html><html><head><meta charset="utf-8"><t
 </table>
 <p style="font-family:Helvetica,Arial,sans-serif;font-size:12px;color:#8a877f;margin:16px 0 0">You get this because you use lagom. <a href="https://lagom.example/unsubscribe" style="color:#8a877f">Unsubscribe</a> · <a href="mailto:releases@lagom.example" style="color:#8a877f">Write to us</a></p>
 </td></tr></table></body></html>"##;
+
+/// The same long message in plain text and HTML for the reading edge demos.
+pub fn demo_minutes(m: &mut Mail, html: bool) {
+    m.body = paragraphs("Hi,
+
+Thursday at 16:00 works for everyone except the projector. I will bring a laptop instead. Here are the notes for those reading on the train.
+
+The library has agreed to lend us the upstairs room for the rest of the winter. We can use the side entrance after six. The key is at the desk by the returns box, on a wooden spoon large enough to discourage anyone from taking it home.
+
+Please bring the marked floor plan. The measurements in the copy I sent on Friday include the cupboard under the stairs, which explains how we managed to fit two extra tables into the drawing.
+
+16:00   Reading room
+
+We have space for six tables by the windows and three along the opposite wall. Leave the corner by the door free for the book trolley. It needs rather more room to turn than we thought.
+
+The carpenter can repair the two oak tables next week. He has asked us to put a piece of tape on the loose legs before he collects them. I have put the tape in the top drawer.
+
+16:20   Saturday rota
+
+The first shift starts at nine. Please arrive ten minutes early to open the shutters and put the sign outside. There is a spare set of keys in the office.
+
+We still need someone for the last Saturday in November. If you can take it, reply to this message and I will update the printed rota on Thursday.
+
+16:40   Winter book sale
+
+The school is lending us twelve folding tables. We can collect them on Friday afternoon and return them on Monday morning. Both trips will need a car with a large boot.
+
+Keep the old price cards. The only change this year is that the maps go on the table with the travel books. Last time we sold the map of the building by mistake.
+
+We can put the children’s books on the low shelves this year. Please keep the picture books upright in the wooden crates so that small visitors can see the covers without emptying the whole box.
+
+The café will be open until three. Anyone working the afternoon shift can leave a lunch order with the morning volunteers. Write your name on the bag this time.
+
+16:55   Next meeting
+
+We will finish at five so the choir can set up. Please take your cups back downstairs on the way out.
+
+See you on Thursday,
+
+Ingrid");
+    if html {
+        let body = format!(r#"<div style="background:white;color:#222;padding:16px;font:16px/24px Georgia"><p>{}</p></div>"#, m.body.join("</p><p>"));
+        if !cfg!(any(target_os = "macos", target_os = "windows")) {
+            m.rich = Some(std::sync::Arc::new(crate::rich::Rich::new(&body)));
+        }
+        m.html = Some(body.into());
+    }
+}
 
 /// A screenshot sent as HTML mail with attachments: the body is one tall inline (`cid:`) image
 /// with no size in the markup, so its height is known only once the image loads.
@@ -522,6 +569,12 @@ mod tests {
             store.snooze(ids[1], Some(200)).unwrap();
             let snap = load_accounts(&store, &accounts, "personal", None, View::Inbox, 200, 100, vec![], false).unwrap();
             assert_eq!(snap.next_due, Some(personal_due.unwrap_or(200).min(200)));
+            // Later merges every account: its list and its unread count.
+            let snoozed = 1 + usize::from(personal_due.is_some_and(|d| d > 100));
+            assert_eq!(snap.later_unread.len(), snoozed);
+            let later = load_accounts(&store, &accounts, "personal", None, View::Later, 200, 100, vec![], false).unwrap();
+            assert_eq!(later.open.len(), snoozed);
+            assert!(later.open.iter().any(|m| m.id == ids[1]), "the other account's Later mail");
             assert!(!snap.inbox.iter().any(|m| m.id == ids[1]));
             let awake = load_accounts(&store, &accounts, "personal", None, View::Inbox, 200, 200, vec![], false).unwrap();
             assert!(awake.inbox.iter().any(|m| m.id == ids[1]));
@@ -554,7 +607,6 @@ mod tests {
         }
         for group in [false, true] {
             let snap = load_accounts(&store, &accounts, "personal", None, View::Inbox, 2, 100, vec![ids[0], ids[4]], group).unwrap();
-            assert_eq!(snap.inbox_total, 8);
             assert_eq!(snap.account_unread["personal"], [3, 3, 0]);
             assert_eq!(snap.account_unread["work"], [3, 3, 3]);
             assert_eq!(snap.inbox.len(), 4);

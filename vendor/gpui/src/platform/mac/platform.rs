@@ -344,6 +344,10 @@ impl MacPlatform {
                         Some(crate::OsAction::Copy) => selector("copy:"),
                         Some(crate::OsAction::Paste) => selector("paste:"),
                         Some(crate::OsAction::SelectAll) => selector("selectAll:"),
+                        // lagom: AppKit validates these against the key window, so they dim when none is open.
+                        Some(crate::OsAction::Minimize) => selector("performMiniaturize:"),
+                        Some(crate::OsAction::Zoom) => selector("performZoom:"),
+                        Some(crate::OsAction::BringAllToFront) => selector("arrangeInFront:"),
                         // "undo:" and "redo:" are always disabled in our case, as
                         // we don't have a NSTextView/NSTextField to enable them on.
                         Some(crate::OsAction::Undo) => selector("handleGPUIMenuItem:"),
@@ -986,13 +990,10 @@ impl Platform for MacPlatform {
                 CursorStyle::ResizeUp => msg_send![class!(NSCursor), resizeUpCursor],
                 CursorStyle::ResizeDown => msg_send![class!(NSCursor), resizeDownCursor],
 
-                // Undocumented, private class methods:
-                // https://stackoverflow.com/questions/27242353/cocoa-predefined-resize-mouse-cursor
-                CursorStyle::ResizeUpLeftDownRight => {
-                    msg_send![class!(NSCursor), _windowResizeNorthWestSouthEastCursor]
-                }
-                CursorStyle::ResizeUpRightDownLeft => {
-                    msg_send![class!(NSCursor), _windowResizeNorthEastSouthWestCursor]
+                // lagom: upstream uses private diagonal resize cursors, which App Review
+                // rejects. lagom shows neither style, so they fall back to the arrow.
+                CursorStyle::ResizeUpLeftDownRight | CursorStyle::ResizeUpRightDownLeft => {
+                    msg_send![class!(NSCursor), arrowCursor]
                 }
 
                 CursorStyle::IBeamCursorForVerticalLayout => {
