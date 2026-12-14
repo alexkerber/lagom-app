@@ -2481,7 +2481,9 @@ impl MainWindow {
             // "0 left" would be a guess until the read lands.
             self.sync_state().map_or_else(|| "Loading…".into(), String::from)
         } else {
-            let count = list_count(left, self.inbox.open.is_none(), self.inbox.group);
+            // A count of loaded rows with pages still to load says so: "200+ left", not "200 left".
+            let more = self.has_more() && !self.inbox.count_is_total();
+            let count = list_count(left, more, self.inbox.open.is_none(), self.inbox.group);
             match self.sync_state() {
                 Some(sync) => format!("{count} · {sync}"),
                 None => count,
@@ -2736,12 +2738,14 @@ fn toolbar() -> Div {
 }
 
 /// The list subtitle count: what is left to handle in Inbox, a plain count of the rows elsewhere.
-fn list_count(left: usize, inbox: bool, grouped: bool) -> String {
+/// `more`: `left` counts loaded rows and more pages wait.
+fn list_count(left: usize, more: bool, inbox: bool, grouped: bool) -> String {
     let noun = if grouped { "conversation" } else { "message" };
+    let plus = if more { "+" } else { "" };
     match (inbox, left) {
-        (true, _) => format!("{left} left"),
-        (false, 1) => format!("1 {noun}"),
-        _ => format!("{left} {noun}s"),
+        (true, _) => format!("{left}{plus} left"),
+        (false, 1) if !more => format!("1 {noun}"),
+        _ => format!("{left}{plus} {noun}s"),
     }
 }
 
@@ -3618,6 +3622,11 @@ impl Inbox {
         self.items.len() + self.extra
     }
 
+    /// The store's total for the list, not a count of loaded rows: the plain, unfiltered Inbox.
+    fn count_is_total(&self) -> bool {
+        self.open.is_none() && !(self.group || self.unread_only || self.account_filter.is_some())
+    }
+
     /// The count for the list on screen.
     fn shown_count(&self) -> usize {
         if self.group || self.unread_only || self.account_filter.is_some() { return self.rows.len(); }
@@ -3935,14 +3944,16 @@ mod tests {
 
     #[test]
     fn list_subtitle_counts_what_is_left_only_in_inbox() {
-        assert_eq!(list_count(3, true, false), "3 left");
-        assert_eq!(list_count(1, true, true), "1 left");
-        assert_eq!(list_count(3, false, false), "3 messages");
-        assert_eq!(list_count(1, false, false), "1 message");
-        assert_eq!(list_count(0, false, false), "0 messages");
+        assert_eq!(list_count(3, false, true, false), "3 left");
+        assert_eq!(list_count(1, false, true, true), "1 left");
+        assert_eq!(list_count(200, true, true, true), "200+ left");
+        assert_eq!(list_count(3, false, false, false), "3 messages");
+        assert_eq!(list_count(1, false, false, false), "1 message");
+        assert_eq!(list_count(1, true, false, false), "1+ messages");
+        assert_eq!(list_count(0, false, false, false), "0 messages");
         // Grouped rows are conversations, so a thread of three is not "1 message".
-        assert_eq!(list_count(1, false, true), "1 conversation");
-        assert_eq!(list_count(4, false, true), "4 conversations");
+        assert_eq!(list_count(1, false, false, true), "1 conversation");
+        assert_eq!(list_count(4, false, false, true), "4 conversations");
     }
 
     #[test]
