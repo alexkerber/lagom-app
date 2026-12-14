@@ -1340,6 +1340,12 @@ impl MainWindow {
             && live.account().is_some_and(|a| matches!(live.sync.get(&a.id), Some(SyncState::Syncing | SyncState::SigningIn)))
     }
 
+    /// A sync or sign-in runs now. No state yet is not one: an account waiting for a new sign-in has none.
+    pub(super) fn syncing(&self) -> bool {
+        self.live.as_ref().and_then(|live| live.account().and_then(|a| live.shown_sync(&a.id)))
+            .is_some_and(|s| matches!(s, SyncState::Syncing | SyncState::SigningIn))
+    }
+
     pub(super) fn sync_icon(&self) -> &'static str {
         let Some(live) = &self.live else { return "icons/cloud-synced.svg" };
         live.account().and_then(|a| live.shown_sync(&a.id)).as_ref().map_or("icons/cloud-syncing.svg", polish::sync_icon)
@@ -3245,6 +3251,21 @@ mod tests {
         cx.executor().advance_clock(READ_PAUSE * 2);
         cx.run_until_parked();
         assert!(view.read_with(cx, |v, _| v.read_ready.is_none() && v.read_wait.is_none()));
+    }
+
+    #[gpui::test]
+    fn the_sync_button_turns_only_while_a_sync_or_sign_in_runs(cx: &mut TestAppContext) {
+        let (view, cx, _rx) = window(cx);
+        view.update(cx, |v, _| {
+            let account = v.live.as_ref().unwrap().account().unwrap().id.clone();
+            v.live.as_mut().unwrap().sync.remove(&account);
+            assert!(!v.syncing(), "no state yet: an account waiting for a sign-in");
+            for (state, turns) in [(SyncState::Syncing, true), (SyncState::SigningIn, true), (SyncState::Synced(0), false)] {
+                v.live.as_mut().unwrap().sync.insert(account.clone(), state);
+                v.live.as_mut().unwrap().quiet.remove(&account);
+                assert_eq!(v.syncing(), turns);
+            }
+        });
     }
 
     #[gpui::test]
