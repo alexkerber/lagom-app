@@ -3248,6 +3248,14 @@ mod tests {
     }
 
     #[gpui::test]
+    fn sync_now_runs_from_its_shortcut(cx: &mut TestAppContext) {
+        let (_view, cx, mut rx) = window(cx);
+        while rx.try_recv().is_ok() {}
+        cx.simulate_keystrokes("shift-secondary-n");
+        assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|cmd| matches!(cmd, Cmd::Sync(None))));
+    }
+
+    #[gpui::test]
     fn unread_toggle_queues_flags_updates_store_and_undo_survives_render(cx: &mut TestAppContext) {
         let (view, cx, mut rx) = window(cx);
         let store_id = view.update(cx, |v, cx| {
