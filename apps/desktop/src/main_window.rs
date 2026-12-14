@@ -2499,8 +2499,8 @@ impl MainWindow {
             .border_color(t.line)
             .child({
                 let header = page_header(self.header_lead, page_title(self.list_title()).one_line(), Some(div().id("sync-status").flex().items_center().gap(px(6.))
-                        // Synced is the quiet default: the cloud shows only while it syncs or fails.
-                        .when(self.sync_icon() != "icons/cloud-synced.svg", |d| d.child(icon(self.sync_icon(), t.ink2, 16.)))
+                        // The sync button spins while a sync runs; the cloud shows only when one fails.
+                        .when(self.sync_icon() == "icons/cloud-failed.svg", |d| d.child(icon(self.sync_icon(), t.ink2, 16.)))
                         .child(if self.left_change.1.is_some_and(|at| at.elapsed() < MOTION) { roll(mono(subtitle, t.ink2).one_line(), format!("left-{left}")) }
                             else { mono(subtitle, t.ink2).one_line().into_any_element() })
                         // A failed sync says why on hover and tries again on click.
@@ -2529,7 +2529,7 @@ impl MainWindow {
                     } else { filter })
                     // Sync, then the create action, which ends the header as on every page. Icons: Done is the reading pane's one filled button.
                     .child(div().flex().items_center().gap(px(8.))
-                        .child(icon_button(t, "sync-now", "icons/sync.svg", crate::shortcuts::tip("Sync now", "shift-secondary-n"))
+                        .child(glyph_button(t, "sync-now", sync_glyph(t, self.syncing()), crate::shortcuts::tip("Sync now", "shift-secondary-n"))
                             .on_click(cx.listener(|this, _, _, cx| { this.sync_now(); cx.notify(); })))
                         .when(self.inbox.open_kind() != Some(Kind::Trash), |d| d.child(new_message_button(t, cx).debug_selector(|| "New message".into()))));
                 // A narrow list, or one beside the window controls, keeps its title and count on the first row and
@@ -2747,6 +2747,24 @@ fn list_count(left: usize, inbox: bool, grouped: bool) -> String {
 
 /// A borderless glyph button with a tooltip, as in a macOS toolbar.
 pub(crate) fn icon_button(t: &Theme, id: &'static str, path: &'static str, tip: impl Into<SharedString>) -> Stateful<Div> {
+    glyph_button(t, id, action_glyph(t, path, None).into_any_element(), tip)
+}
+
+/// The sync glyph turns once a second while a sync runs. With reduced motion it pulses, as loading rows do.
+fn sync_glyph(t: &Theme, syncing: bool) -> AnyElement {
+    let glyph = action_glyph(t, "icons/sync.svg", None);
+    match (syncing, crate::motion::reduced()) {
+        (false, _) => glyph.into_any_element(),
+        (true, true) => glyph.with_animation("sync-pulse", Animation::new(crate::theme::motion::PULSE).repeat(), |s, d| {
+            s.opacity(0.7 + 0.3 * (std::f32::consts::TAU * d).cos())
+        }).into_any_element(),
+        (true, false) => glyph.with_animation("sync-spin", Animation::new(Duration::from_secs(1)).repeat(), |s, d| {
+            s.with_transformation(gpui::Transformation::rotate(gpui::radians(std::f32::consts::TAU * d)))
+        }).into_any_element(),
+    }
+}
+
+fn glyph_button(t: &Theme, id: &'static str, glyph: AnyElement, tip: impl Into<SharedString>) -> Stateful<Div> {
     let (theme, tip) = (*t, tip.into());
     pressable(div().id(id), t, false).group("action")
         .debug_selector(move || id.into())
@@ -2757,7 +2775,7 @@ pub(crate) fn icon_button(t: &Theme, id: &'static str, path: &'static str, tip: 
         .flex_shrink_0()
         .rounded(px(radius::CONTROL))
         .text_color(t.ink2)
-        .child(action_glyph(t, path, None))
+        .child(glyph)
         .tooltip(move |_, cx| cx.new(|_| Tip(theme, tip.clone())).into())
 }
 
