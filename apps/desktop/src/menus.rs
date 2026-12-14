@@ -98,6 +98,7 @@ pub fn init(cx: &mut App) {
                 MenuItem::action("Mark Read or Unread", crate::main_window::ToggleRead),
                 MenuItem::action("Delete", crate::main_window::DeleteMessage),
                 MenuItem::separator(),
+                MenuItem::action("Sync Now", crate::main_window::SyncNow),
                 MenuItem::action("Search…", crate::main_window::OpenPalette),
             ],
         },

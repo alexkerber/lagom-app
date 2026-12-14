@@ -24,7 +24,7 @@ use crate::sync::{Act, Bridge, Cmd, Delivery, Event, SyncState};
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::{font, radius, size, Theme, DEFAULT_ACCENT, LEADING, READING_LEADING};
 
-actions!(main_window, [SelectNext, SelectPrev, ExtendNext, ExtendPrev, ToggleRead, Done, Later, DeleteMessage, Undo, OpenPalette, OpenMovePalette, Reply, ReplyAll, Forward, Cancel, CloseWindow, NewMessage, OpenSettings, ToggleSidebar, ToggleRail, OpenInWindow, NewTask, ShowHome, ShowMail, ShowCalendar, ShowTodo, ShowShortcuts]);
+actions!(main_window, [SelectNext, SelectPrev, ExtendNext, ExtendPrev, ToggleRead, Done, Later, DeleteMessage, Undo, OpenPalette, OpenMovePalette, Reply, ReplyAll, Forward, Cancel, CloseWindow, NewMessage, OpenSettings, ToggleSidebar, ToggleRail, OpenInWindow, NewTask, ShowHome, ShowMail, ShowCalendar, ShowTodo, ShowShortcuts, SyncNow]);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("secondary-w", CloseWindow, None)]);
@@ -67,6 +67,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-r", ReplyAll, keys),
         KeyBinding::new("f", Forward, keys),
         KeyBinding::new("secondary-n", NewMessage, ctx),
+        KeyBinding::new("shift-secondary-n", SyncNow, ctx),
         KeyBinding::new("c", NewMessage, keys),
         KeyBinding::new("secondary-,", OpenSettings, ctx),
         KeyBinding::new("secondary-/", ShowShortcuts, ctx),
@@ -2526,8 +2527,11 @@ impl MainWindow {
                             controls.child(button(t, "Empty Trash", None).on_click(cx.listener(|this, _, _, cx| { this.confirm_empty_trash = this.can_empty_trash(); cx.notify(); })))
                         }
                     } else { filter })
-                    // The create action ends the header, as on every page. An icon: Done is the reading pane's one filled button.
-                    .when(self.inbox.open_kind() != Some(Kind::Trash), |d| d.child(new_message_button(t, cx).debug_selector(|| "New message".into())));
+                    // Sync, then the create action, which ends the header as on every page. Icons: Done is the reading pane's one filled button.
+                    .child(div().flex().items_center().gap(px(8.))
+                        .child(icon_button(t, "sync-now", "icons/sync.svg", crate::shortcuts::tip("Sync now", "shift-secondary-n"))
+                            .on_click(cx.listener(|this, _, _, cx| { this.sync_now(); cx.notify(); })))
+                        .when(self.inbox.open_kind() != Some(Kind::Trash), |d| d.child(new_message_button(t, cx).debug_selector(|| "New message".into()))));
                 // A narrow list, or one beside the window controls, keeps its title and count on the first row and
                 // moves the filter and the create action to a second.
                 if two_rows {
@@ -3172,6 +3176,7 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &NewMessage, window, cx| if !this.overlay_open(cx) { this.open_compose(false, window, cx) }))
             .on_action(cx.listener(|this, _: &OpenInWindow, window, cx| if !this.overlay_open(cx) { this.open_popout(window, cx) }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| if this.palette.is_none() && this.compose.is_none() { this.open_settings(window, cx) }))
+            .on_action(cx.listener(|this, _: &SyncNow, _, cx| { this.sync_now(); cx.notify(); }))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| if this.palette.is_none() && this.compose.is_none() { this.show_shortcuts(window, cx) }))
             // Show or hide, keeping full or rail. The rail toggle goes between the two and shows a hidden sidebar as the rail.
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.set_sidebar(!this.panes.sidebar_hidden, this.panes.sidebar_rail, cx)))

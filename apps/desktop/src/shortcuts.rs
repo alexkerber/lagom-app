@@ -46,6 +46,7 @@ pub(crate) const LIST: &[Group] = &[
         ("Open in new window", &["secondary-o"]),
         ("Undo", &["secondary-z"]),
         ("Send", &["secondary-enter"]),
+        ("Sync now", &["shift-secondary-n"]),
     ]),
     ("To-do and Calendar", &[
         ("New task", &["t"]),
