@@ -7,7 +7,7 @@
 
 - [ ] Signatures: a Markdown | HTML switch per signature, as in Spark. Today raw HTML in a signature is sent as escaped text. HTML mode sanitizes it, sends it in the HTML part and a text version in the plain part.
 - [x] Accounts get a local nickname (Settings), shown in the sidebar and account lists instead of the sender name. #370.
-      - [x] Sidebar rows shorten long addresses in the middle to keep the end of the domain visible.
+      - [x] Sidebar rows shorten a long address to start…@domain, or to the domain alone when that does not fit.
       - [x] iOS and Android check the account revision so a reload keeps a newly saved name or nickname.
 - [ ] First sign-in to a large Gmail inbox (measured with a real account, release 0.1.32 desktop, debug iOS simulator and Android emulator):
       - iOS: the mail list shows placeholders for about 2 minutes (screen recording, consent to first row) while the tab badge already counts unread mail and the header says "500 left · syncing". Show stored messages as they arrive. #337 shows rows as they arrive; not measured on a device.
