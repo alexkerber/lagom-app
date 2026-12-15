@@ -284,7 +284,7 @@ The texts below go into Data Access together with the new video link. Saving Dat
 ```text
 lagom is an email client with a built-in calendar and to-do list. It runs on the user's device and has no server of its own.
 
-calendar.events: in the Calendar and Today views the user sees their Google Calendar events, creates new events (title, time, place and guests), changes them and deletes them. Each change appears in Google Calendar. calendar.events.readonly would show events but make create, change and delete impossible. calendar.calendarlist.readonly (non-sensitive) only lists the user's calendars so the user can choose where a new event goes. We do not request the full calendar scope.
+calendar.events: in the Calendar and Today views the user sees their Google Calendar events, creates new events (title, time, place and guests) and deletes them. Each change appears in Google Calendar. calendar.events.readonly would show events but make create and delete impossible. calendar.calendarlist.readonly (non-sensitive) only lists the user's calendars so the user can choose where a new event goes. We do not request the full calendar scope.
 
 tasks: in the To-do view the user sees their Google Tasks lists, creates tasks (also from an email), edits titles and due dates, marks tasks done, deletes tasks, and creates, renames and deletes lists. Each change appears in Google Tasks. tasks.readonly would allow none of these actions.
 
@@ -296,7 +296,7 @@ The user can decline both scopes on the consent screen; mail still works.
 ```text
 lagom is a full email client (macOS, Windows, Linux, iPhone, iPad, Android). It connects to Gmail over IMAP and SMTP with OAuth (XOAUTH2) and has no server of its own: mail is stored only on the user's device.
 
-What the user does with their Gmail: reads Inbox and labels, searches their mail, marks read or unread, archives (Done), moves to labels, moves to Trash, empties Trash permanently, writes, replies and forwards with attachments, and keeps drafts in sync with Gmail Drafts. Every action appears in the user's Gmail.
+What the user does with their Gmail: reads Inbox and labels, searches their mail, marks read or unread, archives (Done), moves to labels, moves to Trash, empties Trash permanently, writes, replies and forwards (forwarding keeps the attachments), and keeps drafts in sync with Gmail Drafts. Every action appears in the user's Gmail.
 
 Why https://mail.google.com/: Google's XOAUTH2 documentation states it is the only scope for IMAP and SMTP. gmail.readonly, gmail.modify, gmail.send and gmail.compose work only with the Gmail REST API; imap.gmail.com and smtp.gmail.com reject them. A client that reads, sends, moves and permanently deletes mail over IMAP and SMTP therefore needs this scope.
 ```
@@ -317,7 +317,6 @@ Google's rules: the consent screen shows every scope, expanded with "Show all se
    - Start a draft and close it: it shows in Gmail Drafts.
 3. Calendar, each step followed by Google Calendar on the web:
    - Create an event with a place and a guest.
-   - Change its time.
    - Delete it.
 4. Tasks, each step followed by Google Tasks on the web:
    - Create a list, rename it.
