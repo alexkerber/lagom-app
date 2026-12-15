@@ -41,6 +41,7 @@ pub struct Data<'a> {
     pub updates: Option<bool>,
     pub task_lists: &'a [lagom_core::tasks::TaskList],
     pub default_list: Option<i64>,
+    pub nicknames: &'a HashMap<String, Entity<TextInput>>,
     pub names: &'a HashMap<String, Entity<TextInput>>,
     pub signatures: &'a HashMap<String, Entity<TextInput>>,
     pub password: Option<&'a NewPassword>,
@@ -73,8 +74,7 @@ fn sign_in_words(a: &Account) -> (&'static str, &'static str) {
 
 /// A round mark with the account's initial in its colour.
 fn avatar(a: &Account, color: Rgba, s: f32) -> Div {
-    let name = if a.display_name.trim().is_empty() { &a.email } else { &a.display_name };
-    let initial = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    let initial = a.label().chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_default();
     div().flex_shrink_0().size(px(s)).rounded_full().flex().items_center().justify_center()
         .bg(Rgba { a: 0.18, ..color }).text_color(color).font_weight(FontWeight::SEMIBOLD).text_size(px(s * 0.42))
         .child(initial)
@@ -135,8 +135,12 @@ fn main_page(t: &Theme, d: &Data, cx: &mut Context<MainWindow>) -> Div {
     let mut rows = plate(t);
     for (ix, a) in d.accounts.iter().enumerate() {
         let id = a.id.clone();
-        let named = a.display_name.trim() != a.email && !a.display_name.trim().is_empty();
         let (kind, _) = sign_in_words(a);
+        let mut detail = Vec::new();
+        if a.label() != a.email { detail.push(a.email.as_str()); }
+        let sender = a.display_name.trim();
+        if !sender.is_empty() && sender != a.email && sender != a.label() { detail.push(sender); }
+        detail.push(kind);
         rows = rows.child(
             stop(t, pressable(div().id(("account", ix)), t, false))
                 .debug_selector({ let id = a.id.clone(); move || format!("account-{id}") })
@@ -146,9 +150,9 @@ fn main_page(t: &Theme, d: &Data, cx: &mut Context<MainWindow>) -> Div {
                 .on_click(cx.listener(move |this, _, window, cx| this.open_account_settings(id.clone(), window, cx)))
                 .child(avatar(a, d.colors[ix], 32.))
                 .child(div().flex_1().min_w(px(0.)).flex().flex_col()
-                    .child(div().font_weight(FontWeight::MEDIUM).one_line().child(a.email.clone()))
+                    .child(div().font_weight(FontWeight::MEDIUM).one_line().child(a.label().to_string()))
                     .child(div().text_size(px(size::SNIPPET)).text_color(t.ink2).one_line()
-                        .child(if named { format!("{} · {kind}", a.display_name.trim()) } else { kind.to_string() })))
+                        .child(detail.join(" · "))))
                 .child(icon("icons/chevron-right.svg", t.ink2, 16.)),
         );
     }
@@ -304,7 +308,8 @@ fn account_page(t: &Theme, d: &Data, ix: usize, cx: &mut Context<MainWindow>) ->
                     div().font_weight(FontWeight::MEDIUM).one_line().child(a.display_name.trim().to_string())))
                 .child(div().text_size(px(size::SNIPPET)).text_color(t.ink2).child(kind))))
         .child(plate(t).p(px(16.)).gap(px(20.))
-            .child(field("Your name", "Shown to the people you write to, and in the sidebar.", d.names.get(&a.id), None))
+            .child(field("Nickname", "Shown in lagom only.", d.nicknames.get(&a.id), None))
+            .child(field("Your name", "Shown to the people you write to.", d.names.get(&a.id), None))
             .child(field("Signature", "Added to new mail, replies and forwards.", d.signatures.get(&a.id), Some(88.))
                 .debug_selector({ let id = a.id.clone(); move || format!("signature-{id}") })))
         .child(plate(t).p(px(16.)).gap(px(12.))

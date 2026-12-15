@@ -26,7 +26,7 @@ fn v22_lists_legacy_drafts_by_id_regardless_of_edit_time() {
     }
     let (imap, smtp) = crate::presets::servers("sender@gmail.com").unwrap();
     let account = Account::new("sender@gmail.com".into(), imap, smtp).unwrap();
-    store.save_account(&account).unwrap();
+    store.insert_pre_v28_account(&account).unwrap();
     for id in ["a","b"] {
         store.save_draft(&crate::outbox::Draft { id:id.into(), account:account.id.clone(), ..Default::default() }).unwrap();
     }

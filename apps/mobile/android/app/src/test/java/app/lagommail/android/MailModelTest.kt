@@ -1185,6 +1185,20 @@ class MailModelTest {
         assertEquals(listOf(null, "fixture"), core.emptied); assertFalse(model.working)
     }
 
+    @Test fun nicknameUpdatesOnlyTheChosenAccountAndClearsToItsAddress() = runTest(dispatcher) {
+        val core = FakeCore()
+        val other = MailAccount("other", "other@example.test", "Fixture", label = "other@example.test")
+        core.otherAccounts = listOf(other)
+        val model = model(core); model.start()
+        model.setNickname(model.accounts.first(), " Work ")
+        assertEquals("Work", model.accounts.first().label)
+        assertEquals("Fixture", model.accounts.first().displayName)
+        assertEquals(other, model.accounts.last())
+        model.setNickname(model.accounts.first(), "  ")
+        assertNull(model.accounts.first().nickname)
+        assertEquals("fixture@example.test", model.accounts.first().label)
+    }
+
     @Test fun accountNameSavesAndUpdatesTheAccount() = runTest(dispatcher) {
         val core = FakeCore(); val model = model(core); model.start()
         model.setName(model.accounts.single(), "  Ada ")
@@ -1515,9 +1529,16 @@ internal class FakeCore : LagomCoreInterface {
     val sent = mutableListOf<ComposeDraft>()
     var snoozed: Pair<List<Long>, Long>? = null
     var accountName = "Fixture"
+    var accountNickname: String? = null
     var noAccounts = false
     var otherAccounts = emptyList<MailAccount>()
-    override suspend fun accounts() = if (noAccounts) emptyList() else listOf(MailAccount("fixture", "fixture@example.test", accountName)) + otherAccounts
+    override suspend fun accounts() = if (noAccounts) emptyList() else listOf(
+        MailAccount("fixture", "fixture@example.test", accountName, nickname = accountNickname, label = accountNickname ?: "fixture@example.test")
+    ) + otherAccounts
+    override suspend fun setAccountNickname(accountId: String, nickname: String): MailAccount {
+        accountNickname = nickname.trim().ifEmpty { null }
+        return accounts().first { it.id == accountId }
+    }
     override suspend fun setAccountName(accountId: String, name: String): MailAccount {
         accountName = name.trim().ifEmpty { "fixture@example.test" }
         return accounts().single()

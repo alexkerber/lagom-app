@@ -52,6 +52,13 @@ import Foundation
         accountList[index].displayName = trimmed.isEmpty ? accountList[index].email : trimmed
         return accountList[index]
     }
+    override func setAccountNickname(accountId: String, nickname: String) async throws -> MailAccount {
+        let index = accountList.firstIndex { $0.id == accountId }!
+        let trimmed = nickname.trimmingCharacters(in: .whitespaces)
+        accountList[index].nickname = trimmed.isEmpty ? nil : trimmed
+        accountList[index].label = trimmed.isEmpty ? accountList[index].email : trimmed
+        return accountList[index]
+    }
     var folderList: [MailFolder] = []
     var folderRows: [Int64: [MailRow]] = [:]
     override func folders(accountId: String?) async throws -> [MailFolder] { folderList.filter { accountId == nil || $0.account == accountId } }
@@ -474,6 +481,10 @@ struct ModelChecks {
 
         await model.setName("  Ada ", account: model.accounts[0])
         precondition(model.accounts[0].displayName == "Ada")
+        await model.setNickname(" Work ", account: model.accounts[0])
+        precondition(model.accounts[0].label == "Work" && model.accounts[0].displayName == "Ada")
+        await model.setNickname(" ", account: model.accounts[0])
+        precondition(model.accounts[0].nickname == nil && model.accounts[0].label == "f@example.test")
         await model.setName("", account: model.accounts[0])
         precondition(model.accounts[0].displayName == "f@example.test", "an empty name falls back to the address")
         print("MailModel: folders, Move with Undo, Empty Trash and account name passed")

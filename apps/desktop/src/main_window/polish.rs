@@ -413,7 +413,7 @@ mod tests {
         view.read_with(cx, |v, _| {
             assert!(v.live.is_none() && v.preferences_path.is_none());
             assert_eq!(v.mailbox_expanded, [true, false, false]);
-            assert_eq!(v.accounts().iter().map(|a| a.display_name.as_str()).collect::<Vec<_>>(), ["Personal", "Work"]);
+            assert_eq!(v.accounts().iter().map(|a| a.label()).collect::<Vec<_>>(), ["Personal", "Work"]);
             assert!(!v.hints.visible && v.hints.timer.is_none());
         });
         for label in ["Inbox-account-1", "message-card"] {

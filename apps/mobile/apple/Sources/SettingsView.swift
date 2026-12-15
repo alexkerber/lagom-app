@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// The Mac's Settings page: Accounts, a row per account
-/// that opens its page (Your name, Signature, Remove account), then General and About. A page in the iPad
+/// that opens its page (Nickname, Your name, Signature, Remove account), then General and About. A page in the iPad
 /// sidebar; on a phone a sheet from the mailbox menu's last item. It lists no keys: iPadOS shows them while ⌘ is held.
 struct SettingsView: View {
     let model: MailModel
@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var removing: MailAccount?
     @State private var signing: MailAccount?
     @State private var naming: MailAccount?
+    @State private var editingNickname = false
     @State private var newName = ""
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
@@ -47,14 +48,18 @@ struct SettingsView: View {
         .onChange(of: model.accounts.first?.id, initial: true) { _, id in if Storage.settingsScreen == "account" && open == nil { open = id } }
         .sheet(isPresented: $addAccount) { AddAccountView(model: model).duoRail() }
         .sheet(item: $signing) { account in SignatureView(model: model, account: account).duoRail() }
-        .alert("Your name", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
-            TextField("Your name", text: $newName).textContentType(.name)
+        .alert(editingNickname ? "Nickname" : "Your name", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+            TextField(editingNickname ? "For example Work" : "Your name", text: $newName)
+                .textContentType(editingNickname ? .nickname : .name)
             Button("Save") {
                 guard let account = naming else { return }
-                Task { await model.setName(newName, account: account) }
+                Task { [editingNickname, newName] in
+                    if editingNickname { await model.setNickname(newName, account: account) }
+                    else { await model.setName(newName, account: account) }
+                }
             }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("Shown to the people you write to, and in the sidebar.") }
+        } message: { Text(editingNickname ? "Shown in lagom only." : "Shown to the people you write to.") }
     }
 
     @ViewBuilder private var mainPage: some View {
@@ -62,7 +67,7 @@ struct SettingsView: View {
         group("Accounts", note: "The email addresses in lagom. Only you see them.") {
             ForEach(Array(model.accounts.enumerated()), id: \.element.id) { index, account in
                 if index > 0 { hairline(inset: 64) }
-                row(title: account.email, detail: accountKind(account), mark: Avatar(account: account, color: Theme.account(index), side: 32)) {
+                row(title: account.label, detail: accountKind(account), mark: Avatar(account: account, color: Theme.account(index), side: 32)) {
                     open = account.id
                 }
             }
@@ -95,7 +100,6 @@ struct SettingsView: View {
         ("Support", nil, URL(string: "https://lagommail.app/support.html")!),
     ]
 
-    /// One account, as on the Mac: Your name and Signature, then Remove account.
     @ViewBuilder private func accountPage(_ account: MailAccount, color: Color) -> some View {
         BackButton(label: "Back to Settings") { open = nil }
             .padding(.bottom, -16)
@@ -108,8 +112,15 @@ struct SettingsView: View {
             }
         }
         framed {
+            row(title: "Nickname", detail: account.nickname ?? "Shown in lagom only.") {
+                editingNickname = true
+                newName = account.nickname ?? ""
+                naming = account
+            }
+            hairline(inset: 16)
             let named = account.displayName != account.email
             row(title: "Your name", detail: named ? account.displayName : "Shown to the people you write to.") {
+                editingNickname = false
                 newName = named ? account.displayName : ""
                 naming = account
             }
@@ -174,8 +185,7 @@ private struct Avatar: View {
     let side: CGFloat
 
     var body: some View {
-        let name = account.displayName.trimmingCharacters(in: .whitespaces).isEmpty ? account.email : account.displayName
-        Text(name.first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() } ?? "")
+        Text(account.label.first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() } ?? "")
             .font(.custom(Theme.Face.display, size: side * 0.42, relativeTo: .body))
             .foregroundStyle(color)
             .frame(width: side, height: side)

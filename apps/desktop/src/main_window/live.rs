@@ -102,12 +102,8 @@ pub(super) fn sent_note(delivery: Delivery, error: Option<String>) -> String {
     }
 }
 
-/// The sidebar name of an account: its display name, or its domain.
 pub fn short_name(a: &Account) -> String {
-    if a.display_name != a.email {
-        return a.display_name.clone();
-    }
-    a.email.rsplit_once('@').map_or(a.email.clone(), |(_, d)| d.to_string())
+    a.label().to_owned()
 }
 
 // Closing a window must not recover or replace an in-flight mail worker.
@@ -1570,10 +1566,10 @@ impl MainWindow {
         let accounts = self.live.as_ref().map_or(&demo[..], |live| &live.accounts);
         // A removed account's field may hold the keys; hand them back to the window first.
         let gone = |id: &String| !accounts.iter().any(|a| &a.id == id);
-        if self.signatures.iter().chain(&self.names).any(|(id, i)| gone(id) && i.read(cx).focus_handle(cx).is_focused(window)) {
+        if self.signatures.iter().chain(&self.names).chain(&self.nicknames).any(|(id, i)| gone(id) && i.read(cx).focus_handle(cx).is_focused(window)) {
             window.focus(&self.focus);
         }
-        self.signatures.retain(|id, _| accounts.iter().any(|a| &a.id == id));
+        self.signatures.retain(|id, _| !gone(id));
         for account in accounts {
             if self.signatures.contains_key(&account.id) { continue; }
             let text = match self.live.as_ref().map_or_else(|| Ok(String::new()), |live| live.store.signature(&account.id)) {
@@ -1594,9 +1590,17 @@ impl MainWindow {
             cx.subscribe_in(&input, window, Self::escape_to_settings).detach();
             self.signatures.insert(account.id.clone(), input);
         }
-        self.names.retain(|id, _| accounts.iter().any(|a| &a.id == id));
+        self.nicknames.retain(|id, _| !gone(id));
+        self.names.retain(|id, _| !gone(id));
         for account in accounts {
             if self.names.contains_key(&account.id) { continue; }
+            let input = cx.new(|cx| TextInput::new(window, cx).bordered()
+                .placeholder("For example Work").with_text(account.nickname().unwrap_or_default()));
+            let id = account.id.clone();
+            let focus = input.read(cx).focus_handle(cx);
+            cx.on_blur(&focus, window, move |this, _, cx| this.save_nickname(&id, cx)).detach();
+            cx.subscribe_in(&input, window, Self::escape_to_settings).detach();
+            self.nicknames.insert(account.id.clone(), input);
             // A new account's name is its address; show the field empty until the person names it.
             let text = if account.display_name == account.email { "" } else { account.display_name.as_str() };
             let input = cx.new(|cx| TextInput::new(window, cx).bordered().placeholder("Your name").with_text(text));
@@ -1611,6 +1615,20 @@ impl MainWindow {
     /// Esc in an account page's field goes back to the list, like Esc outside it.
     fn escape_to_settings(&mut self, _: &Entity<TextInput>, e: &TextInputEvent, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(e, TextInputEvent::Escape) && matches!(self.page, Page::Settings(Some(_))) { self.close_account_settings(window, cx); }
+    }
+
+    fn save_nickname(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(input) = self.nicknames.get(id) else { return };
+        let Some(live) = &mut self.live else { return };
+        let Some(account) = live.accounts.iter_mut().find(|a| a.id == id) else { return };
+        let mut changed = account.clone();
+        changed.nickname = Some(input.read(cx).text().to_owned());
+        if changed.nickname() == account.nickname() { return; }
+        match live.store.with_short_lock_wait(|store| store.set_account_nickname(&changed)) {
+            Ok(()) => account.nickname = changed.nickname().map(str::to_owned),
+            Err(e) => return self.notify(format!("Could not save nickname: {e}"), cx),
+        }
+        cx.notify();
     }
 
     /// Saves "Your name" when its field loses focus. An empty name falls back to the address.
@@ -3437,6 +3455,21 @@ mod tests {
             assert_eq!(v.names[&a.id].read(cx).text(), "", "an unnamed account shows an empty name field");
             a.email.clone()
         });
+        for (typed, label) in [("  Work  ", "Work"), ("  ", email.as_str())] {
+            view.update_in(cx, |v, window, cx| {
+                window.focus(&v.nicknames[&id].read(cx).focus_handle(cx));
+                v.nicknames[&id].update(cx, |f, cx| f.set_text(typed, cx));
+            });
+            cx.run_until_parked();
+            view.update_in(cx, |v, window, _| window.focus(&v.focus));
+            cx.run_until_parked();
+            view.read_with(cx, |v, _| {
+                let live = v.live.as_ref().unwrap();
+                assert_eq!(short_name(&live.accounts[0]), label);
+                assert_eq!(live.store.account(&id).unwrap().label(), label);
+                assert_eq!(live.accounts[0].display_name, email);
+            });
+        }
         // A name saves on blur; an empty one falls back to the address.
         for (typed, saved) in [("  Alex  ", "Alex"), ("", email.as_str())] {
             view.update_in(cx, |v, window, cx| {
@@ -3449,6 +3482,7 @@ mod tests {
             view.read_with(cx, |v, _| {
                 let live = v.live.as_ref().unwrap();
                 assert_eq!(live.accounts[0].display_name, saved);
+                assert_eq!(short_name(&live.accounts[0]), email);
                 assert_eq!(live.store.accounts().unwrap().into_iter().find(|a| a.id == id).unwrap().display_name, saved);
             });
         }

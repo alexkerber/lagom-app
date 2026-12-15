@@ -76,7 +76,7 @@ impl Store {
         }
         db.pragma_update(None, "foreign_keys", true)?;
         let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 27 {
+        if version > 28 {
             return Err(Error::Invalid("store was created by a newer lagom version"));
         }
         if version == 0 {
@@ -196,6 +196,14 @@ impl Store {
                 tx.execute("ALTER TABLE events ADD COLUMN guests_omitted INTEGER NOT NULL DEFAULT 0", [])?;
             }
             tx.pragma_update(None, "user_version", 27)?;
+            tx.commit()?;
+        }
+        if version < 28 {
+            let tx = store.write_transaction()?;
+            if !tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('accounts') WHERE name='nickname')", [], |r| r.get(0))? {
+                tx.execute("ALTER TABLE accounts ADD COLUMN nickname TEXT", [])?;
+            }
+            tx.pragma_update(None, "user_version", 28)?;
             tx.commit()?;
         }
         store.db.busy_timeout(std::time::Duration::ZERO)?;
@@ -336,10 +344,17 @@ impl Store {
 
     pub fn save_account(&self, account: &Account) -> Result<()> {
         account.validate()?;
-        self.db.execute("INSERT INTO accounts(id,display_name,email,imap_host,imap_port,imap_security,imap_username,smtp_host,smtp_port,smtp_security,smtp_username,auth) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
-            ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name,email=excluded.email,
+        self.db.execute("INSERT INTO accounts(id,display_name,email,imap_host,imap_port,imap_security,imap_username,smtp_host,smtp_port,smtp_security,smtp_username,auth,nickname) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+            ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name,nickname=excluded.nickname,email=excluded.email,
             imap_host=excluded.imap_host,imap_port=excluded.imap_port,imap_security=excluded.imap_security,imap_username=excluded.imap_username,
             smtp_host=excluded.smtp_host,smtp_port=excluded.smtp_port,smtp_security=excluded.smtp_security,smtp_username=excluded.smtp_username,auth=excluded.auth",
+            params![account.id,account.display_name,account.email,account.imap.host,account.imap.port,account.imap.security.as_str(),account.imap.username,account.smtp.host,account.smtp.port,account.smtp.security.as_str(),account.smtp.username,account.auth.as_str(),account.nickname()])?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_pre_v28_account(&self, account: &Account) -> Result<()> {
+        self.db.execute("INSERT INTO accounts(id,display_name,email,imap_host,imap_port,imap_security,imap_username,smtp_host,smtp_port,smtp_security,smtp_username,auth) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
             params![account.id,account.display_name,account.email,account.imap.host,account.imap.port,account.imap.security.as_str(),account.imap.username,account.smtp.host,account.smtp.port,account.smtp.security.as_str(),account.smtp.username,account.auth.as_str()])?;
         Ok(())
     }
@@ -464,6 +479,13 @@ impl Store {
         }
         Ok(())
     }
+    pub fn set_account_nickname(&self, account: &Account) -> Result<()> {
+        account.validate()?;
+        if self.db.execute("UPDATE accounts SET nickname=?2 WHERE id=?1", params![account.id, account.nickname()])? == 0 {
+            return Err(Error::NotFound);
+        }
+        Ok(())
+    }
     /// Removes the account and, by cascade, its folders, messages and search rows. The agent log has no
     /// foreign keys, so its rows for the account (targets and recipients, Bcc too) are deleted here.
     pub fn delete_account(&self, id: &str) -> Result<()> {
@@ -525,15 +547,17 @@ impl Store {
                 r.get::<_, String>(11)?,
                 r.get::<_, Option<String>>("credential_key")?,
                 r.get::<_, Option<String>>("provider_subject")?,
+                r.get::<_, Option<String>>("nickname")?,
             ))
         })?;
         rows.map(|r| {
-            let (id, display_name, email, ih, ip, is, iu, sh, sp, ss, su, auth, credential_key, provider_subject) = r?;
+            let (id, display_name, email, ih, ip, is, iu, sh, sp, ss, su, auth, credential_key, provider_subject, nickname) = r?;
             Ok(Account {
                 credential_key, provider_subject,
                 auth: Auth::parse(&auth)?,
                 id,
                 display_name,
+                nickname,
                 email,
                 imap: ServerConfig {
                     host: ih,
@@ -660,7 +684,35 @@ mod tests {
             store.save_account(&account).unwrap();
             assert_eq!(store.accounts().unwrap(), [account.clone()]);
         }
-        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 27);
+        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
+    }
+    #[test]
+    fn nickname_migrates_v27_without_changing_the_sender() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("v27.db");
+        let store = Store::open(&path).unwrap();
+        let (imap, smtp) = crate::presets::servers("a@gmail.com").unwrap();
+        let mut a = Account::new("a@gmail.com".into(), imap, smtp).unwrap();
+        a.display_name = "Alice".into();
+        store.db.execute_batch("ALTER TABLE accounts DROP COLUMN nickname; PRAGMA user_version=27").unwrap();
+        store.insert_pre_v28_account(&a).unwrap();
+        drop(store);
+
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
+        assert_eq!(store.account(&a.id).unwrap(), a);
+        assert_eq!(a.label(), a.email);
+        a.nickname = Some("  Work ".into());
+        store.set_account_nickname(&a).unwrap();
+        let saved = store.account(&a.id).unwrap();
+        assert_eq!(saved.nickname.as_deref(), Some("Work"));
+        assert_eq!(saved.label(), "Work");
+        assert_eq!(saved.display_name, "Alice");
+        a.nickname = Some("Work\n".into());
+        assert!(store.set_account_nickname(&a).is_err());
+        a.nickname = Some("  ".into());
+        store.set_account_nickname(&a).unwrap();
+        assert_eq!(store.account(&a.id).unwrap().nickname, None);
     }
     #[test]
     fn fresh_store_enables_secure_delete() {
@@ -707,7 +759,7 @@ mod tests {
         }
         let (imap, smtp) = crate::presets::servers("a@gmail.com").unwrap();
         let account = Account::new("a@gmail.com".into(), imap, smtp).unwrap();
-        old.save_account(&account).unwrap();
+        old.insert_pre_v28_account(&account).unwrap();
         old.db.execute_batch("VACUUM; PRAGMA secure_delete=OFF").unwrap();
         let secret = "private words from a discarded draft";
         old.db.execute("INSERT INTO drafts(id,account,content) VALUES ('keep',?1,'saved'),('discard',?1,?2)",
@@ -746,6 +798,7 @@ mod tests {
             let store = Store::open(&path).unwrap();
             store.save_account(&account).unwrap();
             account.display_name = "Alice".into();
+            account.nickname = Some("Work".into());
             store.save_account(&account).unwrap();
         }
         let store = Store::open(&path).unwrap();
@@ -1409,7 +1462,7 @@ pub(crate) mod mail_tests {
         assert_eq!(old.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 15);
         let (imap, smtp) = crate::presets::servers("fixture@gmail.com").unwrap();
         let account = Account::new("fixture@example.com".into(), imap, smtp).unwrap();
-        old.save_account(&account).unwrap();
+        old.insert_pre_v28_account(&account).unwrap();
         let inbox = old.save_folder(&account.id, "INBOX", None, FolderRole::Inbox).unwrap();
         // Already-decoded v15 names must not undergo the v15 conversion again.
         let custom = old.save_folder(&account.id, "台北/R&-D", Some("/"), FolderRole::Other).unwrap();
@@ -1422,7 +1475,7 @@ pub(crate) mod mail_tests {
         let folders = [old.folder(inbox).unwrap(), old.folder(custom).unwrap()];
         drop(old);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 27);
+        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
         for message in &messages {
             assert_eq!(store.message(message.summary.id).unwrap(), *message);
             assert!(!store.inline_loaded(message.summary.id).unwrap());
@@ -1450,7 +1503,8 @@ pub(crate) mod mail_tests {
         let old = Store { db };
         let (imap, smtp) = crate::presets::servers("fixture@gmail.com").unwrap();
         let account = Account::new("fixture@example.com".into(), imap, smtp).unwrap();
-        old.save_authorized_account(&account, crate::oauth::GOOGLE_CALENDAR_SCOPES).unwrap();
+        old.insert_pre_v28_account(&account).unwrap();
+        old.set_account_scopes(&account.id, crate::oauth::GOOGLE_CALENDAR_SCOPES).unwrap();
         old.set_signature(&account.id, "Saved signature").unwrap();
         let folder = old.save_folder(&account.id, "INBOX", None, FolderRole::Inbox).unwrap();
         let message = old.save_message(&mail(&account, folder, 1)).unwrap();
@@ -1466,7 +1520,7 @@ pub(crate) mod mail_tests {
         assert_eq!(old.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 12);
         drop(old);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 27);
+        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
         assert_eq!(store.accounts().unwrap(), [account.clone()]);
         assert_eq!(store.account_scopes(&account.id).unwrap(), crate::oauth::GOOGLE_CALENDAR_SCOPES);
         assert_eq!(store.signature(&account.id).unwrap(), "Saved signature");
@@ -1493,7 +1547,7 @@ pub(crate) mod mail_tests {
         let old = Store { db };
         let (imap, smtp) = crate::presets::servers("fixture@gmail.com").unwrap();
         let account = Account::new("fixture@example.com".into(), imap, smtp).unwrap();
-        old.save_account(&account).unwrap();
+        old.insert_pre_v28_account(&account).unwrap();
         old.db.execute("UPDATE accounts SET scopes='calendar.readonly' WHERE id=?1", [&account.id]).unwrap();
         old.db.execute("INSERT INTO calendars(id,account,remote_id,name,shown,writable) VALUES (1,?1,'primary','Calendar',1,0)", [&account.id]).unwrap();
         old.db.execute_batch("INSERT INTO events(calendar,remote_id,title,start,end,start_utc,end_utc,all_day) VALUES (1,'event','Keep event','2026-11-09','2026-11-10',1,2,1);").unwrap();
@@ -1525,7 +1579,7 @@ pub(crate) mod mail_tests {
         let old = Store { db };
         let (imap, smtp) = crate::presets::servers("fixture@gmail.com").unwrap();
         let account = Account::new("fixture@example.com".into(), imap, smtp).unwrap();
-        old.save_account(&account).unwrap();
+        old.insert_pre_v28_account(&account).unwrap();
         let folder = old.save_folder(&account.id, "INBOX", None, FolderRole::Inbox).unwrap();
         let id = old.save_message(&mail(&account, folder, 1)).unwrap();
         let before = old.message(id).unwrap();
@@ -1550,7 +1604,7 @@ pub(crate) mod mail_tests {
         assert_eq!(old.db.pragma_query_value(None, "user_version", |r| r.get::<_, usize>(0)).unwrap(), version);
         drop(old);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 27);
+        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
         assert_eq!(store.accounts().unwrap(), [account.clone()]);
         assert_eq!(store.attachments(id).unwrap(), [attachment]);
         assert_eq!(store.cached_attachment(id, "2").unwrap(), if version == 11 { Some(vec![0, 255]) } else { None });
@@ -1693,7 +1747,7 @@ pub(crate) mod mail_tests {
         let old = Store { db };
         let (imap, smtp) = crate::presets::servers("fixture@fastmail.com").unwrap();
         let account = Account::new("fixture@fastmail.com".into(), imap, smtp).unwrap();
-        old.save_account(&account).unwrap();
+        old.insert_pre_v28_account(&account).unwrap();
         let folder = old.save_folder(&account.id, "INBOX", None, FolderRole::Inbox).unwrap();
         let mut root = mail(&account, folder, 1);
         root.summary.message_id = "root@test".into();
@@ -1712,7 +1766,7 @@ pub(crate) mod mail_tests {
         old.db.execute("UPDATE messages SET attachments_loaded=1", []).unwrap();
         drop(old);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 27);
+        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
         for (index, columns) in [
             ("messages_thread", vec!["account", "thread_id", "date", "id"]),
             ("messages_thread_folder", vec!["account", "thread_id", "folder", "date", "id"]),
@@ -1762,7 +1816,7 @@ pub(crate) mod mail_tests {
         let old = Store { db };
         let config = ServerConfig { host: "localhost".into(), port: 3143, security: Security::Plain, username: "fixture".into() };
         let account = Account::new("fixture@example.com".into(), config.clone(), config).unwrap();
-        old.save_account(&account).unwrap();
+        old.insert_pre_v28_account(&account).unwrap();
         let folder = old.save_folder(&account.id, "INBOX", None, FolderRole::Inbox).unwrap();
         let mut message = mail(&account, folder, 1);
         message.summary.has_attachments = false;
@@ -1784,7 +1838,7 @@ pub(crate) mod mail_tests {
         assert_eq!(old.db.pragma_query_value(None, "user_version", |r| r.get::<_, usize>(0)).unwrap(), version);
         drop(old);
         let mut store = Store::open(&path).unwrap();
-        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 27);
+        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
         assert_eq!(store.accounts().unwrap(), std::slice::from_ref(&account));
         assert_eq!(store.folder(folder).unwrap(), saved_folder);
         let mut saved_message = saved_message;
@@ -1862,7 +1916,7 @@ pub(crate) mod mail_tests {
         assert_eq!(
             s.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))
                 .unwrap(),
-            27
+            28
         );
         s.db.pragma_update(None, "user_version", 99).unwrap();
         drop(s);
@@ -1879,7 +1933,7 @@ pub(crate) mod mail_tests {
         let old = Store { db };
         let (i, o) = crate::presets::servers("a@gmail.com").unwrap();
         let a = Account::new("a@gmail.com".into(), i, o).unwrap();
-        old.save_account(&a).unwrap();
+        old.insert_pre_v28_account(&a).unwrap();
         let f = old.save_folder(&a.id, "INBOX", None, FolderRole::Inbox).unwrap();
         let mut message = save_legacy(&old, mail(&a, f, 1));
         let id = message.summary.id;
@@ -1891,7 +1945,7 @@ pub(crate) mod mail_tests {
         message.summary.thread_id = s.message(id).unwrap().summary.thread_id;
         assert_eq!(s.message(id).unwrap(), message);
         assert_eq!(s.search(&a.id, "sqlite", 100, 10, 0).unwrap(), [message.summary]);
-        assert_eq!(s.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 27);
+        assert_eq!(s.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
         let lists = s.task_lists().unwrap();
         assert_eq!(lists.iter().map(|l| (l.name.as_str(), l.position, l.account.as_deref())).collect::<Vec<_>>(), [("Work", 0, None), ("Private", 1, None)]);
         assert!(lists.iter().all(|l| s.tasks(l.id, true).unwrap().is_empty()));

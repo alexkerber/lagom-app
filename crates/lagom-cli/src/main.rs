@@ -426,7 +426,7 @@ async fn main() -> Result<()> {
                     "{}\t{}\t{}",
                     clean(&account.id),
                     clean(&account.email),
-                    clean(&account.display_name)
+                    clean(account.label())
                 );
             }
         }

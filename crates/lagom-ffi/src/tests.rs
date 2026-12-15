@@ -1753,6 +1753,24 @@ async fn account_name_is_trimmed_and_an_empty_name_falls_back_to_the_address() {
     assert!(matches!(core.set_account_name("missing".into(), "x".into()).await, Err(MailError::NotFound)));
 }
 
+#[tokio::test]
+async fn account_nickname_is_local_and_clears_to_the_address() {
+    let (_dir, core) = fixture();
+    let a = fixture_account(&core.stores.local.lock().unwrap(), "name@example.test", 1);
+    let named = core.set_account_name(a.id.clone(), "Ada".into()).await.unwrap();
+    assert_eq!(named.label, a.email);
+    let saved = core.set_account_nickname(a.id.clone(), " Work ".into()).await.unwrap();
+    assert_eq!(saved.nickname.as_deref(), Some("Work"));
+    assert_eq!(saved.label_with_email, "Work · name@example.test");
+    assert_eq!(saved.display_name, "Ada");
+    assert_eq!(core.accounts().await.unwrap()[0].label, "Work");
+    let cleared = core.set_account_nickname(a.id, "  ".into()).await.unwrap();
+    assert_eq!(cleared.nickname, None);
+    assert_eq!(cleared.label, a.email);
+    assert_eq!(cleared.label_with_email, a.email);
+    assert!(matches!(core.set_account_nickname("missing".into(), "x".into()).await, Err(MailError::NotFound)));
+}
+
 /// An IMAP server holding one message (UID 1) that moves through `destinations` in order, one connection each.
 async fn moving_server(listener: tokio::net::TcpListener, destinations: &[&str]) {
     let mut location = "INBOX".to_string();

@@ -372,7 +372,7 @@ pub struct MainWindow {
     week: week::Week,
     task_undo: Option<i64>,
     signatures: HashMap<String, Entity<TextInput>>,
-    /// "Your name" on each account's Settings page.
+    nicknames: HashMap<String, Entity<TextInput>>,
     names: HashMap<String, Entity<TextInput>>,
     /// The open account's Remove waits for a yes.
     confirm_remove_account: bool,
@@ -554,6 +554,7 @@ impl MainWindow {
             week: week::Week::default(),
             task_undo: None,
             signatures: HashMap::new(),
+            nicknames: HashMap::new(),
             names: HashMap::new(),
             confirm_remove_account: false,
             remove_note: String::new(),
@@ -1988,8 +1989,8 @@ impl MainWindow {
                         .flex()
                         .flex_col()
                         .min_w(px(0.))
-                        .child(div().text_color(t.ink).font_weight(FontWeight::MEDIUM).one_line().child(name))
-                        .child(div().text_size(px(size::SMALL)).text_color(t.ink2).one_line().child(address)),
+                        .child(div().text_color(t.ink).font_weight(FontWeight::MEDIUM).one_line().child(name.clone()))
+                        .when(name != address, |d| d.child(div().text_size(px(size::SMALL)).text_color(t.ink2).one_line().child(address))),
                 )
         };
         let accounts: Vec<(SharedString, SharedString, bool)> = match &self.live {
@@ -3083,6 +3084,7 @@ impl Render for MainWindow {
                     appearance: self.panes.appearance,
                     task_lists: &self.today.lists,
                     default_list: self.today.default,
+                    nicknames: &self.nicknames,
                     names: &self.names,
                     signatures: &self.signatures,
                     password: self.new_password.as_ref(),

@@ -183,8 +183,8 @@ struct CalendarAccessButtons: View {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(accounts, id: \.id) { account in
                     CalendarAccessButton(planner: planner, model: model, account: account,
-                                         title: account.googleHostedPassword ? "Sign in with Google · \(account.email)" : accounts.count == 1 ? (tasks ? "Allow Google Tasks access" : "Show your Google Calendar")
-                                            : "\(tasks ? "Allow Google Tasks" : "Show calendar") · \(account.email)")
+                                         title: account.googleHostedPassword ? "Sign in with Google · \(account.labelWithEmail)" : accounts.count == 1 ? (tasks ? "Allow Google Tasks access" : "Show your Google Calendar")
+                                            : "\(tasks ? "Allow Google Tasks" : "Show calendar") · \(account.labelWithEmail)")
                 }
             }
         }

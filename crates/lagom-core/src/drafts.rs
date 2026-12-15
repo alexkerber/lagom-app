@@ -416,7 +416,7 @@ mod tests {
         let store = Store { db };
         let (imap, smtp) = crate::presets::servers("sender@gmail.com").unwrap();
         let account = crate::account::Account::new("sender@gmail.com".into(), imap, smtp).unwrap();
-        store.save_account(&account).unwrap();
+        store.insert_pre_v28_account(&account).unwrap();
         store.db.execute_batch("CREATE TABLE mobile_draft_times (id TEXT PRIMARY KEY REFERENCES drafts(id) ON DELETE CASCADE, updated INTEGER NOT NULL);
             CREATE TRIGGER mobile_draft_insert AFTER INSERT ON drafts BEGIN
                 INSERT INTO mobile_draft_times VALUES (new.id,unixepoch());
@@ -432,6 +432,6 @@ mod tests {
             ('mobile_draft_times','mobile_draft_insert','mobile_draft_update')", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         assert_eq!(store.draft_row("old").unwrap().updated, 0);
         assert_eq!(store.draft("old").unwrap(), draft);
-        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 27);
+        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
     }
 }

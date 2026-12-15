@@ -97,7 +97,7 @@ impl MainWindow {
                 if account.auth != lagom_core::account::Auth::OAuth(oauth::Provider::Google)
                     || !oauth::calendar_writable(&live.store.account_scopes(&account.id)?) { continue; }
                 for calendar in live.store.calendars(&account.id)?.into_iter().filter(|c| c.writable) {
-                    calendars.push((account.id.clone(), calendar.remote_id, format!("{} · {}", calendar.name, account.email)));
+                    calendars.push((account.id.clone(), calendar.remote_id, format!("{} · {}", calendar.name, account.label())));
                 }
             }
             Ok(calendars)

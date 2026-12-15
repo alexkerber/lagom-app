@@ -678,6 +678,10 @@ internal class MailModel(
         clearSelection()
         try { core.emptyTrash(accountId) } finally { emptyingTrash = false; reload() }
     }
+    suspend fun setNickname(account: MailAccount, nickname: String) {
+        val saved = core?.setAccountNickname(account.id, nickname) ?: return
+        accounts = accounts.map { if (it.id == saved.id) saved else it }
+    }
     /** "Your name" on desktop. An empty name falls back to the address. */
     suspend fun setName(account: MailAccount, name: String) {
         val saved = core?.setAccountName(account.id, name) ?: return

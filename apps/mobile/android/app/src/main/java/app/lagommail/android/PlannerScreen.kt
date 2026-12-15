@@ -730,9 +730,9 @@ private const val NEW_LIST = Long.MIN_VALUE
     LaunchedEffect(opening) { if (opening) { delay(2_000); opening = false } }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         accounts.forEach { account ->
-            val title = if (account.googleHostedPassword) "Sign in with Google · ${account.email}"
+            val title = if (account.googleHostedPassword) "Sign in with Google · ${account.labelWithEmail}"
                 else if (accounts.size == 1) (if (tasks) "Allow Google Tasks access" else "Show your Google Calendar")
-                else "${if (tasks) "Allow Google Tasks" else "Show calendar"} · ${account.email}"
+                else "${if (tasks) "Allow Google Tasks" else "Show calendar"} · ${account.labelWithEmail}"
             HouseButton(if (model.signingIn) "Connecting…" else title, if (tasks) R.drawable.ic_todo else R.drawable.ic_calendar, primary = true,
                 enabled = !model.signingIn && !opening) {
                 opening = true

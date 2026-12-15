@@ -115,7 +115,8 @@ import kotlinx.coroutines.CancellationException
                 }
                 DropdownMenu(fromMenu, { fromMenu = false }) {
                     model.accounts.forEach { account ->
-                        DropdownMenuItem(text = { Text(account.email) }, onClick = { fromMenu = false; model.perform { model.changeComposeAccount(account.id) } })
+                        DropdownMenuItem(text = { Text(account.labelWithEmail) },
+                            onClick = { fromMenu = false; model.perform { model.changeComposeAccount(account.id) } })
                     }
                 }
             }
@@ -397,22 +398,26 @@ internal class AccountForm(val choosing: Boolean = false, val fromList: Boolean 
     }
 }
 
-/** Desktop's "Your name": shown to the people you write to. An empty name falls back to the address. */
-@Composable internal fun NameDialog(model: MailModel, account: MailAccount, close: () -> Unit) {
-    var text by rememberSaveable(account.id) { mutableStateOf(if (account.displayName == account.email) "" else account.displayName) }
+@Composable internal fun NameDialog(model: MailModel, account: MailAccount, nickname: Boolean, close: () -> Unit) {
+    var text by rememberSaveable(account.id, nickname) {
+        mutableStateOf(if (nickname) account.nickname.orEmpty() else account.displayName.takeUnless { it == account.email }.orEmpty())
+    }
     var saving by remember(account.id) { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = { if (!saving) close() }, title = { Text("Your name") }, text = {
+    AlertDialog(onDismissRequest = { if (!saving) close() }, title = { Text(if (nickname) "Nickname" else "Your name") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(account.email, style = MaterialTheme.typography.bodySmall)
             OutlinedTextField(text, { text = it }, enabled = !saving, singleLine = true,
-                label = { Text("Shown to the people you write to") }, modifier = Modifier.fillMaxWidth())
+                label = { Text(if (nickname) "Shown in lagom only." else "Shown to the people you write to") },
+                placeholder = { if (nickname) Text("For example Work") }, modifier = Modifier.fillMaxWidth())
         }
     }, confirmButton = {
         TextButton(enabled = !saving, modifier = Modifier.heightIn(min = 48.dp), onClick = {
             saving = true
             model.perform {
-                try { model.setName(account, text); close() }
-                finally { saving = false }
+                try {
+                    if (nickname) model.setNickname(account, text) else model.setName(account, text)
+                    close()
+                } finally { saving = false }
             }
         }) { Text("Save") }
     }, dismissButton = {
