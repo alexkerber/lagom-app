@@ -143,7 +143,8 @@ impl Account {
     /// Falls back to the full address when another account in `all` would get the same short label.
     pub fn short_label(&self, all: &[Account]) -> String {
         let short = self.shortened();
-        if all.iter().any(|a| a.id != self.id && a.shortened() == short) { return self.email.clone(); }
+        // Another account's short label or its address (a fallback below) would look the same.
+        if all.iter().any(|a| a.id != self.id && (a.shortened() == short || a.email == short)) { return self.email.clone(); }
         short
     }
     fn shortened(&self) -> String {
@@ -257,6 +258,10 @@ mod tests {
         let all = [a.clone(), b.clone()];
         assert_eq!(a.short_label(&all), "alex.kerber@gmail.com");
         assert_eq!(b.short_label(&all), "alex.kerber.work@gmail.com");
+        // A nickname that reads as another account's address does not hide that account.
+        let mut c = Account { id: "c".into(), ..account("c@x.se") };
+        c.nickname = Some("alex.kerber@gmail.com".into());
+        assert_eq!(c.short_label(&[a.clone(), b.clone(), c.clone()]), "c@x.se");
         let mut named = account("A very long account nickname@x.se");
         named.nickname = Some("A very long account nickname".into());
         assert_eq!(named.short_label(&[]), "A very long account nickname");

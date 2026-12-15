@@ -245,7 +245,7 @@ struct SidebarView: View {
                     open(.inbox, account: account.id)
                 }
                 .padding(.leading, 16)
-                .accessibilityLabel("\(account.label) Inbox")
+                .accessibilityLabel("\(account.labelWithEmail) Inbox")
             }
         }
         mailbox(.later, count: planner.later(account: nil))
@@ -262,7 +262,7 @@ struct SidebarView: View {
                 let own = model.folders.filter { $0.account == account.id }
                 if model.accounts.count > 1 {
                     Text(account.shortLabel).lagomFont(.small).foregroundStyle(Theme.secondary).lineLimit(1)
-                        .accessibilityLabel(account.label)
+                        .accessibilityLabel(account.labelWithEmail)
                         .padding(.horizontal, 10).padding(.top, 6)
                 }
                 ForEach(own, id: \.id) { folder in
@@ -288,7 +288,7 @@ struct SidebarView: View {
                 HStack(spacing: 10) {
                     Circle().fill(model.accounts.count > 1 ? Theme.account(index) : Theme.accent).frame(width: 8, height: 8)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(account.shortLabel).lagomFont(.base, .medium).lineLimit(1).accessibilityLabel(account.label)
+                        Text(account.shortLabel).lagomFont(.base, .medium).lineLimit(1).accessibilityLabel(account.labelWithEmail)
                         if account.label != account.email {
                             Text(account.email).lagomFont(.small).foregroundStyle(Theme.secondary).lineLimit(1).truncationMode(.middle)
                         }
