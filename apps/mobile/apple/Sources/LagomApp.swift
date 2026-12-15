@@ -405,7 +405,7 @@ struct MailView: View {
                 ForEach(MailboxChoice.allCases) { Text($0.rawValue).tag(Optional($0)) }
             }
             ForEach(model.accounts.filter { model.accountID == nil || $0.id == model.accountID }, id: \.id) { account in
-                Section(model.accounts.count > 1 ? account.displayName : "Folders") {
+                Section(model.accounts.count > 1 ? account.label : "Folders") {
                     ForEach(model.folders.filter { $0.account == account.id }, id: \.id) { folder in
                         Button { model.open(folder) } label: {
                             if model.folder?.id == folder.id { Label(folder.path, systemImage: "checkmark") } else { Text(folder.path) }
@@ -416,7 +416,7 @@ struct MailView: View {
             }
             Picker("Account", selection: Binding(get: { model.accountID }, set: { model.folder = nil; model.accountID = $0 })) {
                 Text("All accounts").tag(String?.none)
-                ForEach(model.accounts, id: \.id) { Text($0.email).tag(Optional($0.id)) }
+                ForEach(model.accounts, id: \.id) { Text($0.labelWithEmail).tag(Optional($0.id)) }
             }
             // The menu is a phone's sidebar, so Settings closes it as on the Mac; accounts and their names,
             // signatures and removal live there.
@@ -675,7 +675,7 @@ struct MailView: View {
     private var title: String {
         if let folder = model.folder { return folder.name }
         guard model.mailbox == .inbox, let id = model.accountID, let account = model.accounts.first(where: { $0.id == id }) else { return model.mailbox.rawValue }
-        return account.displayName
+        return account.label
     }
 
     /// The reading pane's toolbar over the message: Reply, Later, More, and Done filled, as on every platform.

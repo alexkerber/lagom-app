@@ -28,8 +28,9 @@ enum AppSection: String, CaseIterable, Identifiable {
 
 /// Settings' account row, as on the Mac: "Personal · Email and password"; the name only when it is not the address.
 func accountKind(_ account: MailAccount) -> String {
-    let name = account.displayName == account.email ? "" : account.displayName
-    return [name, account.kind].filter { !$0.isEmpty }.joined(separator: " · ")
+    let address = account.nickname == nil || account.label == account.email ? "" : account.email
+    let name = account.displayName == account.email || account.displayName == account.label ? "" : account.displayName
+    return [address, name, account.kind].filter { !$0.isEmpty }.joined(separator: " · ")
 }
 
 /// What the window shows: nothing until the store has its accounts, the intro without an account,

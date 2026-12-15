@@ -38,9 +38,16 @@ fn network<T>(future: impl Future<Output = lagom_core::Result<T>>) -> lagom_core
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct MailAccount { pub id: String, pub email: String, pub display_name: String,
     /// How it signs in, in Settings' words ("Email and password", "Google account").
-    #[uniffi(default = "")] pub kind: String, #[uniffi(default = false)] pub google_hosted_password: bool }
+    #[uniffi(default = "")] pub kind: String, #[uniffi(default = false)] pub google_hosted_password: bool,
+    #[uniffi(default = None)] pub nickname: Option<String>,
+    #[uniffi(default = "")] pub label: String,
+    #[uniffi(default = "")] pub label_with_email: String }
 impl From<Account> for MailAccount {
-    fn from(a: Account) -> Self { Self { google_hosted_password: a.google_hosted_password(), kind: a.auth.kind().into(), id: a.id, email: a.email, display_name: a.display_name } }
+    fn from(a: Account) -> Self {
+        Self { google_hosted_password: a.google_hosted_password(), kind: a.auth.kind().into(),
+            label: a.label().into(), label_with_email: a.label_with_email(), nickname: a.nickname().map(str::to_owned),
+            id: a.id, email: a.email, display_name: a.display_name }
+    }
 }
 #[derive(Clone, Debug, uniffi::Enum)]
 pub enum TransportSecurity { Tls, StartTls, Plain }
@@ -494,6 +501,14 @@ impl LagomCore {
             let name = name.trim();
             a.display_name = if name.is_empty() { a.email.clone() } else { name.to_string() };
             s.set_account_name(&a)?;
+            Ok(a.into())
+        }).await
+    }
+    pub async fn set_account_nickname(&self, account_id: String, nickname: String) -> Result<MailAccount> {
+        self.run(move |s| {
+            let mut a = account(s, &account_id)?;
+            a.nickname = Some(nickname);
+            s.set_account_nickname(&a)?;
             Ok(a.into())
         }).await
     }

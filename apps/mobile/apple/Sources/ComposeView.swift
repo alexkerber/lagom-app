@@ -137,7 +137,7 @@ struct ComposeView: View {
                                 } catch { self.error = error.localizedDescription }
                             }
                         })) {
-                            ForEach(model.accounts, id: \.id) { Text($0.email).tag($0.id) }
+                            ForEach(model.accounts, id: \.id) { Text($0.labelWithEmail).tag($0.id) }
                         }
                     } label: {
                         HStack(spacing: 4) {

@@ -724,7 +724,7 @@ mod tests {
         let store = Store { db };
         let (imap, smtp) = crate::presets::servers("sender@gmail.com").unwrap();
         let account = Account::new("sender@example.com".into(), imap, smtp).unwrap();
-        store.save_account(&account).unwrap();
+        store.insert_pre_v28_account(&account).unwrap();
         let draft = Draft { id: "interrupted".into(), account: account.id.clone(), text: "keep me".into(), ..Default::default() };
         let mail = Outgoing { to: vec!["recipient@example.com".into()], ..Default::default() };
         let interrupted = "interrupted";

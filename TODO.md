@@ -5,6 +5,9 @@
       OAuth, FFI, desktop Calendar and sign-in tests passed. iOS built for testing. Android debug assembly and JVM tests passed.
       Live Google consent and device timing remain unverified.
 
+- [ ] Accounts get a local nickname (Settings), shown in the sidebar and account lists instead of the sender name. Branch `feat/account-nickname`; closes with its merged PR.
+      - [ ] Without a nickname the sidebar shows the full address, cut at the end. Two long addresses with the same start may look the same. Not checked on screen; consider cutting in the middle.
+      - [ ] iOS and Android: a reload that started before a nickname or name save can show the old value until the next refresh. The store keeps the new one.
 - [ ] First sign-in to a large Gmail inbox (measured with a real account, release 0.1.32 desktop, debug iOS simulator and Android emulator):
       - iOS: the mail list shows placeholders for about 2 minutes (screen recording, consent to first row) while the tab badge already counts unread mail and the header says "500 left · syncing". Show stored messages as they arrive. #337 shows rows as they arrive; not measured on a device.
       - iOS and Android Calendar show "Calendar not synced yet." right after sign-in, although sign-in should refresh the planner first (see the item above). #337 refreshes the planner during sign-in; not measured on a device.

@@ -678,7 +678,9 @@ mod tests {
     }
     #[test]
     fn reply_and_bcc_envelope() {
-        let a = account();
+        let mut a = account();
+        a.display_name = "Alice".into();
+        a.nickname = Some("Private".into());
         let m = compose(
             &a,
             &Outgoing {
@@ -696,6 +698,8 @@ mod tests {
         )
         .unwrap();
         let raw = String::from_utf8(m.formatted()).unwrap();
+        assert!(raw.contains("From: Alice <a@gmail.com>"));
+        assert!(!raw.contains("Private"));
         assert!(!raw.to_ascii_lowercase().contains("bcc:"));
         assert!(!raw.contains("hidden@example.com"));
         assert!(raw.contains("In-Reply-To: <parent@test>"));

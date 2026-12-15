@@ -47,7 +47,7 @@ impl MainWindow {
             let signing_in = state == Some(&SyncState::SigningIn);
             controls = controls.child(div().flex().items_center().gap(px(8.))
                 .children(state.map(|state| icon(polish::sync_icon(state), t.ink2, 16.)))
-                .child(mono(account.email.clone(), t.ink2))
+                .child(mono(account.label_with_email(), t.ink2))
                 .when(!allowed || signing_in, |d| d.child(button(&t, if signing_in { "Cancel sign-in" } else if account.google_hosted_password() { "Sign in with Google" } else { "Show your Google Calendar" }, None)
                     .debug_selector(move || format!("allow-calendar-{ix}"))
                     .on_click(cx.listener(move |this, _, _, cx| {

@@ -321,7 +321,10 @@ fn matrix(t: &Theme, a: &Agents, accounts: &[Account], colors: &[Rgba], cx: &mut
     for (ix, account) in accounts.iter().enumerate() {
         let label = div().flex().items_center().gap(px(10.))
             .child(super::avatar(account, colors[ix], 24.))
-            .child(div().min_w(px(0.)).one_line().child(account.email.clone()));
+            .child(div().flex().flex_col().min_w(px(0.))
+                .child(div().one_line().child(account.label().to_owned()))
+                .when(account.label() != account.email, |d| d.child(
+                    div().text_size(px(size::SNIPPET)).text_color(t.ink2).one_line().child(account.email.clone()))));
         rows = rows.child(row(label, &account.id, &account.id, false));
     }
     rows

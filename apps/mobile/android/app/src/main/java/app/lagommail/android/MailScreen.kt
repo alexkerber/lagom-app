@@ -161,12 +161,12 @@ internal fun Mailbox.label(): String = when (this) {
                     if (owners.isNotEmpty()) HorizontalDivider()
                     folders.forEach { folder ->
                         val account = model.accounts.find { it.id == folder.account }?.takeIf { model.accounts.size > 1 }
-                        DropdownMenuItem(text = { Text(account?.let { "${folder.path} · ${it.displayName}" } ?: folder.path) }, onClick = {
+                        DropdownMenuItem(text = { Text(account?.let { "${folder.path} · ${it.label}" } ?: folder.path) }, onClick = {
                             menu = false; model.perform { model.openFolder(folder) }
                         })
                     }
                     owners.forEach { account ->
-                        DropdownMenuItem(text = { Text(if (owners.size > 1) "New folder in ${account.displayName}" else "New folder") },
+                        DropdownMenuItem(text = { Text(if (owners.size > 1) "New folder in ${account.label}" else "New folder") },
                             enabled = !model.folderActionsBusy, onClick = { menu = false; model.newFolder = NewFolder(account.id) })
                     }
                     HorizontalDivider()
@@ -174,7 +174,7 @@ internal fun Mailbox.label(): String = when (this) {
                         menu = false; model.perform { model.changeScope(null, model.mailbox) }
                     })
                     model.accounts.forEach { account ->
-                        DropdownMenuItem(text = { Text(account.email) }, onClick = {
+                        DropdownMenuItem(text = { Text(account.labelWithEmail) }, onClick = {
                             menu = false; model.perform { model.changeScope(account.id, model.mailbox) }
                         })
                     }

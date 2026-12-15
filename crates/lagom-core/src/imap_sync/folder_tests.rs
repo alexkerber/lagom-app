@@ -194,7 +194,7 @@ async fn review_upgrade_preserves_encoded_folders_and_local_mail() {
         db.execute_batch(schema).unwrap();
     }
     let mut old = Store { db };
-    old.save_account(&imap.account).unwrap();
+    old.insert_pre_v28_account(&imap.account).unwrap();
     let mut saved = Vec::new();
     for (wire, decoded) in names {
         let folder = old.save_folder(&imap.account.id, wire, Some("/"), FolderRole::Other).unwrap();

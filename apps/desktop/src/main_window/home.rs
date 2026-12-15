@@ -648,6 +648,6 @@ mod tests {
         let at = cx.debug_bounds("home-unread").unwrap().center();
         cx.simulate_click(at, Default::default());
         assert!(view.read_with(cx, |v, _| matches!(v.page, Page::Mail) && v.inbox.open.is_none()));
-        assert_eq!(mail::demo_accounts().iter().map(|a| a.display_name.as_str()).collect::<Vec<_>>(), ["Personal", "Work"]);
+        assert_eq!(mail::demo_accounts().iter().map(|a| a.label()).collect::<Vec<_>>(), ["Personal", "Work"]);
     }
 }

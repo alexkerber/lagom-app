@@ -713,7 +713,7 @@ impl MainWindow {
                     let allowed = self.today.task_access.contains(&id);
                     Some(div().flex().items_center().gap(px(8.)).px(px(PAGE_GUTTER)).debug_selector({ let id = id.clone(); move || format!("tasks-sync-{id}") })
                         .child(icon(if matches!(state, Some(crate::sync::SyncState::Failed(_))) { "icons/cloud-off.svg" } else { "icons/cloud.svg" }, t.ink2, 16.))
-                        .child(mono(account.email.clone(), t.ink2))
+                        .child(mono(account.label_with_email(), t.ink2))
                         .when(allowed, |d| d.child(mono(text.to_owned(), t.ink2)))
                         .when(!allowed, |d| d.child(button(&t, if signing_in { "Cancel sign-in" } else { "Allow Google Tasks access" }, None)
                             .debug_selector({ let id = id.clone(); move || format!("allow-tasks-{id}") })

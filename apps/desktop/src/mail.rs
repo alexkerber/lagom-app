@@ -396,6 +396,7 @@ pub fn demo_accounts() -> Vec<lagom_core::account::Account> {
             provider_subject: None,
             credential_key: None,
             display_name: name.into(),
+            nickname: Some(name.into()),
             email: email.into(),
             imap: server(&format!("imap.{domain}"), 993, email),
             smtp: server(&format!("smtp.{domain}"), 465, email),

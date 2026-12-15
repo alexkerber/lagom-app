@@ -2049,6 +2049,7 @@ mod tests {
         // A new name while the browser is open still finishes the sign-in.
         let before = account.clone();
         account.display_name = "Fixture Name".into();
+        account.nickname = Some("Work".into());
         worker.store.save_account(&account).unwrap();
         worker.signed_in(Ok(signed_fixture(before, "")));
         worker.idle.remove(&account.id).unwrap().abort();
@@ -2057,7 +2058,7 @@ mod tests {
         assert!(!worker.reauth_required.contains(&account.id));
         assert!(matches!(worker.deferred.pop_front(), Some(Cmd::Sync(Some(id))) if id == account.id));
         let saved = worker.store.accounts().unwrap().pop().unwrap();
-        assert_eq!((saved.id, saved.display_name), (account.id.clone(), account.display_name.clone()));
+        assert_eq!((saved.id, saved.display_name, saved.nickname), (account.id.clone(), account.display_name.clone(), account.nickname.clone()));
         assert_eq!(worker.store.folders(&account.id, now()).unwrap()[0].id, folder);
         assert_eq!(worker.store.due_outbox(&account.id, i64::MAX).unwrap(), [id]);
         drop(worker);

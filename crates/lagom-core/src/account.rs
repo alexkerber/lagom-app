@@ -97,6 +97,7 @@ pub struct Account {
     pub provider_subject: Option<String>,
     pub credential_key: Option<String>,
     pub display_name: String,
+    pub nickname: Option<String>,
     pub email: String,
     pub imap: ServerConfig,
     pub smtp: ServerConfig,
@@ -109,6 +110,7 @@ impl Account {
             provider_subject: None,
             credential_key: None,
             display_name: email.clone(),
+            nickname: None,
             email,
             imap,
             smtp,
@@ -124,11 +126,21 @@ impl Account {
                 .any(|c| c.is_whitespace() || c.is_control())
             || self.email.parse::<lettre::Address>().is_err()
             || self.display_name.chars().any(char::is_control)
+            || self.nickname.as_ref().is_some_and(|s| s.chars().any(char::is_control))
         {
             return Err(Error::Invalid("invalid account"));
         }
         self.imap.validate()?;
         self.smtp.validate()
+    }
+    pub fn nickname(&self) -> Option<&str> {
+        self.nickname.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+    pub fn label(&self) -> &str {
+        self.nickname().unwrap_or(&self.email)
+    }
+    pub fn label_with_email(&self) -> String {
+        if self.label() == self.email { self.email.clone() } else { format!("{} · {}", self.label(), self.email) }
     }
     pub fn google_hosted_password(&self) -> bool {
         self.auth == Auth::Password && self.imap.host.eq_ignore_ascii_case(Provider::Google.imap_host())

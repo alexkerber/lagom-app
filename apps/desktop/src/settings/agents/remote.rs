@@ -185,7 +185,7 @@ pub(super) fn view(
                     on.then_some(t.accent),
                 )
                 .id(("remote-account", ix))
-                .child(account.email.clone()),
+                .child(account.label_with_email()),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(f) = &mut this.agents.remote {

@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.sp
 import app.lagommail.core.MailAccount
 
 /** The Mac's Settings page: Accounts, a row per account that
- *  opens its page (Your name, Signature, Remove account), then General and About. From the mailbox menu's last item;
+ *  opens its page (Nickname, Your name, Signature, Remove account), then General and About. From the mailbox menu's last item;
  *  the same page as iOS, without keyboard shortcuts. */
 @Composable internal fun SettingsScreen(model: MailModel, close: () -> Unit) {
     val context = LocalContext.current
@@ -45,6 +45,7 @@ import app.lagommail.core.MailAccount
     var removing by remember { mutableStateOf<MailAccount?>(null) }
     // The open editor survives rotation by its account's id; its text is saved in the dialog.
     var signing by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingNickname by rememberSaveable { mutableStateOf(false) }
     var naming by rememberSaveable { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf<String?>(null) }
     fun open(intent: Intent) = try { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -65,12 +66,15 @@ import app.lagommail.core.MailAccount
             horizontalAlignment = Alignment.CenterHorizontally) {
             // The Mac's 600 dp column, centred on a tablet.
             Column(Modifier.widthIn(max = 600.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(32.dp)) {
-                if (index >= 0) AccountPage(model.accounts[index], accountAccent(index), { naming = it.id }, { signing = it.id }, { removing = it })
+                if (index >= 0) AccountPage(model.accounts[index], accountAccent(index), { nickname ->
+                    editingNickname = nickname
+                    naming = open
+                }, { signing = it.id }, { removing = it })
                 else {
                     Group("Accounts", "The email addresses in lagom. Only you see them.") {
                         model.accounts.forEachIndexed { at, account ->
                             if (at > 0) Hairline()
-                            SettingsRow(account.email, detail = accountKind(account), mark = { Avatar(account, accountAccent(at), 32) }) { open = account.id }
+                            SettingsRow(account.label, detail = accountKind(account), mark = { Avatar(account, accountAccent(at), 32) }) { open = account.id }
                         }
                         if (model.accounts.isNotEmpty()) Hairline(16)
                         SettingsRow("Add account", chevron = false, tint = lagom.accent, enabled = model.core != null) {
@@ -98,7 +102,7 @@ import app.lagommail.core.MailAccount
         }
     } }
     signature?.let { account -> SignatureScreen(model, account) { signing = null } }
-    model.accounts.firstOrNull { it.id == naming }?.let { account -> NameDialog(model, account) { naming = null } }
+    model.accounts.firstOrNull { it.id == naming }?.let { account -> NameDialog(model, account, editingNickname) { naming = null } }
     // The Mac's words: the question names the account, Keep is the way out.
     // Only on the open account's page: Back while the words load leaves the question behind.
     removing?.takeIf { it.id == open }?.let { account ->
@@ -122,10 +126,11 @@ private val About = listOf(
 
 /** "Personal · Email and password", as the Mac's row. */
 internal fun accountKind(account: MailAccount): String =
-    listOf(account.displayName.takeIf { it != account.email }.orEmpty(), account.kind).filter { it.isNotEmpty() }.joinToString(" · ")
+    listOfNotNull(account.email.takeIf { account.nickname != null && account.label != it },
+        account.displayName.takeIf { it != account.email && it != account.label }, account.kind)
+        .filter { it.isNotEmpty() }.joinToString(" · ")
 
-/** One account, as on the Mac: Your name and Signature, then Remove account. */
-@Composable private fun AccountPage(account: MailAccount, color: Color, name: (MailAccount) -> Unit, sign: (MailAccount) -> Unit,
+@Composable private fun AccountPage(account: MailAccount, color: Color, name: (Boolean) -> Unit, sign: (MailAccount) -> Unit,
     remove: (MailAccount) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Avatar(account, color, 48)
@@ -136,8 +141,10 @@ internal fun accountKind(account: MailAccount): String =
         }
     }
     Rows {
+        SettingsRow("Nickname", detail = account.nickname ?: "Shown in lagom only.") { name(true) }
+        Hairline(16)
         val named = account.displayName != account.email
-        SettingsRow("Your name", detail = if (named) account.displayName else "Shown to the people you write to.") { name(account) }
+        SettingsRow("Your name", detail = if (named) account.displayName else "Shown to the people you write to.") { name(false) }
         Hairline(16)
         SettingsRow("Signature", detail = "Added to new mail, replies and forwards.") { sign(account) }
     }
@@ -180,9 +187,8 @@ internal fun accountKind(account: MailAccount): String =
 
 /** The Mac's account mark: the initial in the account's colour on a tint of it. */
 @Composable private fun Avatar(account: MailAccount, color: Color, side: Int) {
-    val name = account.displayName.ifBlank { account.email }
     Box(Modifier.size(side.dp).background(color.copy(alpha = 0.18f), CircleShape).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-        Text(name.firstOrNull { it.isLetterOrDigit() }?.uppercase().orEmpty(), color = color, fontFamily = DisplayFace,
+        Text(account.label.firstOrNull { it.isLetterOrDigit() }?.uppercase().orEmpty(), color = color, fontFamily = DisplayFace,
             fontSize = (side * 0.42f).sp)
     }
 }

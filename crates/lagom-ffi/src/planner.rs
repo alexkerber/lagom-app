@@ -363,6 +363,7 @@ fn seed(data_dir: String, without_calendar: Option<Option<String>>) -> Result<()
     for (name, email) in [("Personal", "you@home.example"), ("Work", "you@work.example")] {
         let mut a = Account::new(email.into(), server("imap.example", email), server("smtp.example", email))?;
         a.display_name = name.into();
+        a.nickname = Some(name.into());
         if let (Some(Some(scopes)), true) = (&without_calendar, accounts.is_empty()) {
             a.auth = lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google);
             s.save_authorized_account(&a, scopes)?;

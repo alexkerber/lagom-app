@@ -761,6 +761,14 @@ final class MailModel: SyncProgress {
         await reload()
     }
 
+    func setNickname(_ nickname: String, account: MailAccount) async {
+        guard let core else { return }
+        do {
+            let saved = try await core.setAccountNickname(accountId: account.id, nickname: nickname)
+            accounts = accounts.map { $0.id == saved.id ? saved : $0 }
+        } catch { self.error = error.localizedDescription }
+    }
+
     /// "Your name" on desktop. An empty name falls back to the address.
     func setName(_ name: String, account: MailAccount) async {
         guard let core else { return }
