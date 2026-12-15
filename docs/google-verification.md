@@ -312,8 +312,8 @@ Google's rules: the consent screen shows every scope, expanded with "Show all se
    - Done (archive): the message leaves the Gmail Inbox and stays in All Mail.
    - Move to a label: the label shows in Gmail.
    - Move to Trash, then empty Trash: the message is gone from the Gmail Trash.
-   - Write a new message with an attachment and send it: it shows in Gmail Sent with the attachment.
-   - Reply and forward: both show in Gmail Sent.
+   - Write a new message and send it: it shows in Gmail Sent.
+   - Reply, and forward a message with attachments: both show in Gmail Sent, the forward with its attachments.
    - Start a draft and close it: it shows in Gmail Drafts.
 3. Calendar, each step followed by Google Calendar on the web:
    - Create an event with a place and a guest.
