@@ -143,17 +143,19 @@ impl Account {
         // shortcut: count characters in the 220 px sidebar with an unread count until rows can measure text width.
         const MAX_CHARS: usize = 16;
         if let Some(name) = self.nickname() { return name.to_owned(); }
-        let len = self.email.chars().count();
-        if len <= MAX_CHARS { return self.email.clone(); }
-        let Some((local, _)) = self.email.rsplit_once('@') else { return self.email.clone() };
-        let local_len = local.chars().count();
-        let omitted = len + 1 - MAX_CHARS;
-        let prefix = local_len.saturating_sub(omitted).max(3).min(local_len);
-        let mut chars = self.email.chars();
-        let mut label: String = chars.by_ref().take(prefix).collect();
-        label.push('…');
-        label.extend(chars.skip(omitted));
-        label
+        if self.email.chars().count() <= MAX_CHARS { return self.email.clone(); }
+        let Some((local, domain)) = self.email.rsplit_once('@') else { return self.email.clone() };
+        let domain_len = domain.chars().count();
+        // Keep "@domain" whole with as much of the start as fits; else the domain alone; else its end.
+        if domain_len + 3 <= MAX_CHARS {
+            let start: String = local.chars().take(MAX_CHARS - domain_len - 2).collect();
+            format!("{start}…@{domain}")
+        } else if domain_len <= MAX_CHARS {
+            domain.to_owned()
+        } else {
+            let end: String = domain.chars().skip(domain_len + 1 - MAX_CHARS).collect();
+            format!("…{end}")
+        }
     }
     pub fn label_with_email(&self) -> String {
         if self.label() == self.email { self.email.clone() } else { format!("{} · {}", self.label(), self.email) }
@@ -246,10 +248,10 @@ mod tests {
         assert_eq!(account.short_label(), "first…@gmail.com");
         account.email = "firstname.lastname@company.se".into();
         assert_eq!(account.short_label(), "firs…@company.se");
+        account.email = "alex@stardustmeet.com".into();
+        assert_eq!(account.short_label(), "stardustmeet.com");
         account.email = "Åsa.Öberg@företag.example.se".into();
-        assert_eq!(account.short_label(), "Åsa…g.example.se");
-        account.email = "é@företag.example.se".into();
-        assert_eq!(account.short_label(), "é…tag.example.se");
+        assert_eq!(account.short_label(), "…etag.example.se");
         account.nickname = Some("A very long account nickname".into());
         assert_eq!(account.short_label(), "A very long account nickname");
     }
