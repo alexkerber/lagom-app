@@ -1097,6 +1097,12 @@ impl MainWindow {
     /// Only a failed local write can hold an exit; drafts and sends need no network wait.
     pub(crate) fn hold_exit(&mut self, cx: &mut Context<Self>) -> bool {
         let mut saved = true;
+        // A field still in focus at quit gets no blur.
+        let ids: Vec<String> = self.names.keys().cloned().collect();
+        for id in ids {
+            saved &= self.save_name(&id, cx);
+            saved &= self.save_nickname(&id, cx);
+        }
         if let Some(live) = &self.live {
             for (id, input) in &self.signatures {
                 if live.accounts.iter().any(|a| &a.id == id) {

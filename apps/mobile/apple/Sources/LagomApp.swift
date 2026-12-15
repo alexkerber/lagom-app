@@ -416,7 +416,7 @@ struct MailView: View {
             }
             Picker("Account", selection: Binding(get: { model.accountID }, set: { model.folder = nil; model.accountID = $0 })) {
                 Text("All accounts").tag(String?.none)
-                ForEach(model.accounts, id: \.id) { Text($0.label).tag(Optional($0.id)) }
+                ForEach(model.accounts, id: \.id) { Text($0.labelWithEmail).tag(Optional($0.id)) }
             }
             // The menu is a phone's sidebar, so Settings closes it as on the Mac; accounts and their names,
             // signatures and removal live there.

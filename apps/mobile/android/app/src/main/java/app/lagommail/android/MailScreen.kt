@@ -174,7 +174,7 @@ internal fun Mailbox.label(): String = when (this) {
                         menu = false; model.perform { model.changeScope(null, model.mailbox) }
                     })
                     model.accounts.forEach { account ->
-                        DropdownMenuItem(text = { Text(account.label) }, onClick = {
+                        DropdownMenuItem(text = { Text(account.labelWithEmail) }, onClick = {
                             menu = false; model.perform { model.changeScope(account.id, model.mailbox) }
                         })
                     }
