@@ -1973,7 +1973,7 @@ impl MainWindow {
                 .child(div().flex_1().child(label))
         };
         let nav = |path, label, count, active| sidebar_nav(t, path, label, count, active, self.window_active, false);
-        let account = |ix: usize, name: SharedString, address: SharedString, active: bool| {
+        let account = |ix: usize, a: &Account, active: bool| {
             pressable(div().id(("account", ix)), t, false)
                 .flex()
                 .items_center()
@@ -1995,19 +1995,16 @@ impl MainWindow {
                         .flex()
                         .flex_col()
                         .min_w(px(0.))
-                        .child(div().text_color(t.ink).font_weight(FontWeight::MEDIUM).one_line().child(name.clone()))
-                        .when(name != address, |d| d.child(div().text_size(px(size::SMALL)).text_color(t.ink2).one_line().child(address))),
+                        .child(div().text_color(t.ink).font_weight(FontWeight::MEDIUM).one_line().child(a.short_label()))
+                        .when(a.label() != a.email, |d| d.child(div().text_size(px(size::SMALL)).text_color(t.ink2).one_line().child(a.email.clone()))),
                 )
         };
-        let accounts: Vec<(SharedString, SharedString, bool)> = match &self.live {
-            Some(live) => live.accounts.iter().enumerate().map(|(i, a)| (live::short_name(a).into(), a.email.clone().into(), i == live.current)).collect(),
-            None => mail::demo_accounts().iter().enumerate().map(|(i, a)| (live::short_name(a).into(), a.email.clone().into(), i == 0)).collect(),
-        };
+        let current = self.live.as_ref().map_or(0, |live| live.current);
         let open_kind = |kind| matches!(self.page, Page::Mail) && self.inbox.open.is_some() && self.inbox.open == self.inbox.find_kind(kind);
         let mut account_rows = div().flex().flex_col().flex_shrink_0().gap(px(2.)).child(heading("Accounts"));
-        for (i, (name, address, active)) in accounts.into_iter().enumerate() {
+        for (i, a) in self.accounts().iter().enumerate() {
             account_rows = account_rows.child(div().flex().flex_col()
-                .child(account(i, name, address, active).on_click(cx.listener(move |this, _, _, cx| this.switch_account(i, cx))))
+                .child(account(i, a, i == current).on_click(cx.listener(move |this, _, _, cx| this.switch_account(i, cx))))
                 .children(self.reauth_control(i, "account-reauth", cx)));
         }
         div().flex().flex_col().gap(px(2.))

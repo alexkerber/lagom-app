@@ -41,11 +41,12 @@ pub struct MailAccount { pub id: String, pub email: String, pub display_name: St
     #[uniffi(default = "")] pub kind: String, #[uniffi(default = false)] pub google_hosted_password: bool,
     #[uniffi(default = None)] pub nickname: Option<String>,
     #[uniffi(default = "")] pub label: String,
+    #[uniffi(default = "")] pub short_label: String,
     #[uniffi(default = "")] pub label_with_email: String }
 impl From<Account> for MailAccount {
     fn from(a: Account) -> Self {
         Self { google_hosted_password: a.google_hosted_password(), kind: a.auth.kind().into(),
-            label: a.label().into(), label_with_email: a.label_with_email(), nickname: a.nickname().map(str::to_owned),
+            label: a.label().into(), short_label: a.short_label(), label_with_email: a.label_with_email(), nickname: a.nickname().map(str::to_owned),
             id: a.id, email: a.email, display_name: a.display_name }
     }
 }

@@ -1199,6 +1199,23 @@ class MailModelTest {
         assertEquals("fixture@example.test", model.accounts.first().label)
     }
 
+    @Test fun reloadKeepsAccountEditsMadeWhileReadingMail() = runTest(dispatcher) {
+        val core = FakeCore().apply { mail = listOf(row(1), row(2), row(3)) }
+        val model = model(core); model.start()
+        for (edit in listOf<suspend () -> Unit>(
+            { model.setName(model.accounts.single(), "Ada") },
+            { model.setNickname(model.accounts.single(), "Work") },
+        )) {
+            core.mail = core.mail.drop(1)
+            val gate = CompletableDeferred<Unit>(); core.pageGate = gate
+            val load = async { model.reload() }; runCurrent()
+            edit()
+            gate.complete(Unit); load.await()
+            assertEquals(core.accounts(), model.accounts)
+            assertEquals(core.mail, model.rows)
+        }
+    }
+
     @Test fun accountNameSavesAndUpdatesTheAccount() = runTest(dispatcher) {
         val core = FakeCore(); val model = model(core); model.start()
         model.setName(model.accounts.single(), "  Ada ")

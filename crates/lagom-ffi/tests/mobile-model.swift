@@ -88,7 +88,9 @@ import Foundation
     }
     override func sendFailures() async throws -> [SendFailure] { [] }
     override func localDrafts() async throws -> [DraftRow] { [] }
+    var onMailbox: (() async -> Void)?
     override func mailbox(accountId: String?, mailbox: Mailbox, limit: UInt32, offset: UInt32) async throws -> [MailRow] {
+        await onMailbox?()
         reads += 1
         precondition(limit <= 500)
         guard mailbox == .inbox else { return [] }
@@ -490,6 +492,23 @@ struct ModelChecks {
         print("MailModel: folders, Move with Undo, Empty Trash and account name passed")
     }
 
+    @MainActor static func reloadKeepsAccountEditsMadeWhileReadingMail() async {
+        let core = FixtureCore(noHandle: .init())
+        core.accountList = [MailAccount(id: "fixture", email: "me@example.test", displayName: "Me")]
+        core.mail = Array(core.mail.prefix(3))
+        let model = MailModel(); model.core = core
+        await model.reload()
+        core.onMailbox = { await model.setName("Ada", account: model.accounts[0]) }
+        core.mail.removeFirst()
+        await model.reload()
+        precondition(model.accounts[0].displayName == "Ada" && model.rows == core.mail)
+        core.onMailbox = { await model.setNickname("Work", account: model.accounts[0]) }
+        core.mail.removeFirst()
+        await model.reload()
+        precondition(model.accounts[0].label == "Work" && model.rows == core.mail)
+        core.onMailbox = nil
+    }
+
     /// "New folder" lists the folder at once and shows core's refusal in its own words.
     @MainActor static func newFolderListsAtOnceAndShowsRefusals() async {
         let core = FixtureCore(noHandle: .init())
@@ -511,6 +530,7 @@ struct ModelChecks {
     @MainActor static func main() async throws {
         swipeStagesFollowTheDesktop()
         try await foldersMoveEmptyTrashAndName()
+        await reloadKeepsAccountEditsMadeWhileReadingMail()
         await newFolderListsAtOnceAndShowsRefusals()
         try await undoDoneAndNewMailSignature()
         await mailtoOpensANewDraft()

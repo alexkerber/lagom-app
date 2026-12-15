@@ -139,6 +139,22 @@ impl Account {
     pub fn label(&self) -> &str {
         self.nickname().unwrap_or(&self.email)
     }
+    pub fn short_label(&self) -> String {
+        // shortcut: count characters in the 220 px sidebar with an unread count until rows can measure text width.
+        const MAX_CHARS: usize = 16;
+        if let Some(name) = self.nickname() { return name.to_owned(); }
+        let len = self.email.chars().count();
+        if len <= MAX_CHARS { return self.email.clone(); }
+        let Some((local, _)) = self.email.rsplit_once('@') else { return self.email.clone() };
+        let local_len = local.chars().count();
+        let omitted = len + 1 - MAX_CHARS;
+        let prefix = local_len.saturating_sub(omitted).max(3).min(local_len);
+        let mut chars = self.email.chars();
+        let mut label: String = chars.by_ref().take(prefix).collect();
+        label.push('…');
+        label.extend(chars.skip(omitted));
+        label
+    }
     pub fn label_with_email(&self) -> String {
         if self.label() == self.email { self.email.clone() } else { format!("{} · {}", self.label(), self.email) }
     }
@@ -221,6 +237,22 @@ impl Account {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn short_label_keeps_the_domain_or_its_end() {
+        let (imap, smtp) = crate::presets::servers("a@gmail.com").unwrap();
+        let mut account = Account::new("a@gmail.com".into(), imap, smtp).unwrap();
+        assert_eq!(account.short_label(), "a@gmail.com");
+        account.email = "firstname.lastname@gmail.com".into();
+        assert_eq!(account.short_label(), "first…@gmail.com");
+        account.email = "firstname.lastname@company.se".into();
+        assert_eq!(account.short_label(), "firs…@company.se");
+        account.email = "Åsa.Öberg@företag.example.se".into();
+        assert_eq!(account.short_label(), "Åsa…g.example.se");
+        account.email = "é@företag.example.se".into();
+        assert_eq!(account.short_label(), "é…tag.example.se");
+        account.nickname = Some("A very long account nickname".into());
+        assert_eq!(account.short_label(), "A very long account nickname");
+    }
     #[test]
     fn plain_is_loopback_only() {
         for host in ["localhost", "LOCALHOST", "127.0.0.1", "::1"] {
