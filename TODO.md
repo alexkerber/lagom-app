@@ -15,6 +15,12 @@
 - [ ] Desktop unified Inbox, Done, Sent and Later: Move to a folder on another account's row switches the account. That replaces the list and clears Undo, also when the person cancels the palette, and leaves the list filtered to that account (`live.rs`, folder move). Read that account's folders without switching.
 - [ ] Done on snoozed mail that is already in Archive may keep the snooze: `move_on_server` returns early when the target is the current folder (`imap_sync.rs`). Not verified whether desktop clears the snooze elsewhere.
 - [ ] iOS and Android: pull to refresh in Calendar and To-do reloads only the local store. It should fetch from Google, as the Mail pull does.
+- [ ] Seen while recording the Google verification demo on desktop 0.1.32. Not reproduced on purpose; check each one first.
+      - Search shows the same message more than once.
+      - A completed task cannot be marked not done again.
+      - After a new task is added, the selection jumps to the first task of another list.
+      - The Empty Trash confirm cuts its subtitle off after "Delete a…".
+      - Backspace does not delete the selected task. Not verified whether this is intended.
 
 - [ ] Builds without Google sign-in list Gmail first under "Other mail" on iOS, Android and desktop. The row opens the shared address form, where a Gmail address uses an app password. Branch `gmail-app-password-row`; closes with its merged PR.
 - [ ] Mobile Calendar and To-do pull to refresh: when several Google accounts fail at once, only one alert shows and the others are lost.
