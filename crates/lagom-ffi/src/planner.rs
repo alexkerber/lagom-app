@@ -268,7 +268,7 @@ impl LagomCore {
                 if a.auth != lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google)
                     || !lagom_core::oauth::calendar_writable(&s.account_scopes(&a.id)?) { continue; }
                 for c in s.calendars(&a.id)?.into_iter().filter(|c| c.writable) {
-                    calendars.push(EventCalendar { label: format!("{} · {}", c.name, a.label()), account: a.id.clone(), calendar: c.remote_id });
+                    calendars.push(EventCalendar { label: format!("{} · {}", c.name, a.email), account: a.id.clone(), calendar: c.remote_id });
                 }
             }
             Ok(calendars)
