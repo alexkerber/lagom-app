@@ -7,7 +7,7 @@ pub mod agents;
 
 use std::time::Duration;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui::{div, point, prelude::*, px, relative, Animation, AnimationExt, BoxShadow, Context, Div, Entity, FontWeight, Rgba, SharedString, Stateful};
 use lagom_core::account::{Account, Auth};
@@ -44,6 +44,8 @@ pub struct Data<'a> {
     pub nicknames: &'a HashMap<String, Entity<TextInput>>,
     pub names: &'a HashMap<String, Entity<TextInput>>,
     pub signatures: &'a HashMap<String, Entity<TextInput>>,
+    /// Accounts whose signature is HTML source.
+    pub signature_html: &'a HashSet<String>,
     pub password: Option<&'a NewPassword>,
     /// Keyboard shortcuts scrolls it to the end.
     pub scroll: &'a gpui::ScrollHandle,
@@ -265,9 +267,11 @@ fn account_page(t: &Theme, d: &Data, ix: usize, cx: &mut Context<MainWindow>) ->
     let a = &d.accounts[ix];
     let id = a.id.clone();
     let (kind, signed) = sign_in_words(a);
-    let field = |label: &'static str, note: &'static str, input: Option<&Entity<TextInput>>, h: Option<f32>| {
+    let field = |label: &'static str, note: &'static str, input: Option<&Entity<TextInput>>, h: Option<f32>, choice: Option<Div>| {
         div().flex().flex_col().gap(px(6.))
-            .child(div().text_size(px(size::SNIPPET)).font_weight(FontWeight::MEDIUM).child(label))
+            .child(div().flex().items_center().justify_between()
+                .child(div().text_size(px(size::SNIPPET)).font_weight(FontWeight::MEDIUM).child(label))
+                .children(choice))
             .children(input.map(|i| div().when_some(h, |d, h| d.h(px(h))).child(i.clone())))
             .child(div().text_size(px(size::SNIPPET)).text_color(t.ink2).line_height(relative(1.4)).child(note))
     };
@@ -294,6 +298,11 @@ fn account_page(t: &Theme, d: &Data, ix: usize, cx: &mut Context<MainWindow>) ->
                 .on_click(cx.listener(move |this, _, window, cx| this.confirm_remove(Some(ask.clone()), window, cx)))))
     };
     let again = id.clone();
+    let html = d.signature_html.contains(&a.id);
+    let mode = segments(t, "signature-mode", &[(false, "Markdown"), (true, "HTML")], html, {
+        let id = id.clone();
+        move |this, html, _, cx| this.set_signature_html(&id, html, cx)
+    }, cx);
     div()
         .w_full()
         .max_w(px(600.))
@@ -308,9 +317,10 @@ fn account_page(t: &Theme, d: &Data, ix: usize, cx: &mut Context<MainWindow>) ->
                     div().font_weight(FontWeight::MEDIUM).one_line().child(a.display_name.trim().to_string())))
                 .child(div().text_size(px(size::SNIPPET)).text_color(t.ink2).child(kind))))
         .child(plate(t).p(px(16.)).gap(px(20.))
-            .child(field("Nickname", "Shown in lagom only.", d.nicknames.get(&a.id), None))
-            .child(field("Your name", "Shown to the people you write to.", d.names.get(&a.id), None))
-            .child(field("Signature", "Added to new mail, replies and forwards.", d.signatures.get(&a.id), Some(88.))
+            .child(field("Nickname", "Shown in lagom only.", d.nicknames.get(&a.id), None, None))
+            .child(field("Your name", "Shown to the people you write to.", d.names.get(&a.id), None, None))
+            .child(field("Signature", if html { "Paste HTML from your signature tool. Sent as is in the HTML version." } else { "Bold, links and lists with Markdown." },
+                d.signatures.get(&a.id), Some(88.), Some(mode))
                 .debug_selector({ let id = a.id.clone(); move || format!("signature-{id}") })))
         .child(plate(t).p(px(16.)).gap(px(12.))
             .child(div().text_size(px(size::SNIPPET)).font_weight(FontWeight::MEDIUM).child("Sign-in"))
@@ -357,24 +367,30 @@ fn default_mail_row(t: &Theme, on: bool, cx: &mut Context<MainWindow>) -> Div {
             .on_click(cx.listener(|this, _, _, cx| this.make_default_mail(cx))))
 }
 
-/// System, Light and Dark as one segmented control. On the grey plate the choice takes the selection grey, as
-/// the sidebar's selected row does.
-fn appearance_row(t: &Theme, chosen: Appearance, cx: &mut Context<MainWindow>) -> Div {
-    let segments = div().flex().p(px(2.)).rounded(px(radius::CONTROL))
+/// One choice of several as a segmented control. On the grey plate the choice takes the selection grey, as
+/// the sidebar's selected row does. `name` starts each segment's debug selector.
+fn segments<T: Copy + PartialEq + 'static>(t: &Theme, name: &'static str, options: &[(T, &'static str)], chosen: T,
+    choose: impl Fn(&mut MainWindow, T, &mut gpui::Window, &mut Context<MainWindow>) + Clone + 'static, cx: &mut Context<MainWindow>) -> Div {
+    div().flex().flex_shrink_0().p(px(2.)).rounded(px(radius::CONTROL))
         .border_1().border_color(t.line).text_size(px(size::SMALL))
-        .children(Appearance::ALL.into_iter().map(|a| {
-            let on = a == chosen;
-            stop(t, pressable(div().id(a.label()), t, false))
-                .debug_selector(move || format!("appearance-{}", a.label()))
+        .children(options.iter().map(|&(value, label)| {
+            let on = value == chosen;
+            let choose = choose.clone();
+            stop(t, pressable(div().id(label), t, false))
+                .debug_selector(move || format!("{name}-{label}"))
                 .h(px(22.)).px(px(10.)).flex().items_center().rounded(px(6.))
                 .text_color(if on { t.ink } else { t.ink2 })
                 .when(on, |d| d.bg(t.sel))
-                .child(a.label())
-                .on_click(cx.listener(move |this, _, window, cx| this.set_appearance(a, window, cx)))
-        }));
+                .child(label)
+                .on_click(cx.listener(move |this, _, window, cx| choose(this, value, window, cx)))
+        }))
+}
+
+/// System, Light and Dark.
+fn appearance_row(t: &Theme, chosen: Appearance, cx: &mut Context<MainWindow>) -> Div {
     div().flex().items_center().gap(px(8.)).min_h(px(32.))
         .child(div().flex_1().min_w(px(0.)).child("Appearance"))
-        .child(segments)
+        .child(segments(t, "appearance", &Appearance::ALL.map(|a| (a, a.label())), chosen, |this, a, window, cx| this.set_appearance(a, window, cx), cx))
 }
 
 pub(crate) fn toggle_row(t: &Theme, label: &'static str, on: bool) -> Stateful<Div> {

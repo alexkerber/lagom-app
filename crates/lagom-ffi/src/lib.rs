@@ -891,7 +891,7 @@ impl LagomCore {
             let date = Local.timestamp_opt(m.date, 0).single().map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
             let original = Original { from: &m.from_name, address: &m.from_address, date: &date, subject: &m.subject, to: &m.to, text: &message.body_text };
             let core_kind = if forward { compose::ComposeKind::Forward } else { compose::ComposeKind::Reply };
-            let signature = s.signature(&a.id)?;
+            let signature = s.signature_text(&a.id)?;
             // An HTML original stays HTML, out of the editable body; plain text quotes into it as before.
             let (body, quoted) = match message.body_html.as_deref().filter(|html| !html.trim().is_empty()) {
                 Some(html) => {
@@ -971,12 +971,16 @@ impl LagomCore {
     pub async fn signature(&self, account_id: String) -> Result<String> {
         self.run(move |s| { account(s, &account_id)?; s.signature(&account_id) }).await
     }
-    pub async fn set_signature(&self, account_id: String, text: String) -> Result<()> {
-        self.run(move |s| { account(s, &account_id)?; s.set_signature(&account_id, &text) }).await
+    /// Whether the signature is HTML source; otherwise it is Markdown.
+    pub async fn signature_html(&self, account_id: String) -> Result<bool> {
+        self.run(move |s| { account(s, &account_id)?; s.signature_html(&account_id) }).await
+    }
+    pub async fn set_signature(&self, account_id: String, text: String, html: bool) -> Result<()> {
+        self.run(move |s| { account(s, &account_id)?; s.set_signature_html(&account_id, html)?; s.set_signature(&account_id, &text) }).await
     }
     /// A new message's body: the signature under two empty lines, as on desktop, or nothing.
     pub async fn new_mail_body(&self, account_id: String) -> Result<String> {
-        self.run(move |s| Ok(lagom_core::compose::compose_body(&s.signature(&account_id)?, None, lagom_core::compose::ComposeKind::Reply))).await
+        self.run(move |s| Ok(lagom_core::compose::compose_body(&s.signature_text(&account_id)?, None, lagom_core::compose::ComposeKind::Reply))).await
     }
     pub async fn send_failures(&self) -> Result<Vec<SendFailure>> {
         self.run(|s| Ok(s.failed_outbox()?.into_iter().map(|p| SendFailure { id: p.id, subject: p.mail.subject, message: p.error.unwrap_or(p.state) }).collect())).await

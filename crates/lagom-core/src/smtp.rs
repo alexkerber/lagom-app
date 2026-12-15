@@ -60,7 +60,7 @@ fn header_value(value: &str) -> Result<()> {
     }
 }
 pub fn compose(account: &Account, outgoing: &Outgoing) -> Result<Message> {
-    compose_message(account, outgoing, None, false)
+    compose_message(account, outgoing, None, false, None)
 }
 
 pub(crate) fn compose_draft(account: &Account, draft: &crate::outbox::Draft, token: &str) -> Result<Vec<u8>> {
@@ -68,10 +68,12 @@ pub(crate) fn compose_draft(account: &Account, draft: &crate::outbox::Draft, tok
     let outgoing = Outgoing { subject: draft.subject.clone(), text: draft.text.clone(),
         attachments: draft.attachments.clone(), in_reply_to, references, message_id: Some(format!("<{token}@draft.lagommail.app>")),
         quoted: draft.quoted.clone(), ..Default::default() };
-    Ok(compose_message(account, &outgoing, Some(draft), false)?.formatted())
+    Ok(compose_message(account, &outgoing, Some(draft), false, None)?.formatted())
 }
 
-pub(crate) fn compose_message(account: &Account, outgoing: &Outgoing, draft: Option<&crate::outbox::Draft>, plain_only: bool) -> Result<Message> {
+/// `signature`: the account's HTML signature (`Store::html_signature`). It replaces its text
+/// version in the HTML part while the body still holds that block unedited, on its own lines.
+pub(crate) fn compose_message(account: &Account, outgoing: &Outgoing, draft: Option<&crate::outbox::Draft>, plain_only: bool, signature: Option<&str>) -> Result<Message> {
     account.validate()?;
     if draft.is_none() && outgoing.to.is_empty() && outgoing.cc.is_empty() && outgoing.bcc.is_empty() {
         return Err(Error::Invalid("at least one recipient required"));
@@ -138,12 +140,22 @@ pub(crate) fn compose_message(account: &Account, outgoing: &Outgoing, draft: Opt
     }
     // The quote is sanitized again here: a draft from the server's Drafts folder is input too.
     let (quote, images) = outgoing.quoted.as_ref().map(|q| crate::html::sanitize_parts(&q.html)).unzip();
-    let images = images.unwrap_or_default();
+    let mut images = images.unwrap_or_default();
+    let signature = signature.filter(|_| !plain_only).and_then(|html| {
+        let shown = crate::compose::signature_text(html);
+        if shown.is_empty() { return None; }
+        let (body, block) = (&outgoing.text, format!("-- \n{shown}"));
+        let at = body.rmatch_indices(&block).map(|(at, _)| at).find(|&at| (at == 0 || body[..at].ends_with('\n'))
+            && body[at + block.len()..].chars().next().is_none_or(|c| c == '\n'))?;
+        let (html, parts) = crate::html::sanitize_signature(html);
+        images.extend(parts);
+        Some((at..at + block.len(), html))
+    });
     let text = match &outgoing.quoted {
         Some(q) => format!("{}{QUOTE_BREAK}{}", outgoing.text, q.text),
         None => outgoing.text.clone(),
     };
-    let html = if plain_only { None } else { markdown_html(&outgoing.text, quote.as_deref()) };
+    let html = if plain_only { None } else { markdown_html(&outgoing.text, signature, quote.as_deref()) };
     let alternative = || {
         let html = SinglePart::html(html.clone().unwrap_or_default());
         let alternative = MultiPart::alternative().singlepart(SinglePart::plain(text.clone()));
@@ -179,15 +191,29 @@ pub(crate) const QUOTE_CLOSE: &str = "</div></body></html>";
 
 /// Render only parser-generated markup; images become their labels so mail loads no resources.
 /// `quote`: sanitized HTML to send after the text; then there is always an HTML part.
-fn markdown_html(source: &str, quoted: Option<&str>) -> Option<String> {
+/// `signature`: sanitized HTML that takes the place of that range of `source`.
+fn markdown_html(source: &str, signature: Option<(std::ops::Range<usize>, String)>, quoted: Option<&str>) -> Option<String> {
+    let mut formatted = signature.is_some();
+    let body = match signature {
+        Some((at, html)) => format!("{}<div>{html}</div>{}", markdown_body(&source[..at.start], &mut formatted), markdown_body(&source[at.end..], &mut formatted)),
+        None => markdown_body(source, &mut formatted),
+    };
+    let head = "<!doctype html><html><head><meta charset=\"utf-8\"></head><body style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:14px;line-height:1.45\">";
+    match quoted {
+        Some(quote) => Some(format!("{head}{body}<br>{QUOTE_OPEN}{quote}{QUOTE_CLOSE}")),
+        None => formatted.then(|| format!("{head}{body}</body></html>")),
+    }
+}
+
+/// `formatted` is set when the Markdown has more than plain paragraphs.
+fn markdown_body(source: &str, formatted: &mut bool) -> String {
     use pulldown_cmark::{html, Event, LinkType, Parser, Tag, TagEnd};
-    let mut formatted = false;
     let mut links = Vec::new();
     let mut quote = 0usize;
     let events = Parser::new(source).into_offset_iter().flat_map(|(event, range)| {
         if matches!(&event, Event::Start(tag) if !matches!(tag, Tag::Paragraph))
             || matches!(&event, Event::Code(_) | Event::HardBreak | Event::Rule | Event::Html(_) | Event::InlineHtml(_)) {
-            formatted = true;
+            *formatted = true;
         }
         match event {
             // Quoted text is someone else's mail: show it as written, never as links or other markup.
@@ -219,12 +245,7 @@ fn markdown_html(source: &str, quoted: Option<&str>) -> Option<String> {
     });
     let mut body = String::new();
     html::push_html(&mut body, events);
-    let body = body.replace("<blockquote>", "<blockquote style=\"margin:0 0 0 12px;padding-left:12px;border-left:3px solid #ccc\">");
-    let head = "<!doctype html><html><head><meta charset=\"utf-8\"></head><body style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:14px;line-height:1.45\">";
-    match quoted {
-        Some(quote) => Some(format!("{head}{body}<br>{QUOTE_OPEN}{quote}{QUOTE_CLOSE}")),
-        None => formatted.then(|| format!("{head}{body}</body></html>")),
-    }
+    body.replace("<blockquote>", "<blockquote style=\"margin:0 0 0 12px;padding-left:12px;border-left:3px solid #ccc\">")
 }
 /// Whole-step deadlines. lettre's own timeout bounds the TCP connect, not a server that
 /// answers and then stalls; without these the worker would hang.
@@ -250,7 +271,7 @@ async fn send_within(
     login: Duration,
     submit: Duration,
 ) -> Result<()> {
-    let message = compose(account, outgoing)?;
+    let message = compose_message(account, outgoing, None, false, store.html_signature(&account.id)?.as_deref())?;
     let raw = message.formatted();
     submit_within(account, password, &message, &raw, login, submit, || Ok(())).await?;
     save_sent(account, password, &raw, store, None).await
@@ -482,8 +503,57 @@ mod tests {
     }
 
     #[test]
+    fn html_signature_replaces_its_text_block_in_the_html_part() {
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+        let signature = format!("<table><tr><td><img src=\"data:image/png;base64,{png}\" onerror=\"x()\"></td><td onclick=\"x()\"><b>Alex</b><br>\
+            <a href=\"https://example.com\">example.com</a></td></tr></table><script>alert(1)</script><form action=\"https://x.example\"><input name=\"q\"></form>");
+        let shown = crate::compose::signature_text(&signature);
+        let block = format!("-- \n{shown}");
+        let clean = "<div><table><tr><td><img src=\"cid:signature1@lagommail.app\"></td><td><b>Alex</b><br><a href=\"https://example.com\">example.com</a></td></tr></table></div>";
+        let send = |text: &str, quoted: Option<crate::compose::Quoted>, plain_only: bool, signature: Option<&str>| {
+            let mail = Outgoing { to: vec!["b@example.com".into()], text: text.into(), quoted, ..Default::default() };
+            let raw = compose_message(&account(), &mail, None, plain_only, signature).unwrap().formatted();
+            let parsed = mail_parser::MessageParser::default().parse(&raw).unwrap();
+            let cids: Vec<String> = parsed.parts().filter_map(|p| p.content_id().map(str::to_owned)).collect();
+            let html = String::from_utf8_lossy(&raw).contains("text/html").then(|| parsed.body_html(0).unwrap().replace("\r\n", "\n"));
+            (parsed.body_text(0).unwrap().replace("\r\n", "\n"), html, cids)
+        };
+        // New mail: the plain part keeps the text version, the HTML part gets the sanitized HTML and its image.
+        let text = format!("Hi **there**\n\n{block}");
+        let (plain, html, cids) = send(&text, None, false, Some(&signature));
+        let html = html.unwrap();
+        assert_eq!(plain, text);
+        assert!(html.contains(&format!("<p>Hi <strong>there</strong></p>\n{clean}</body></html>")), "{html}");
+        for gone in ["script", "alert", "onclick", "onerror", "<form", "<input", "x.example", "data:", "-- "] { assert!(!html.contains(gone), "{gone}: {html}"); }
+        assert_eq!(cids, ["signature1@lagommail.app"]);
+        // A reply to HTML mail: the signature stays above the quote, and both keep their own image.
+        let quoted = crate::compose::Quoted { text: "> Ready".into(), html: format!("<p>Ready</p><img src=\"data:image/png;base64,{png}\">") };
+        let (plain, html, cids) = send(&format!("\n\n{block}"), Some(quoted), false, Some(&signature));
+        let html = html.unwrap();
+        assert_eq!(plain, format!("\n\n{block}\n\n> Ready"));
+        assert!(html.find(clean).unwrap() < html.find(QUOTE_OPEN).unwrap() && html.contains("<img src=\"cid:quote1@lagommail.app\">"), "{html}");
+        assert_eq!(cids, ["quote1@lagommail.app", "signature1@lagommail.app"]);
+        // A reply to plain mail: its "> " quote follows the signature in the body.
+        let (_, html, _) = send(&format!("Thanks\n\n{block}\n\n> On Monday, a@example.com wrote:\n> \n> Ready"), None, false, Some(&signature));
+        let html = html.unwrap();
+        assert!(html.contains(&format!("<p>Thanks</p>\n{clean}<blockquote")) && html.contains("Ready"), "{html}");
+        // An edited or removed block, a quoted copy, a Markdown account and an agent's plain send go out as written.
+        for (text, plain_only, signature) in [(format!("Hi **there**\n\n{block} and more"), false, Some(signature.as_str())),
+            (format!("Hi **there**\n\n-- \nAlex"), false, Some(signature.as_str())), ("Hi **there**".to_owned(), false, Some(signature.as_str())),
+            (format!("Hi **there**\n\n> {}", block.replace('\n', "\n> ")), false, Some(signature.as_str())),
+            (text.clone(), false, None), (text.clone(), true, Some(signature.as_str()))] {
+            let (plain, html, cids) = send(&text, None, plain_only, signature);
+            assert_eq!(plain, text);
+            assert_eq!(html.is_some(), !plain_only);
+            assert!(!html.unwrap_or_default().contains("<table") && cids.is_empty(), "{text}");
+        }
+        // A signature with no visible text has no block to find.
+        assert!(send("-- \n", None, false, Some("<img src=\"https://example.com/logo.png\">")).1.is_none_or(|html| !html.contains("<img")));
+    }
+
+    #[test]
     fn markdown_styles_and_plain_source() {
-        assert!(markdown_html("**test **", None).is_none());
+        assert!(markdown_html("**test **", None, None).is_none());
         let (_, html) = parts("**test **\n\n> Original message");
         assert!(html.unwrap().contains("<p>**test **</p>"));
         for (source, expected) in [
@@ -505,19 +575,19 @@ mod tests {
     }
     #[test]
     fn markdown_escapes_html_and_drops_unsafe_links_and_images() {
-        let html = markdown_html("<script>alert(1)</script>\n\n<b>hej</b>", None).unwrap();
+        let html = markdown_html("<script>alert(1)</script>\n\n<b>hej</b>", None, None).unwrap();
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
         assert!(html.contains("&lt;b&gt;hej&lt;/b&gt;"));
         assert!(!html.contains("<script>"));
         for target in ["javascript:alert(1)", "data:text/html,evil", "file:///tmp/a", "//example.com", "/relative"] {
-            let html = markdown_html(&format!("[etikett]({target})"), None).unwrap();
+            let html = markdown_html(&format!("[etikett]({target})"), None, None).unwrap();
             assert!(html.contains("etikett"));
             assert!(!html.contains("<a "), "{html}");
         }
         for target in ["http://example.com", "HTTPS://example.com", "mailto:a@example.com"] {
-            assert!(markdown_html(&format!("[etikett]({target})"), None).unwrap().contains("<a "));
+            assert!(markdown_html(&format!("[etikett]({target})"), None, None).unwrap().contains("<a "));
         }
-        assert!(!markdown_html("![bild](https://example.com/pixel)", None).unwrap().contains("<img"));
+        assert!(!markdown_html("![bild](https://example.com/pixel)", None, None).unwrap().contains("<img"));
     }
     #[test]
     fn quoted_text_stays_literal() {
@@ -536,7 +606,7 @@ mod tests {
     #[test]
     fn plain_body_stays_single_part() {
         let source = "Hej Åsa!\nEn rad till.\n\nHälsningar, Örjan";
-        assert!(markdown_html(source, None).is_none());
+        assert!(markdown_html(source, None, None).is_none());
         let message = compose(&account(), &Outgoing { to: vec!["b@example.com".into()], text: source.into(), ..Default::default() }).unwrap();
         let raw = message.formatted();
         assert!(!String::from_utf8_lossy(&raw).contains("multipart/alternative"));

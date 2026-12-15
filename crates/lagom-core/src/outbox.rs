@@ -108,7 +108,7 @@ impl Store {
     fn enqueue_with_origin(&self, account: &Account, mail: &Outgoing, ready_at: i64, origin: Option<&crate::agent::token::Identity>) -> Result<String> {
         let mut mail = mail.clone();
         let id = mail.message_id.get_or_insert_with(|| smtp::message_id(&account.email)).clone();
-        let raw = smtp::compose_message(account, &mail, None, origin.is_some())?.formatted();
+        let raw = smtp::compose_message(account, &mail, None, origin.is_some(), self.html_signature(&account.id)?.as_deref())?.formatted();
         let tx = self.db.is_autocommit().then(|| self.write_transaction()).transpose()?;
         if origin.is_none() {
             let owner: Option<String> = self.db.query_row("DELETE FROM outbox WHERE id=?1 AND account=?2
@@ -744,6 +744,28 @@ mod tests {
         assert_eq!(store.due_outbox(&account.id, 0).unwrap(), [submitted]);
         assert!(store.undo_send(interrupted).unwrap());
         assert_eq!(store.drafts().unwrap()[0].text, "keep me");
+    }
+
+    #[test]
+    fn queued_mail_carries_the_accounts_html_signature() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("mail.db")).unwrap();
+        let (imap, smtp) = crate::presets::servers("sender@gmail.com").unwrap();
+        let account = Account::new("sender@example.com".into(), imap, smtp).unwrap();
+        store.save_account(&account).unwrap();
+        store.set_signature(&account.id, "<b onclick=\"x()\">Team</b><script>x()</script>").unwrap();
+        let mail = Outgoing { to: vec!["to@example.com".into()], text: format!("Hi\n\n-- \n{}", store.signature_text(&account.id).unwrap()), ..Default::default() };
+        let html = |mail: &Outgoing| {
+            let raw = store.pending(&store.enqueue(&account, mail, 0).unwrap()).unwrap().raw;
+            mail_parser::MessageParser::default().parse(&raw).unwrap().body_html(0).map(|html| html.into_owned()).unwrap_or_default()
+        };
+        // Markdown mode sends the tags as text, as before.
+        assert!(html(&mail).contains("&lt;b onclick"));
+        store.set_signature_html(&account.id, true).unwrap();
+        let mail = Outgoing { text: format!("Hi\n\n-- \n{}", store.signature_text(&account.id).unwrap()), ..mail };
+        assert_eq!(mail.text, "Hi\n\n-- \nTeam");
+        let sent = html(&mail);
+        assert!(sent.contains("<div><b>Team</b></div>") && !sent.contains("onclick") && !sent.contains("script"), "{sent}");
     }
 
     #[test]

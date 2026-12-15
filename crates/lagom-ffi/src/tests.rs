@@ -599,12 +599,23 @@ async fn signature_is_per_account_and_starts_new_mail() {
         (fixture_account(&s, "a@example.test", 1), fixture_account(&s, "b@example.test", 1))
     };
     assert_eq!(core.new_mail_body(a.id.clone()).await.unwrap(), "");
-    core.set_signature(a.id.clone(), "**Team**\nContact".into()).await.unwrap();
+    core.set_signature(a.id.clone(), "**Team**\nContact".into(), false).await.unwrap();
     assert_eq!(core.signature(a.id.clone()).await.unwrap(), "**Team**\nContact");
+    assert!(!core.signature_html(a.id.clone()).await.unwrap());
     assert_eq!(core.new_mail_body(a.id.clone()).await.unwrap(), "\n\n-- \n**Team**\nContact");
     assert_eq!(core.signature(b.id.clone()).await.unwrap(), "");
-    assert!(core.set_signature("missing".into(), "x".into()).await.is_err());
-    core.set_signature(a.id.clone(), "  ".into()).await.unwrap();
+    assert!(core.set_signature("missing".into(), "x".into(), false).await.is_err());
+    assert!(core.signature_html("missing".into()).await.is_err());
+    // HTML mode: Settings keeps the source, new mail starts with its visible text.
+    core.set_signature(a.id.clone(), "<b>Team</b><br><a href=\"https://example.test\">Contact</a>".into(), true).await.unwrap();
+    assert!(core.signature_html(a.id.clone()).await.unwrap() && !core.signature_html(b.id).await.unwrap());
+    assert_eq!(core.signature(a.id.clone()).await.unwrap(), "<b>Team</b><br><a href=\"https://example.test\">Contact</a>");
+    assert_eq!(core.new_mail_body(a.id.clone()).await.unwrap(), "\n\n-- \nTeam\nContact");
+    let body = format!("Hi{}", core.new_mail_body(a.id.clone()).await.unwrap());
+    let queued = core.send(a.id.clone(), vec!["to@example.test".into()], vec![], "Hi".into(), body, None, vec![]).await.unwrap();
+    let raw = core.stores.local.lock().unwrap().pending(&queued).unwrap().raw;
+    assert!(String::from_utf8_lossy(&raw).contains("<div><b>Team</b><br>"), "the HTML part carries the signature's HTML");
+    core.set_signature(a.id.clone(), "  ".into(), false).await.unwrap();
     assert_eq!(core.new_mail_body(a.id).await.unwrap(), "");
 }
 

@@ -197,12 +197,17 @@ pub fn escape(text: &str) -> String {
 /// classes; links only http, https and mailto; images only http, https and raster `data:`.
 /// Every element is closed, so the quote cannot close the markup around it.
 pub fn sanitize(html: &str) -> String {
-    clean(html, None).0
+    clean(html, None, "quote").0
 }
 
 /// `sanitize`, with each `data:` image moved to an inline part that `src` names as `cid:`.
 pub fn sanitize_parts(html: &str) -> (String, Vec<crate::inline::InlinePart>) {
-    clean(html, Some(Vec::new()))
+    clean(html, Some(Vec::new()), "quote")
+}
+
+/// `sanitize_parts` for the sender's own HTML signature. Its parts get names no quote part has.
+pub(crate) fn sanitize_signature(html: &str) -> (String, Vec<crate::inline::InlinePart>) {
+    clean(html, Some(Vec::new()), "signature")
 }
 
 const KEEP: &[&str] = &["a", "abbr", "address", "article", "aside", "b", "bdi", "bdo", "big", "blockquote", "br", "caption", "center",
@@ -230,6 +235,8 @@ struct Clean {
     /// Inside a dropped element: its name and how deep.
     skip: Option<(String, usize)>,
     parts: Option<Vec<crate::inline::InlinePart>>,
+    /// Starts each part's Content-ID.
+    name: &'static str,
     /// The `data:` image sources kept so far, so the quote stays under `MAX_INLINE_BYTES`.
     data_bytes: usize,
     /// The distinct `data:` images kept so far and the source each got, at most `MAX_DATA_IMAGES`.
@@ -238,11 +245,11 @@ struct Clean {
 
 struct CleanSink(std::cell::RefCell<Clean>);
 
-fn clean(html: &str, parts: Option<Vec<crate::inline::InlinePart>>) -> (String, Vec<crate::inline::InlinePart>) {
+fn clean(html: &str, parts: Option<Vec<crate::inline::InlinePart>>, name: &'static str) -> (String, Vec<crate::inline::InlinePart>) {
     use html5ever::tokenizer::{BufferQueue, Tokenizer};
     let queue = BufferQueue::default();
     queue.push_back(html.into());
-    let tokenizer = Tokenizer::new(CleanSink(Clean { parts, ..Default::default() }.into()), Default::default());
+    let tokenizer = Tokenizer::new(CleanSink(Clean { parts, name, ..Default::default() }.into()), Default::default());
     let _ = tokenizer.feed(&queue);
     tokenizer.end();
     let state = tokenizer.sink.0.into_inner();
@@ -338,7 +345,7 @@ impl Clean {
             self.data_bytes += data.len();
             let source = match &mut self.parts {
                 Some(parts) => {
-                    let cid = format!("quote{}@lagommail.app", parts.len() + 1);
+                    let cid = format!("{}{}@lagommail.app", self.name, parts.len() + 1);
                     parts.push(crate::inline::InlinePart { cid: cid.clone(), mime_type: mime.into(), data: data.clone() });
                     format!("cid:{cid}")
                 }

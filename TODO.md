@@ -5,6 +5,11 @@
       OAuth, FFI, desktop Calendar and sign-in tests passed. iOS built for testing. Android debug assembly and JVM tests passed.
       Live Google consent and device timing remain unverified.
 
+- [ ] A signature is Markdown or HTML, chosen per account in Settings on desktop, iOS and Android. An HTML signature shows as its text in Compose and goes out sanitized in the HTML part. Branch `feat/html-signature`; closes with its merged PR.
+      - [ ] An HTML signature with no visible text (only an image) is not added to mail. Give it a text line, or add a placeholder block.
+      - [ ] The copy in the server's Drafts folder shows the signature's text version; the HTML goes in at send.
+      - [ ] Compose shows the text version only. A preview of the HTML signature under the editor, as the HTML quote has, is not built.
+      - [ ] Not checked on a device or against a real server: how Gmail, Outlook and Apple Mail show a pasted signature after the sanitizer.
 - [ ] Accounts get a local nickname (Settings), shown in the sidebar and account lists instead of the sender name. Branch `feat/account-nickname`; closes with its merged PR.
       - [ ] Without a nickname the sidebar shows the full address, cut at the end. Two long addresses with the same start may look the same. Not checked on screen; consider cutting in the middle.
       - [ ] iOS and Android: a reload that started before a nickname or name save can show the old value until the next refresh. The store keeps the new one.

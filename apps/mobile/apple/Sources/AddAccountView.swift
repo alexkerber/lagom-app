@@ -205,6 +205,8 @@ struct SignatureView: View {
     let account: MailAccount
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
+    /// The text is HTML source, not Markdown.
+    @State private var html = false
     @State private var loaded = false
     @State private var saving = false
     @State private var error: String?
@@ -215,8 +217,20 @@ struct SignatureView: View {
             VStack(alignment: .leading, spacing: 0) {
                 FieldRow(label: "Account") { Text(account.email).lineLimit(1) }
                     .padding(.horizontal, 16)
+                FieldRow(label: "Format") {
+                    Picker("Signature format", selection: $html) {
+                        Text("Markdown").tag(false)
+                        Text("HTML").tag(true)
+                    }
+                    .pickerStyle(.segmented).fixedSize().disabled(!loaded)
+                }
+                .padding(.horizontal, 16)
+                Text(html ? "Paste HTML from your signature tool. Sent as is in the HTML version." : "Bold, links and lists with Markdown.")
+                    .lagomFont(.snippet).foregroundStyle(Theme.secondary).padding(.horizontal, 16).padding(.top, 10)
                 TextEditor(text: $text)
                     .lagomFont(.body).lineSpacing(3)
+                    // Autocorrect would rewrite tag names.
+                    .autocorrectionDisabled(html).textInputAutocapitalization(html ? .never : .sentences)
                     .scrollContentBackground(.hidden)
                     .overlay(alignment: .topLeading) {
                         if text.isEmpty {
@@ -235,6 +249,7 @@ struct SignatureView: View {
             guard let core = model.core else { return }
             do {
                 text = try await core.signature(accountId: account.id)
+                html = try await core.signatureHtml(accountId: account.id)
                 loaded = true
             } catch { self.error = error.localizedDescription }
         }
@@ -245,7 +260,7 @@ struct SignatureView: View {
         saving = true
         defer { saving = false }
         do {
-            try await core.setSignature(accountId: account.id, text: text)
+            try await core.setSignature(accountId: account.id, text: text, html: html)
             dismiss()
         } catch { self.error = error.localizedDescription }
     }

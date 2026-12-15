@@ -76,7 +76,7 @@ impl Store {
         }
         db.pragma_update(None, "foreign_keys", true)?;
         let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 28 {
+        if version > 29 {
             return Err(Error::Invalid("store was created by a newer lagom version"));
         }
         if version == 0 {
@@ -206,6 +206,15 @@ impl Store {
             tx.pragma_update(None, "user_version", 28)?;
             tx.commit()?;
         }
+        if version < 29 {
+            let tx = store.write_transaction()?;
+            if !tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('signatures') WHERE name='html')", [], |r| r.get(0))? {
+                // Existing signatures stay Markdown.
+                tx.execute("ALTER TABLE signatures ADD COLUMN html INTEGER NOT NULL DEFAULT 0", [])?;
+            }
+            tx.pragma_update(None, "user_version", 29)?;
+            tx.commit()?;
+        }
         store.db.busy_timeout(std::time::Duration::ZERO)?;
         match store.prune_agent_audit(chrono::Utc::now().timestamp()) {
             Err(e) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) => {}
@@ -279,6 +288,27 @@ impl Store {
     pub fn set_signature(&self, account: &str, text: &str) -> Result<()> {
         self.db.execute("INSERT INTO signatures(account,text) VALUES (?1,?2) ON CONFLICT(account) DO UPDATE SET text=excluded.text", params![account, text])?;
         Ok(())
+    }
+
+    /// Whether the signature is HTML source; otherwise it is Markdown.
+    pub fn signature_html(&self, account: &str) -> Result<bool> {
+        Ok(self.db.query_row("SELECT html FROM signatures WHERE account=?1", [account], |r| r.get(0)).optional()?.unwrap_or_default())
+    }
+
+    pub fn set_signature_html(&self, account: &str, html: bool) -> Result<()> {
+        self.db.execute("INSERT INTO signatures(account,text,html) VALUES (?1,'',?2) ON CONFLICT(account) DO UPDATE SET html=excluded.html", params![account, html])?;
+        Ok(())
+    }
+
+    /// The signature as the editable body holds it: Markdown as written, HTML as its visible text.
+    pub fn signature_text(&self, account: &str) -> Result<String> {
+        let signature = self.signature(account)?;
+        Ok(if self.signature_html(account)? { crate::compose::signature_text(&signature) } else { signature })
+    }
+
+    /// The HTML signature that `smtp` sends in place of its text version; `None` for Markdown.
+    pub(crate) fn html_signature(&self, account: &str) -> Result<Option<String>> {
+        Ok(if self.signature_html(account)? { Some(self.signature(account)?) } else { None })
     }
 
     pub fn cached_attachment(&self, message: i64, section: &str) -> Result<Option<Vec<u8>>> {
@@ -684,7 +714,41 @@ mod tests {
             store.save_account(&account).unwrap();
             assert_eq!(store.accounts().unwrap(), [account.clone()]);
         }
-        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
+        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 29);
+    }
+    #[test]
+    fn signature_mode_migrates_v28_as_markdown() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("v28.db");
+        let store = Store::open(&path).unwrap();
+        let (imap, smtp) = crate::presets::servers("a@gmail.com").unwrap();
+        let a = Account::new("a@gmail.com".into(), imap, smtp).unwrap();
+        store.save_account(&a).unwrap();
+        store.db.execute_batch("ALTER TABLE signatures DROP COLUMN html; PRAGMA user_version=28").unwrap();
+        store.set_signature(&a.id, "**Team**").unwrap();
+        drop(store);
+
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 29);
+        assert_eq!((store.signature(&a.id).unwrap().as_str(), store.signature_html(&a.id).unwrap()), ("**Team**", false));
+        assert_eq!(store.signature_text(&a.id).unwrap(), "**Team**");
+        assert_eq!(store.html_signature(&a.id).unwrap(), None);
+        // The mode and the text save separately; neither resets the other.
+        store.set_signature_html(&a.id, true).unwrap();
+        store.set_signature(&a.id, "<b>Team</b><br>Contact").unwrap();
+        assert!(store.signature_html(&a.id).unwrap());
+        assert_eq!(store.signature(&a.id).unwrap(), "<b>Team</b><br>Contact");
+        assert_eq!(store.signature_text(&a.id).unwrap(), "Team\nContact");
+        assert_eq!(store.html_signature(&a.id).unwrap().as_deref(), Some("<b>Team</b><br>Contact"));
+        store.set_signature_html(&a.id, false).unwrap();
+        assert_eq!(store.signature_text(&a.id).unwrap(), "<b>Team</b><br>Contact");
+        // The mode can come first, for an account with no signature yet.
+        let (imap, smtp) = crate::presets::servers("b@gmail.com").unwrap();
+        let b = Account::new("b@gmail.com".into(), imap, smtp).unwrap();
+        store.save_account(&b).unwrap();
+        assert!(!store.signature_html(&b.id).unwrap());
+        store.set_signature_html(&b.id, true).unwrap();
+        assert_eq!((store.signature(&b.id).unwrap().as_str(), store.signature_html(&b.id).unwrap()), ("", true));
     }
     #[test]
     fn nickname_migrates_v27_without_changing_the_sender() {
@@ -699,7 +763,7 @@ mod tests {
         drop(store);
 
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
+        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 29);
         assert_eq!(store.account(&a.id).unwrap(), a);
         assert_eq!(a.label(), a.email);
         a.nickname = Some("  Work ".into());
@@ -1475,7 +1539,7 @@ pub(crate) mod mail_tests {
         let folders = [old.folder(inbox).unwrap(), old.folder(custom).unwrap()];
         drop(old);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
+        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 29);
         for message in &messages {
             assert_eq!(store.message(message.summary.id).unwrap(), *message);
             assert!(!store.inline_loaded(message.summary.id).unwrap());
@@ -1520,7 +1584,7 @@ pub(crate) mod mail_tests {
         assert_eq!(old.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 12);
         drop(old);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
+        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 29);
         assert_eq!(store.accounts().unwrap(), [account.clone()]);
         assert_eq!(store.account_scopes(&account.id).unwrap(), crate::oauth::GOOGLE_CALENDAR_SCOPES);
         assert_eq!(store.signature(&account.id).unwrap(), "Saved signature");
@@ -1604,7 +1668,7 @@ pub(crate) mod mail_tests {
         assert_eq!(old.db.pragma_query_value(None, "user_version", |r| r.get::<_, usize>(0)).unwrap(), version);
         drop(old);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
+        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 29);
         assert_eq!(store.accounts().unwrap(), [account.clone()]);
         assert_eq!(store.attachments(id).unwrap(), [attachment]);
         assert_eq!(store.cached_attachment(id, "2").unwrap(), if version == 11 { Some(vec![0, 255]) } else { None });
@@ -1766,7 +1830,7 @@ pub(crate) mod mail_tests {
         old.db.execute("UPDATE messages SET attachments_loaded=1", []).unwrap();
         drop(old);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
+        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 29);
         for (index, columns) in [
             ("messages_thread", vec!["account", "thread_id", "date", "id"]),
             ("messages_thread_folder", vec!["account", "thread_id", "folder", "date", "id"]),
@@ -1838,7 +1902,7 @@ pub(crate) mod mail_tests {
         assert_eq!(old.db.pragma_query_value(None, "user_version", |r| r.get::<_, usize>(0)).unwrap(), version);
         drop(old);
         let mut store = Store::open(&path).unwrap();
-        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
+        assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 29);
         assert_eq!(store.accounts().unwrap(), std::slice::from_ref(&account));
         assert_eq!(store.folder(folder).unwrap(), saved_folder);
         let mut saved_message = saved_message;
@@ -1916,7 +1980,7 @@ pub(crate) mod mail_tests {
         assert_eq!(
             s.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))
                 .unwrap(),
-            28
+            29
         );
         s.db.pragma_update(None, "user_version", 99).unwrap();
         drop(s);
@@ -1945,7 +2009,7 @@ pub(crate) mod mail_tests {
         message.summary.thread_id = s.message(id).unwrap().summary.thread_id;
         assert_eq!(s.message(id).unwrap(), message);
         assert_eq!(s.search(&a.id, "sqlite", 100, 10, 0).unwrap(), [message.summary]);
-        assert_eq!(s.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 28);
+        assert_eq!(s.db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), 29);
         let lists = s.task_lists().unwrap();
         assert_eq!(lists.iter().map(|l| (l.name.as_str(), l.position, l.account.as_deref())).collect::<Vec<_>>(), [("Work", 0, None), ("Private", 1, None)]);
         assert!(lists.iter().all(|l| s.tasks(l.id, true).unwrap().is_empty()));
