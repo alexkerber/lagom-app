@@ -44,9 +44,13 @@ pub struct MailAccount { pub id: String, pub email: String, pub display_name: St
     #[uniffi(default = "")] pub short_label: String,
     #[uniffi(default = "")] pub label_with_email: String }
 impl From<Account> for MailAccount {
-    fn from(a: Account) -> Self {
+    fn from(a: Account) -> Self { Self::new(a, &[]) }
+}
+impl MailAccount {
+    /// `all` decides the short label, so two accounts never show the same one.
+    fn new(a: Account, all: &[Account]) -> Self {
         Self { google_hosted_password: a.google_hosted_password(), kind: a.auth.kind().into(),
-            label: a.label().into(), short_label: a.short_label(), label_with_email: a.label_with_email(), nickname: a.nickname().map(str::to_owned),
+            label: a.label().into(), short_label: a.short_label(all), label_with_email: a.label_with_email(), nickname: a.nickname().map(str::to_owned),
             id: a.id, email: a.email, display_name: a.display_name }
     }
 }
@@ -493,7 +497,7 @@ impl LagomCore {
         Ok(core)
     }
     pub async fn accounts(&self) -> Result<Vec<MailAccount>> {
-        self.run(|s| Ok(s.accounts()?.into_iter().map(Into::into).collect())).await
+        self.run(|s| { let all = s.accounts()?; Ok(all.iter().map(|a| MailAccount::new(a.clone(), &all)).collect()) }).await
     }
     /// "Your name" on desktop: what others see as the sender. An empty name falls back to the address.
     pub async fn set_account_name(&self, account_id: String, name: String) -> Result<MailAccount> {
@@ -502,7 +506,7 @@ impl LagomCore {
             let name = name.trim();
             a.display_name = if name.is_empty() { a.email.clone() } else { name.to_string() };
             s.set_account_name(&a)?;
-            Ok(a.into())
+            Ok(MailAccount::new(a, &s.accounts()?))
         }).await
     }
     pub async fn set_account_nickname(&self, account_id: String, nickname: String) -> Result<MailAccount> {
@@ -510,7 +514,7 @@ impl LagomCore {
             let mut a = account(s, &account_id)?;
             a.nickname = Some(nickname);
             s.set_account_nickname(&a)?;
-            Ok(a.into())
+            Ok(MailAccount::new(a, &s.accounts()?))
         }).await
     }
     pub async fn refresh_contacts(&self, account_id: String) -> Result<()> {

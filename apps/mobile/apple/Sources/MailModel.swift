@@ -400,7 +400,9 @@ final class MailModel: SyncProgress {
             } while hasMore && page.count < count
             let failures = try await core.sendFailures()
             guard request == revision, !Task.isCancelled else { return }
-            if accountsRequest == accountsRevision { self.accounts = accounts }
+            // A name saved during this reload wins over the list read before it.
+            self.accounts = accountsRequest == accountsRevision ? accounts
+                : accounts.map { new in self.accounts.first { $0.id == new.id } ?? new }
             self.folders = folders
             self.failures = failures
             let shown = page.filter { !$0.messageIds.contains(where: demoHidden.contains) }

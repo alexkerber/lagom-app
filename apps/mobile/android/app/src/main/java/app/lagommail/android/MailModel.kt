@@ -352,7 +352,9 @@ internal class MailModel(
             } while (hasMore && page.size < count)
             val failures = core.sendFailures()
             if (request != revision) return
-            if (accountsRequest == accountsRevision) this.accounts = accounts
+            // A name saved during this reload wins over the list read before it.
+            this.accounts = if (accountsRequest == accountsRevision) accounts
+                else accounts.map { new -> this.accounts.firstOrNull { it.id == new.id } ?: new }
             this.counts = counts
             this.folders = folders
             this.failures = failures

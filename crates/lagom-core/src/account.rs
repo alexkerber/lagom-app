@@ -139,23 +139,23 @@ impl Account {
     pub fn label(&self) -> &str {
         self.nickname().unwrap_or(&self.email)
     }
-    pub fn short_label(&self) -> String {
+    /// The label for a narrow row: the nickname, else the address, shortened to "start…@domain" when long.
+    /// Falls back to the full address when another account in `all` would get the same short label.
+    pub fn short_label(&self, all: &[Account]) -> String {
+        let short = self.shortened();
+        if all.iter().any(|a| a.id != self.id && a.shortened() == short) { return self.email.clone(); }
+        short
+    }
+    fn shortened(&self) -> String {
         // shortcut: count characters in the 220 px sidebar with an unread count until rows can measure text width.
         const MAX_CHARS: usize = 16;
         if let Some(name) = self.nickname() { return name.to_owned(); }
         if self.email.chars().count() <= MAX_CHARS { return self.email.clone(); }
         let Some((local, domain)) = self.email.rsplit_once('@') else { return self.email.clone() };
-        let domain_len = domain.chars().count();
-        // Keep "@domain" whole with as much of the start as fits; else the domain alone; else its end.
-        if domain_len + 3 <= MAX_CHARS {
-            let start: String = local.chars().take(MAX_CHARS - domain_len - 2).collect();
-            format!("{start}…@{domain}")
-        } else if domain_len <= MAX_CHARS {
-            domain.to_owned()
-        } else {
-            let end: String = domain.chars().skip(domain_len + 1 - MAX_CHARS).collect();
-            format!("…{end}")
-        }
+        // Keep at least three characters of the start; a longer domain leaves the row to cut at the end.
+        let Some(keep) = MAX_CHARS.checked_sub(domain.chars().count() + 2).filter(|&n| n >= 3) else { return self.email.clone() };
+        let start: String = local.chars().take(keep).collect();
+        format!("{start}…@{domain}")
     }
     pub fn label_with_email(&self) -> String {
         if self.label() == self.email { self.email.clone() } else { format!("{} · {}", self.label(), self.email) }
@@ -240,20 +240,26 @@ impl Account {
 mod tests {
     use super::*;
     #[test]
-    fn short_label_keeps_the_domain_or_its_end() {
+    fn short_label_keeps_the_domain_and_never_repeats() {
         let (imap, smtp) = crate::presets::servers("a@gmail.com").unwrap();
-        let mut account = Account::new("a@gmail.com".into(), imap, smtp).unwrap();
-        assert_eq!(account.short_label(), "a@gmail.com");
-        account.email = "firstname.lastname@gmail.com".into();
-        assert_eq!(account.short_label(), "first…@gmail.com");
-        account.email = "firstname.lastname@company.se".into();
-        assert_eq!(account.short_label(), "firs…@company.se");
-        account.email = "alex@stardustmeet.com".into();
-        assert_eq!(account.short_label(), "stardustmeet.com");
-        account.email = "Åsa.Öberg@företag.example.se".into();
-        assert_eq!(account.short_label(), "…etag.example.se");
-        account.nickname = Some("A very long account nickname".into());
-        assert_eq!(account.short_label(), "A very long account nickname");
+        let account = |email: &str| { let mut a = Account::new("a@gmail.com".into(), imap.clone(), smtp.clone()).unwrap(); a.email = email.into(); a };
+        let short = |email: &str| account(email).short_label(&[]);
+        assert_eq!(short("a@gmail.com"), "a@gmail.com");
+        assert_eq!(short("firstname.lastname@gmail.com"), "first…@gmail.com");
+        assert_eq!(short("firstname.lastname@company.se"), "firs…@company.se");
+        // A domain that leaves no room for the start keeps the address whole.
+        assert_eq!(short("alex@stardustmeet.com"), "alex@stardustmeet.com");
+        assert_eq!(short("Åsa.Öberg@företag.example.se"), "Åsa.Öberg@företag.example.se");
+        assert_eq!(short("Åsa.Öberg@företag.se"), "Åsa.…@företag.se");
+        // Two accounts that would share a short label show their full addresses.
+        let (a, b) = (account("alex.kerber@gmail.com"), account("alex.kerber.work@gmail.com"));
+        let (a, b) = (Account { id: "a".into(), ..a }, Account { id: "b".into(), ..b });
+        let all = [a.clone(), b.clone()];
+        assert_eq!(a.short_label(&all), "alex.kerber@gmail.com");
+        assert_eq!(b.short_label(&all), "alex.kerber.work@gmail.com");
+        let mut named = account("A very long account nickname@x.se");
+        named.nickname = Some("A very long account nickname".into());
+        assert_eq!(named.short_label(&[]), "A very long account nickname");
     }
     #[test]
     fn plain_is_loopback_only() {

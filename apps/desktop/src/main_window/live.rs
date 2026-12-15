@@ -3464,7 +3464,7 @@ mod tests {
             cx.run_until_parked();
             view.read_with(cx, |v, _| {
                 let live = v.live.as_ref().unwrap();
-                assert_eq!(live.accounts[0].short_label(), label);
+                assert_eq!(live.accounts[0].short_label(&live.accounts), label);
                 assert_eq!(live.store.account(&id).unwrap().label(), label);
                 assert_eq!(live.accounts[0].display_name, email);
             });
@@ -3481,7 +3481,7 @@ mod tests {
             view.read_with(cx, |v, _| {
                 let live = v.live.as_ref().unwrap();
                 assert_eq!(live.accounts[0].display_name, saved);
-                assert_eq!(live.accounts[0].short_label(), email);
+                assert_eq!(live.accounts[0].short_label(&live.accounts), email);
                 assert_eq!(live.store.accounts().unwrap().into_iter().find(|a| a.id == id).unwrap().display_name, saved);
             });
         }
