@@ -14,7 +14,8 @@ fn parse_draft(raw: &[u8]) -> Result<Draft> {
     let references: Vec<_> = parsed.references().into_iter().flat_map(|ids| ids.iter()).map(|id| format!("<{id}>")).collect();
     let reply = (in_reply_to.is_some() || !references.is_empty()).then_some((in_reply_to, references));
     // shortcut: foreign HTML becomes text, retain HTML when rich-text editing exists.
-    let mut text = parsed.text_bodies().map(|text| text.into_owned()).collect::<Vec<_>>().join("\n");
+    // LF, as lagom writes it, so an unchanged signature block still matches at send.
+    let mut text = parsed.text_bodies().map(|text| text.replace("\r\n", "\n")).collect::<Vec<_>>().join("\n");
     // Without a plain part the text above is the whole HTML converted, the quote included.
     let html_only = !parsed.text_body().any(|part| matches!(part.kind(), mail_parser::PartKind::Text));
     let first = |cid: &str| parsed.root().parts().find(|p| p.content_id().is_some_and(|id| crate::inline::content_id(id) == cid));
@@ -310,7 +311,7 @@ mod tests {
         // A plain draft from the server keeps its "> " lines in the text.
         let plain = Draft { quoted: None, attachments: vec![], ..draft };
         let back = parse_draft(&crate::smtp::compose_draft(&account, &plain, "token").unwrap()).unwrap();
-        assert_eq!((back.text.replace("\r\n", "\n"), back.quoted), (plain.text, None));
+        assert_eq!((back.text, back.quoted), (plain.text, None));
         // A server draft is untrusted: its quote is cleaned again before compose shows it.
         let hostile = format!("Subject: Re: x\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi</p>{}<p onclick=\"x()\">Ready</p><iframe src=\"https://evil.example\"></iframe>{}",
             crate::smtp::QUOTE_OPEN, crate::smtp::QUOTE_CLOSE);

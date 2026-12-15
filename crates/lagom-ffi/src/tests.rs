@@ -614,7 +614,7 @@ async fn signature_is_per_account_and_starts_new_mail() {
     let body = format!("Hi{}", core.new_mail_body(a.id.clone()).await.unwrap());
     let queued = core.send(a.id.clone(), vec!["to@example.test".into()], vec![], "Hi".into(), body, None, vec![]).await.unwrap();
     let raw = core.stores.local.lock().unwrap().pending(&queued).unwrap().raw;
-    assert!(String::from_utf8_lossy(&raw).contains("<div><b>Team</b><br>"), "the HTML part carries the signature's HTML");
+    assert!(String::from_utf8_lossy(&raw).contains("overflow:hidden\"><b>Team</b><br>"), "the HTML part carries the signature's HTML");
     core.set_signature(a.id.clone(), "  ".into(), false).await.unwrap();
     assert_eq!(core.new_mail_body(a.id).await.unwrap(), "");
 }

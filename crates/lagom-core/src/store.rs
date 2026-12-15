@@ -295,6 +295,11 @@ impl Store {
         Ok(self.db.query_row("SELECT html FROM signatures WHERE account=?1", [account], |r| r.get(0)).optional()?.unwrap_or_default())
     }
 
+    /// Text and mode together, so a failed write never leaves one without the other.
+    pub fn save_signature(&self, account: &str, text: &str, html: bool) -> Result<()> {
+        self.db.execute("INSERT INTO signatures(account,text,html) VALUES (?1,?2,?3) ON CONFLICT(account) DO UPDATE SET text=excluded.text, html=excluded.html", params![account, text, html])?;
+        Ok(())
+    }
     pub fn set_signature_html(&self, account: &str, html: bool) -> Result<()> {
         self.db.execute("INSERT INTO signatures(account,text,html) VALUES (?1,'',?2) ON CONFLICT(account) DO UPDATE SET html=excluded.html", params![account, html])?;
         Ok(())

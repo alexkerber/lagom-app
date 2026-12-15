@@ -319,7 +319,7 @@ fn account_page(t: &Theme, d: &Data, ix: usize, cx: &mut Context<MainWindow>) ->
         .child(plate(t).p(px(16.)).gap(px(20.))
             .child(field("Nickname", "Shown in lagom only.", d.nicknames.get(&a.id), None, None))
             .child(field("Your name", "Shown to the people you write to.", d.names.get(&a.id), None, None))
-            .child(field("Signature", if html { "Paste HTML from your signature tool. Sent as is in the HTML version." } else { "Bold, links and lists with Markdown." },
+            .child(field("Signature", if html { "Paste HTML from your signature tool. Scripts, forms and page styles are removed." } else { "Bold, links and lists with Markdown." },
                 d.signatures.get(&a.id), Some(88.), Some(mode))
                 .debug_selector({ let id = a.id.clone(); move || format!("signature-{id}") })))
         .child(plate(t).p(px(16.)).gap(px(12.))

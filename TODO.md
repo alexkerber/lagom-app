@@ -10,6 +10,10 @@
       - [ ] The copy in the server's Drafts folder shows the signature's text version; the HTML goes in at send.
       - [ ] Compose shows the text version only. A preview of the HTML signature under the editor, as the HTML quote has, is not built.
       - [ ] Not checked on a device or against a real server: how Gmail, Outlook and Apple Mail show a pasted signature after the sanitizer.
+      - [ ] A large quoted image and a signature image share no size budget; together they can pass the send limit, and the signature image is the one left out.
+      - [ ] Signature images use the same Content-IDs (`signature1@lagommail.app`) in every message; make them unique per message.
+      - [ ] Signatures keep remote images, as quotes do, so a pasted tracking pixel goes out too. `tel:` links are dropped.
+      - [ ] iOS: smart punctuation can turn typed quotes in HTML attributes curly. Pasted HTML is not affected.
 - [ ] Accounts get a local nickname (Settings), shown in the sidebar and account lists instead of the sender name. Branch `feat/account-nickname`; closes with its merged PR.
       - [ ] Without a nickname the sidebar shows the full address, cut at the end. Two long addresses with the same start may look the same. Not checked on screen; consider cutting in the middle.
       - [ ] iOS and Android: a reload that started before a nickname or name save can show the old value until the next refresh. The store keeps the new one.

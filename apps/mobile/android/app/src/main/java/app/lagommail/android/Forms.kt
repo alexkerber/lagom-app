@@ -417,7 +417,7 @@ internal class AccountForm(val choosing: Boolean = false, val fromList: Boolean 
     }) {
         FieldRow("Account") { Text(account.email, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         FieldRow("Format") { Segments(listOf(false to "Markdown", true to "HTML"), html, Modifier.widthIn(max = 260.dp), text != null && !saving) { html = it } }
-        Text(if (html) "Paste HTML from your signature tool. Sent as is in the HTML version." else "Bold, links and lists with Markdown.",
+        Text(if (html) "Paste HTML from your signature tool. Scripts, forms and page styles are removed." else "Bold, links and lists with Markdown.",
             Modifier.padding(top = 10.dp), color = lagom.ink2, style = MaterialTheme.typography.bodySmall)
         // Autocorrect would rewrite tag names.
         AreaInput(text.orEmpty(), { text = it }, text != null && !saving, "Added to new mail, replies and forwards",

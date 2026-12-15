@@ -976,7 +976,7 @@ impl LagomCore {
         self.run(move |s| { account(s, &account_id)?; s.signature_html(&account_id) }).await
     }
     pub async fn set_signature(&self, account_id: String, text: String, html: bool) -> Result<()> {
-        self.run(move |s| { account(s, &account_id)?; s.set_signature_html(&account_id, html)?; s.set_signature(&account_id, &text) }).await
+        self.run(move |s| { account(s, &account_id)?; s.save_signature(&account_id, &text, html) }).await
     }
     /// A new message's body: the signature under two empty lines, as on desktop, or nothing.
     pub async fn new_mail_body(&self, account_id: String) -> Result<String> {

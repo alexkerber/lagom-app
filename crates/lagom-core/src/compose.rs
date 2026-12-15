@@ -35,8 +35,9 @@ pub fn compose_body(signature: &str, original: Option<Original<'_>>, kind: Compo
 }
 
 /// An HTML signature's visible text: what the editable body and the plain part hold.
+/// Read from the sanitized HTML, so text that only the source hides is shown here too.
 pub fn signature_text(html: &str) -> String {
-    crate::mime::html_to_text(html).trim().to_owned()
+    crate::mime::html_to_text(&crate::html::sanitize(html)).trim().to_owned()
 }
 
 /// The original as "> " lines under its attribution or forward header.
@@ -189,6 +190,8 @@ mod tests {
         assert_eq!(signature_text(html), "Alex\nexample.com");
         assert_eq!(compose_body(&signature_text(html), None, ComposeKind::Reply), "\n\n-- \nAlex\nexample.com");
         assert_eq!(signature_text("<img src=\"https://example.com/logo.png\">"), "");
+        // Hiding the sanitizer drops is not hiding: Compose shows what the HTML part shows.
+        assert_eq!(signature_text("<div hidden>Internal note</div><b>Alex</b>"), "Internal note\n\nAlex");
     }
 
     #[test]

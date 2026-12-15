@@ -765,7 +765,7 @@ mod tests {
         let mail = Outgoing { text: format!("Hi\n\n-- \n{}", store.signature_text(&account.id).unwrap()), ..mail };
         assert_eq!(mail.text, "Hi\n\n-- \nTeam");
         let sent = html(&mail);
-        assert!(sent.contains("<div><b>Team</b></div>") && !sent.contains("onclick") && !sent.contains("script"), "{sent}");
+        assert!(sent.contains("<div style=\"overflow:hidden\"><b>Team</b></div>") && !sent.contains("onclick") && !sent.contains("script"), "{sent}");
     }
 
     #[test]

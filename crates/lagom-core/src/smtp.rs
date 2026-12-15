@@ -145,6 +145,7 @@ pub(crate) fn compose_message(account: &Account, outgoing: &Outgoing, draft: Opt
         let shown = crate::compose::signature_text(html);
         if shown.is_empty() { return None; }
         let (body, block) = (&outgoing.text, format!("-- \n{shown}"));
+        // The last intact block: a mailto: body or pasted text goes above the signature.
         let at = body.rmatch_indices(&block).map(|(at, _)| at).find(|&at| (at == 0 || body[..at].ends_with('\n'))
             && body[at + block.len()..].chars().next().is_none_or(|c| c == '\n'))?;
         let (html, parts) = crate::html::sanitize_signature(html);
@@ -195,7 +196,7 @@ pub(crate) const QUOTE_CLOSE: &str = "</div></body></html>";
 fn markdown_html(source: &str, signature: Option<(std::ops::Range<usize>, String)>, quoted: Option<&str>) -> Option<String> {
     let mut formatted = signature.is_some();
     let body = match signature {
-        Some((at, html)) => format!("{}<div>{html}</div>{}", markdown_body(&source[..at.start], &mut formatted), markdown_body(&source[at.end..], &mut formatted)),
+        Some((at, html)) => format!("{}<div style=\"overflow:hidden\">{html}</div>{}", markdown_body(&source[..at.start], &mut formatted), markdown_body(&source[at.end..], &mut formatted)),
         None => markdown_body(source, &mut formatted),
     };
     let head = "<!doctype html><html><head><meta charset=\"utf-8\"></head><body style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:14px;line-height:1.45\">";
@@ -509,7 +510,7 @@ mod tests {
             <a href=\"https://example.com\">example.com</a></td></tr></table><script>alert(1)</script><form action=\"https://x.example\"><input name=\"q\"></form>");
         let shown = crate::compose::signature_text(&signature);
         let block = format!("-- \n{shown}");
-        let clean = "<div><table><tr><td><img src=\"cid:signature1@lagommail.app\"></td><td><b>Alex</b><br><a href=\"https://example.com\">example.com</a></td></tr></table></div>";
+        let clean = "<div style=\"overflow:hidden\"><table><tr><td><img src=\"cid:signature1@lagommail.app\"></td><td><b>Alex</b><br><a href=\"https://example.com\">example.com</a></td></tr></table></div>";
         let send = |text: &str, quoted: Option<crate::compose::Quoted>, plain_only: bool, signature: Option<&str>| {
             let mail = Outgoing { to: vec!["b@example.com".into()], text: text.into(), quoted, ..Default::default() };
             let raw = compose_message(&account(), &mail, None, plain_only, signature).unwrap().formatted();

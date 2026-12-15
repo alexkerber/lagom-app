@@ -225,7 +225,7 @@ struct SignatureView: View {
                     .pickerStyle(.segmented).fixedSize().disabled(!loaded)
                 }
                 .padding(.horizontal, 16)
-                Text(html ? "Paste HTML from your signature tool. Sent as is in the HTML version." : "Bold, links and lists with Markdown.")
+                Text(html ? "Paste HTML from your signature tool. Scripts, forms and page styles are removed." : "Bold, links and lists with Markdown.")
                     .lagomFont(.snippet).foregroundStyle(Theme.secondary).padding(.horizontal, 16).padding(.top, 10)
                 TextEditor(text: $text)
                     .lagomFont(.body).lineSpacing(3)
