@@ -1767,16 +1767,18 @@ async fn account_name_is_trimmed_and_an_empty_name_falls_back_to_the_address() {
 #[tokio::test]
 async fn account_nickname_is_local_and_clears_to_the_address() {
     let (_dir, core) = fixture();
-    let a = fixture_account(&core.stores.local.lock().unwrap(), "name@example.test", 1);
+    let a = fixture_account(&core.stores.local.lock().unwrap(), "firstname.lastname@gmail.com", 1);
     let named = core.set_account_name(a.id.clone(), "Ada".into()).await.unwrap();
     assert_eq!(named.label, a.email);
     let saved = core.set_account_nickname(a.id.clone(), " Work ".into()).await.unwrap();
     assert_eq!(saved.nickname.as_deref(), Some("Work"));
-    assert_eq!(saved.label_with_email, "Work · name@example.test");
+    assert_eq!(saved.short_label, "Work");
+    assert_eq!(saved.label_with_email, "Work · firstname.lastname@gmail.com");
     assert_eq!(saved.display_name, "Ada");
     assert_eq!(core.accounts().await.unwrap()[0].label, "Work");
     let cleared = core.set_account_nickname(a.id, "  ".into()).await.unwrap();
     assert_eq!(cleared.nickname, None);
+    assert_eq!(cleared.short_label, "first…@gmail.com");
     assert_eq!(cleared.label, a.email);
     assert_eq!(cleared.label_with_email, a.email);
     assert!(matches!(core.set_account_nickname("missing".into(), "x".into()).await, Err(MailError::NotFound)));

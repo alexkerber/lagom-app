@@ -49,8 +49,8 @@ internal fun List<MailCounts>.sidebarCount(box: Mailbox, account: String? = null
                     model.perform { model.changeScope(null, Mailbox.INBOX) }
                 }
                 if (model.accounts.size > 1) model.accounts.forEach { account ->
-                    SidebarRow(account.label, R.drawable.ic_inbox, Modifier.padding(start = 16.dp),
-                        active = active(Mailbox.INBOX, account.id), enabled = enabled, label = "${account.label} Inbox",
+                    SidebarRow(account.shortLabel, R.drawable.ic_inbox, Modifier.padding(start = 16.dp),
+                        active = active(Mailbox.INBOX, account.id), enabled = enabled, label = "${account.labelWithEmail} Inbox",
                         count = model.counts.sidebarCount(Mailbox.INBOX, account.id).takeIf { it > 0uL }?.toString()) {
                         model.perform { model.changeScope(account.id, Mailbox.INBOX) }
                     }
@@ -72,7 +72,8 @@ internal fun List<MailCounts>.sidebarCount(box: Mailbox, account: String? = null
                 if (model.accounts.isNotEmpty()) {
                     SidebarHeading("Folders")
                     model.accounts.forEach { account ->
-                        if (model.accounts.size > 1) Text(account.label, Modifier.padding(horizontal = 10.dp),
+                        if (model.accounts.size > 1) Text(account.shortLabel, Modifier.padding(horizontal = 10.dp)
+                            .clearAndSetSemantics { contentDescription = account.labelWithEmail },
                             color = lagom.ink2, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         model.folders.filter { it.account == account.id }.forEach { folder ->
                             SidebarRow(folder.name, R.drawable.ic_folder, active = model.folder?.id == folder.id, enabled = enabled,
@@ -87,7 +88,8 @@ internal fun List<MailCounts>.sidebarCount(box: Mailbox, account: String? = null
             }
             SidebarHeading("Accounts")
             model.accounts.forEach { account ->
-                Text(account.label, Modifier.fillMaxWidth().heightIn(min = 48.dp).wrapContentHeight().padding(horizontal = 10.dp),
+                Text(account.shortLabel, Modifier.fillMaxWidth().heightIn(min = 48.dp).wrapContentHeight().padding(horizontal = 10.dp)
+                    .clearAndSetSemantics { contentDescription = account.labelWithEmail },
                     maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
             }
             SidebarRow("Add account", R.drawable.ic_account_add, enabled = enabled && model.core != null) {
