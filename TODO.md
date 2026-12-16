@@ -7,7 +7,6 @@
 
 - [ ] A signature is Markdown or HTML, chosen per account in Settings on desktop, iOS and Android. An HTML signature shows as its text in Compose and goes out sanitized in the HTML part. Branch `feat/html-signature`; closes with its merged PR.
       - [x] A signature of only images reads as their alt text ("[image: Logo]") in Compose and the plain part, and goes out in the HTML part.
-      - [ ] The copy in the server's Drafts folder shows the signature's text version; the HTML goes in at send.
       - [ ] Compose shows the text version only. A preview of the HTML signature under the editor, as the HTML quote has, is not built.
       - [ ] Not checked on a device or against a real server: how Gmail, Outlook and Apple Mail show a pasted signature after the sanitizer.
       - [x] Quote and signature images share one size budget; the signature's images come first.
