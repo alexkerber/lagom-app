@@ -47,7 +47,15 @@ pub struct Compose {
     quote_mail: Option<crate::mail::Mail>,
     /// The quote is expanded under the editor: always when it is set, until Hide.
     quote_open: bool,
-    /// The quote's own web view, as in a message window; made the first time the quote opens.
+    /// The From account's HTML signature, as its text block (`signature_text`) and as Compose
+    /// previews it. `None` for a Markdown signature.
+    signature: Option<(String, crate::mail::Mail)>,
+    /// The body still holds that block unedited, so the HTML goes out in its place.
+    signature_intact: bool,
+    /// The signature is expanded under the editor in place of the quote.
+    signature_open: bool,
+    /// The quote's own web view, as in a message window; made the first time the quote or the
+    /// signature opens. It shows one of them at a time.
     web: Web,
     web_used: bool,
     attachments: Vec<lagom_core::smtp::OutgoingAttachment>,
@@ -128,6 +136,9 @@ impl Compose {
             quoted: None,
             quote_mail: None,
             quote_open: false,
+            signature: None,
+            signature_intact: false,
+            signature_open: false,
             web: Web::default(),
             web_used: false,
             attachments: Vec::new(),
@@ -194,6 +205,27 @@ impl Compose {
 
     pub fn toggle_quote(&mut self, cx: &mut Context<Self>) {
         self.quote_open = !self.quote_open;
+        self.signature_open &= !self.quote_open;
+        cx.notify();
+    }
+
+    /// Before `initialize`, as `set_quote`. `html`: the From account's HTML signature source.
+    pub fn set_signature(&mut self, html: Option<&str>) {
+        self.signature = html.map(|html| {
+            let preview = lagom_core::html::signature_preview(html);
+            (lagom_core::compose::signature_text(html), crate::mail::Mail {
+                rich: cfg!(target_os = "linux").then(|| std::sync::Arc::new(crate::rich::Rich::new(&preview))),
+                html: Some(preview.into()),
+                // The sender's own images, which go out as they are.
+                remote: true,
+                ..Default::default()
+            })
+        }).filter(|(shown, _)| !shown.is_empty());
+    }
+
+    pub fn toggle_signature(&mut self, cx: &mut Context<Self>) {
+        self.signature_open = !self.signature_open;
+        self.quote_open &= !self.signature_open;
         cx.notify();
     }
 
@@ -236,6 +268,7 @@ impl Compose {
         this.show_bcc = !draft.bcc.is_empty();
         this.bcc.update(cx, |input, cx| input.set_text(&draft.bcc, cx));
         this.set_quote(draft.quoted, cx);
+        if store.signature_html(&account.id).unwrap_or(false) { this.set_signature(store.signature(&account.id).ok().as_deref()); }
         this.keep = true;
         this.phase = Phase::Gone;
         this.store = Some((store, account));
@@ -464,7 +497,10 @@ impl Compose {
     }
 
     fn count(&mut self, cx: &mut Context<Self>) {
-        self.words = self.body.read(cx).text().lines()
+        let body = self.body.read(cx).text();
+        self.signature_intact = self.signature.as_ref().is_some_and(|(shown, _)| lagom_core::compose::signature_block(body, shown).is_some());
+        self.signature_open &= self.signature_intact;
+        self.words = body.lines()
             .take_while(|line| *line != "-- ")
             .filter(|line| !line.trim_start().starts_with('>'))
             .map(|line| line.split_whitespace().count()).sum();
@@ -654,54 +690,68 @@ impl Compose {
         // A sheet that is not up may not draw again: its native web view must not stay on screen.
         if !self.is_modal() { self.web.hide(); }
         // A reopened draft or an undone send shows its quote again, though it was hidden.
-        else { self.quote_open = self.quoted.is_some(); }
+        else { self.quote_open = self.quoted.is_some(); self.signature_open &= !self.quote_open; }
         if phase == Phase::Gone {
             cx.emit(gpui::DismissEvent);
         }
         cx.notify();
     }
 
-    /// The quiet "··· Hide quoted message" row under the editor: hides or shows the quote in place.
-    /// Tab reaches it after the body; Enter or Space presses it.
-    fn quote_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The quiet "··· Hide quoted message" row under the editor: hides or shows the quote in place,
+    /// and beside it "··· HTML signature" while the body holds the signature block unedited.
+    /// Tab reaches them after the body; Enter or Space presses them.
+    fn preview_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = &self.theme;
+        let toggle = |id: &'static str, label: &'static str| crate::settings::stop(t, pressable(div().id(id), t, false))
+            .debug_selector(move || id.into())
+            .flex().items_center().gap(px(8.)).h(px(28.)).px(px(8.)).rounded(px(radius::CONTROL))
+            .cursor_pointer()
+            .child(mono("···", t.ink2))
+            .child(div().text_size(px(size::SMALL)).text_color(t.ink2).child(label));
         div().flex().flex_shrink_0().items_center().gap(px(4.)).h(px(36.)).px(px(20.))
-            .child(crate::settings::stop(t, pressable(div().id("quote-toggle"), t, false))
-                .debug_selector(|| "quote-toggle".into())
-                .flex().items_center().gap(px(8.)).h(px(28.)).px(px(8.)).rounded(px(radius::CONTROL))
-                .cursor_pointer()
-                .child(mono("···", t.ink2))
-                .child(div().text_size(px(size::SMALL)).text_color(t.ink2)
-                    .child(if self.quote_open { "Hide quoted message" } else { "Quoted message" }))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_quote(cx))))
+            .when(self.quoted.is_some(), |d| d.child(toggle("quote-toggle", if self.quote_open { "Hide quoted message" } else { "Quoted message" })
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_quote(cx)))))
+            .when(self.signature_intact, |d| d.child(toggle("signature-toggle", if self.signature_open { "Hide HTML signature" } else { "HTML signature" })
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_signature(cx)))))
     }
 
-    /// The quote, read-only, drawn as the reading pane draws mail: the web view (macOS, Windows),
-    /// GPUI's safe subset (Linux), or the text where neither runs.
-    fn quote_preview(&self) -> Option<gpui::AnyElement> {
-        let (t, m, q) = (&self.theme, self.quote_mail.as_ref()?, self.quoted.as_ref()?);
-        let frame = div().h(px(280.)).flex_shrink_0().mx(px(24.)).mb(px(12.)).rounded(px(radius::CONTROL))
-            .border_1().border_color(t.line).overflow_hidden().debug_selector(|| "quote-preview".into());
-        Some(if crate::main_window::html::supported() && !self.web.failed {
+    /// What the frame under the editor shows: the quote (0) or the signature (1), with the text
+    /// that stands in where no HTML view runs.
+    fn preview(&self) -> Option<(usize, &crate::mail::Mail, &str)> {
+        if self.quote_open { return self.quote_mail.as_ref().zip(self.quoted.as_ref()).map(|(m, q)| (0, m, q.text.as_str())); }
+        self.signature.as_ref().filter(|_| self.signature_open).map(|(shown, m)| (1, m, shown.as_str()))
+    }
+
+    /// The quote or the signature, read-only, drawn as the reading pane draws mail: the web view
+    /// (macOS, Windows), GPUI's safe subset (Linux), or the text where neither runs.
+    fn preview_frame(&self) -> Option<gpui::AnyElement> {
+        let (t, (which, m, text)) = (&self.theme, self.preview()?);
+        let web = crate::main_window::html::supported() && !self.web.failed;
+        // A signature is a few lines: its frame fits the measured document, within bounds.
+        let height = if which == 0 { 280. } else if web { self.web.height().unwrap_or(120.).clamp(40., 240.) + 2. } else { 120. };
+        let frame = div().h(px(height)).flex_shrink_0().mx(px(24.)).mb(px(12.)).rounded(px(radius::CONTROL))
+            .border_1().border_color(t.line).overflow_hidden()
+            .debug_selector(move || if which == 0 { "quote-preview".into() } else { "signature-preview".into() });
+        Some(if web {
             frame.child(self.web.surface(px(0.), px(0.))).into_any_element()
         } else {
             let body = div().id("quote-text").size_full().overflow_y_scroll().p(px(12.)).flex().flex_col().gap(px(8.))
                 .text_size(px(size::SNIPPET)).text_color(t.ink2);
             frame.child(match &m.rich {
                 Some(rich) => body.children(rich.view(m, t)),
-                None => body.children(q.text.lines().map(|line| div().child(line.to_owned()))),
+                None => body.children(text.lines().map(|line| div().child(line.to_owned()))),
             }).into_any_element()
         })
     }
 
-    /// Before a frame: the open quote in its web view; a closed one hides it.
+    /// Before a frame: the open quote or signature in its web view; a closed one hides it.
     fn web_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let want = self.quote_mail.clone().filter(|_| self.quote_open && self.is_modal());
+        let want = self.preview().filter(|_| self.is_modal()).map(|(which, m, _)| (which, m.clone()));
         // No web view until a quote first opens: kept drafts each hold a sheet.
         if want.is_none() && !self.web_used { return; }
         self.web_used = true;
         let theme = self.theme;
-        self.web.frame(want.as_ref().map(|m| (0, m)), &theme, false, window, cx);
+        self.web.frame(want.as_ref().map(|(which, m)| (*which, m)), &theme, false, window, cx);
     }
 
     /// Submit and draft commands bubble up from the focused field.
@@ -740,7 +790,7 @@ impl Compose {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.import_paths(paths.paths(), window, cx)))
             .w(px(800.))
             // Inside a short window, with a margin below. In pixels: a relative max height leaves the body without a definite height.
-            .h(px((if self.quote_open { 760_f32 } else { 560. }).min(f32::from(window.viewport_size().height) - SHEET_TOP - 16.)))
+            .h(px((if self.quote_open { 760_f32 } else if self.signature_open { 640. } else { 560. }).min(f32::from(window.viewport_size().height) - SHEET_TOP - 16.)))
             .flex()
             .flex_col()
             .bg(t.raised)
@@ -804,8 +854,8 @@ impl Compose {
                     .line_height(relative(READING_LEADING))
                     .child(self.body.clone()),
             )
-            .when(self.quoted.is_some(), |d| d.child(self.quote_row(cx)))
-            .when(self.quote_open, |d| d.children(self.quote_preview())))
+            .when(self.quoted.is_some() || self.signature_intact, |d| d.child(self.preview_row(cx)))
+            .children(self.preview_frame()))
             .child(
                 div()
                     .h(px(64.))
@@ -999,6 +1049,31 @@ mod tests {
             view.update(cx, |v, cx| v.initialize("", "", text, None, cx));
             assert_eq!(view.read_with(cx, |v, _| v.words), count, "{text:?}");
         }
+    }
+
+    #[gpui::test]
+    fn html_signature_previews_while_its_block_is_unedited(cx: &mut TestAppContext) {
+        let (view, cx) = open_active(cx);
+        let html = "<table><tr><td><b>Alex</b></td><td><a href=“https://example.com”>example.com</a></td></tr></table>";
+        view.update(cx, |v, cx| {
+            v.set_signature(Some(html));
+            v.initialize("", "", &format!("\n\n-- \n{}", lagom_core::compose::signature_text(html)), None, cx);
+        });
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.signature_intact && !v.signature_open), "closed until asked for");
+        assert!(cx.debug_bounds("signature-toggle").is_some() && cx.debug_bounds("quote-toggle").is_none());
+        view.update(cx, |v, cx| v.toggle_signature(cx));
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            let (which, m, _) = v.preview().unwrap();
+            assert!(which == 1 && m.remote && m.html.as_deref().unwrap().contains("<a href=\"https://example.com\">"));
+        });
+        // An edited block goes out as written: no preview of HTML that is not sent.
+        view.update(cx, |v, cx| v.initialize("", "", &format!("\n\n-- \n{}.", lagom_core::compose::signature_text(html)), None, cx));
+        assert!(view.read_with(cx, |v, _| !v.signature_intact && !v.signature_open && v.preview().is_none()));
+        // A Markdown signature has nothing to preview.
+        view.update(cx, |v, cx| { v.set_signature(None); v.initialize("", "", &format!("\n\n-- \n{}", lagom_core::compose::signature_text(html)), None, cx); });
+        assert!(view.read_with(cx, |v, _| !v.signature_intact));
     }
 
     #[gpui::test]

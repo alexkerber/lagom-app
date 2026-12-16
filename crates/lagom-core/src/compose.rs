@@ -38,7 +38,7 @@ pub fn compose_body(signature: &str, original: Option<Original<'_>>, kind: Compo
 /// Read from the sanitized HTML, so text that only the source hides is shown here too.
 /// A signature of images only reads as their alt text, as Gmail writes it: "[image: Logo]".
 pub fn signature_text(html: &str) -> String {
-    let html = crate::html::sanitize_signature(html, "").0;
+    let html = crate::html::signature_preview(html);
     let text = crate::mime::html_to_text(&html).trim().to_owned();
     if !text.is_empty() { return text; }
     let document = dom_query::Document::from(html.as_str());
@@ -46,6 +46,16 @@ pub fn signature_text(html: &str) -> String {
         Some(alt) => format!("[image: {alt}]"),
         None => "[image]".to_owned(),
     }).collect::<Vec<_>>().join("\n")
+}
+
+/// Where `body` still holds the signature block for `shown` (`signature_text`) unedited, on its own
+/// lines: the HTML signature goes out there. The last such block, as a mailto: body or pasted text
+/// goes above the signature.
+pub fn signature_block(body: &str, shown: &str) -> Option<std::ops::Range<usize>> {
+    if shown.is_empty() { return None; }
+    let block = format!("-- \n{shown}");
+    body.rmatch_indices(&block).map(|(at, _)| at).find(|&at| (at == 0 || body[..at].ends_with('\n'))
+        && body[at + block.len()..].chars().next().is_none_or(|c| c == '\n')).map(|at| at..at + block.len())
 }
 
 /// The original as "> " lines under its attribution or forward header.
