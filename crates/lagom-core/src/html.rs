@@ -219,22 +219,26 @@ pub(crate) fn sanitize_signature(html: &str, suffix: &str) -> (String, Vec<crate
     clean(&straight_quotes(html), Some(Vec::new()), "signature", suffix, 0)
 }
 
-/// `href=“x”` and `alt=‘x’`, as iOS types them, with straight quotes. Curly quotes in text and
-/// inside a straight-quoted value stay.
+/// `href=“x”` and `alt=‘x’`, as iOS types them, with straight quotes. A curly quote closes the
+/// value only before a space, `>`, `/` or the end, so `alt=‘O’Neill’` keeps its apostrophe.
+/// Curly quotes in text and inside a straight-quoted value stay.
 fn straight_quotes(html: &str) -> String {
     let (mut out, mut tag, mut value, mut prev) = (String::with_capacity(html.len()), false, None::<(char, bool)>, ' ');
-    for c in html.chars() {
+    let mut chars = html.chars().peekable();
+    while let Some(c) = chars.next() {
         let curly = match c { '“' | '”' | '„' => Some('"'), '‘' | '’' | '‚' => Some('\''), _ => None };
+        let closes = chars.peek().is_none_or(|n| n.is_whitespace() || matches!(n, '>' | '/'));
         out.push(match (tag, value) {
             (false, _) => { tag = c == '<'; c }
             (true, None) if c == '>' => { tag = false; c }
             (true, None) if prev == '=' && matches!(c, '"' | '\'') => { value = Some((c, false)); c }
             (true, None) if prev == '=' && curly.is_some() => { value = curly.map(|q| (q, true)); curly.unwrap_or(c) }
             (true, Some((q, _))) if c == q => { value = None; c }
-            (true, Some((q, true))) if curly == Some(q) => { value = None; q }
+            (true, Some((q, true))) if curly == Some(q) && closes => { value = None; q }
             _ => c,
         });
-        prev = c;
+        // `src = “x”` opens after the spaces too.
+        if !c.is_whitespace() || value.is_some() { prev = c; }
     }
     out
 }
@@ -354,7 +358,7 @@ impl Clean {
                 _ => None,
             };
             // shortcut: reads only the width and height attributes, not CSS sizes; add CSS if pixels in styles turn up.
-            tiny |= matches!(key, "width" | "height") && attr.value.trim().trim_end_matches("px").trim().parse::<f32>().is_ok_and(|n| n <= 1.);
+            tiny |= matches!(key, "width" | "height") && attr.value.trim().to_ascii_lowercase().trim_end_matches("px").trim().parse::<f32>().is_ok_and(|n| n <= 1.);
             if let Some(value) = value {
                 has_src |= key == "src";
                 remote |= key == "src" && web_url(&value).is_some();
@@ -504,6 +508,8 @@ mod tests {
         assert_eq!(straight_quotes("<a href=“https://a.example” title=‘Hi’>“Hi” it’s</a>"), "<a href=\"https://a.example\" title='Hi'>“Hi” it’s</a>");
         assert_eq!(straight_quotes("<p title=\"say “hi”\">x</p>"), "<p title=\"say “hi”\">x</p>", "curly inside a straight value stays");
         assert_eq!(straight_quotes("<a href=“x\">“Hi”</a>"), "<a href=\"x\">“Hi”</a>", "a value closed straight leaves the text alone");
+        assert_eq!(straight_quotes("<img src = “https://a.example/l.png” alt=‘O’Neill’/>"), "<img src = \"https://a.example/l.png\" alt='O’Neill'/>");
+        assert!(sanitize_signature("<img src=\"https://t.example/p.gif\" width=\"1PX\">", "").0.is_empty(), "units in any case");
         let html = "<a href=“tel:+4612345”>Call</a><img src=\"https://t.example/p.gif\" width=\"1\" height=\"1\"><img src=\"https://a.example/logo.png\" width=\"80\">";
         assert_eq!(sanitize_signature(html, ".m").0, "<a href=\"tel:+4612345\">Call</a><img src=\"https://a.example/logo.png\" width=\"80\">");
         assert_eq!(sanitize(html), "<a>Call</a><img src=\"https://t.example/p.gif\" width=\"1\" height=\"1\"><img src=\"https://a.example/logo.png\" width=\"80\">", "quotes keep their rules");
