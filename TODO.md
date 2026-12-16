@@ -5,7 +5,6 @@
       OAuth, FFI, desktop Calendar and sign-in tests passed. iOS built for testing. Android debug assembly and JVM tests passed.
       Live Google consent and device timing remain unverified.
 
-- [ ] Signatures: a Markdown | HTML switch per signature, as in Spark. Today raw HTML in a signature is sent as escaped text. HTML mode sanitizes it, sends it in the HTML part and a text version in the plain part.
 - [x] Accounts get a local nickname (Settings), shown in the sidebar and account lists instead of the sender name. #370.
       - [x] Sidebar rows shorten a long address to start…@domain. Two accounts that would look the same show full addresses.
       - [x] iOS and Android check the account revision so a reload keeps a newly saved name or nickname.
