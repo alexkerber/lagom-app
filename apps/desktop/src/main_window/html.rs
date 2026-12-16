@@ -433,6 +433,14 @@ impl Web {
         }
     }
 
+    /// The next document starts unseen and unmeasured: for a host that switches the view to
+    /// another kind of document, where the last one may not stay up until the next has loaded.
+    pub(crate) fn restart(&mut self) {
+        self.ready = false;
+        self.drawable.set(false);
+        self.height = None;
+    }
+
     /// The last document's height in CSS pixels, once the web view has measured one.
     pub(crate) fn height(&self) -> Option<f32> { self.height }
 

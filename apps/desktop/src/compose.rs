@@ -54,6 +54,8 @@ pub struct Compose {
     signature_intact: bool,
     /// The signature is expanded under the editor in place of the quote.
     signature_open: bool,
+    /// Counts `set_signature` calls, so a changed signature loads again even at the same length.
+    signature_gen: usize,
     /// The quote's own web view, as in a message window; made the first time the quote or the
     /// signature opens. It shows one of them at a time.
     web: Web,
@@ -139,6 +141,7 @@ impl Compose {
             signature: None,
             signature_intact: false,
             signature_open: false,
+            signature_gen: 0,
             web: Web::default(),
             web_used: false,
             attachments: Vec::new(),
@@ -206,11 +209,13 @@ impl Compose {
     pub fn toggle_quote(&mut self, cx: &mut Context<Self>) {
         self.quote_open = !self.quote_open;
         self.signature_open &= !self.quote_open;
+        self.web.restart();
         cx.notify();
     }
 
     /// Before `initialize`, as `set_quote`. `html`: the From account's HTML signature source.
     pub fn set_signature(&mut self, html: Option<&str>) {
+        self.signature_gen += 1;
         self.signature = html.map(|html| {
             let preview = lagom_core::html::signature_preview(html);
             (lagom_core::compose::signature_text(html), crate::mail::Mail {
@@ -226,7 +231,22 @@ impl Compose {
     pub fn toggle_signature(&mut self, cx: &mut Context<Self>) {
         self.signature_open = !self.signature_open;
         self.quote_open &= !self.signature_open;
+        self.web.restart();
         cx.notify();
+    }
+
+    /// The account's signature as the store holds it now: Send reads it from there too.
+    fn load_signature(&mut self) {
+        let Some((store, account)) = &self.store else { return };
+        let html = store.signature_html(&account.id).unwrap_or(false).then(|| store.signature(&account.id).ok()).flatten();
+        self.set_signature(html.as_deref());
+    }
+
+    /// Whether the body still holds the signature block unedited, as Send decides it.
+    fn check_signature(&mut self, cx: &gpui::App) {
+        let body = self.body.read(cx).text();
+        self.signature_intact = self.signature.as_ref().is_some_and(|(shown, _)| lagom_core::compose::signature_block(body, shown).is_some());
+        self.signature_open &= self.signature_intact;
     }
 
     pub fn load_forward(&self, cx: &mut Context<Self>) {
@@ -268,10 +288,10 @@ impl Compose {
         this.show_bcc = !draft.bcc.is_empty();
         this.bcc.update(cx, |input, cx| input.set_text(&draft.bcc, cx));
         this.set_quote(draft.quoted, cx);
-        if store.signature_html(&account.id).unwrap_or(false) { this.set_signature(store.signature(&account.id).ok().as_deref()); }
         this.keep = true;
         this.phase = Phase::Gone;
         this.store = Some((store, account));
+        this.load_signature();
         this.count(cx);
         this
     }
@@ -463,6 +483,8 @@ impl Compose {
     /// Reopen a retained draft as it was, focus where it was.
     pub fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.load_contacts(cx);
+        self.load_signature();
+        self.check_signature(cx);
         self.saved_before_open = true;
         self.opened = self.outgoing(cx);
         self.keep = false;
@@ -487,6 +509,7 @@ impl Compose {
             // Enter in To, Cc or Subject moves on, as Tab does.
             TextInputEvent::Enter => window.focus_next(),
             TextInputEvent::Changed if *field == self.body => {
+                self.check_signature(cx);
                 self._count = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(COUNT_DELAY).await;
                     this.update(cx, |this, cx| this.count(cx)).ok();
@@ -497,10 +520,8 @@ impl Compose {
     }
 
     fn count(&mut self, cx: &mut Context<Self>) {
-        let body = self.body.read(cx).text();
-        self.signature_intact = self.signature.as_ref().is_some_and(|(shown, _)| lagom_core::compose::signature_block(body, shown).is_some());
-        self.signature_open &= self.signature_intact;
-        self.words = body.lines()
+        self.check_signature(cx);
+        self.words = self.body.read(cx).text().lines()
             .take_while(|line| *line != "-- ")
             .filter(|line| !line.trim_start().starts_with('>'))
             .map(|line| line.split_whitespace().count()).sum();
@@ -719,7 +740,7 @@ impl Compose {
     /// that stands in where no HTML view runs.
     fn preview(&self) -> Option<(usize, &crate::mail::Mail, &str)> {
         if self.quote_open { return self.quote_mail.as_ref().zip(self.quoted.as_ref()).map(|(m, q)| (0, m, q.text.as_str())); }
-        self.signature.as_ref().filter(|_| self.signature_open).map(|(shown, m)| (1, m, shown.as_str()))
+        self.signature.as_ref().filter(|_| self.signature_open).map(|(shown, m)| (1 + self.signature_gen, m, shown.as_str()))
     }
 
     /// The quote or the signature, read-only, drawn as the reading pane draws mail: the web view
@@ -1066,7 +1087,7 @@ mod tests {
         cx.run_until_parked();
         view.read_with(cx, |v, _| {
             let (which, m, _) = v.preview().unwrap();
-            assert!(which == 1 && m.remote && m.html.as_deref().unwrap().contains("<a href=\"https://example.com\">"));
+            assert!(which > 0 && m.remote && m.html.as_deref().unwrap().contains("<a href=\"https://example.com\">"));
         });
         // An edited block goes out as written: no preview of HTML that is not sent.
         view.update(cx, |v, cx| v.initialize("", "", &format!("\n\n-- \n{}.", lagom_core::compose::signature_text(html)), None, cx));
