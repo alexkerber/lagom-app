@@ -197,17 +197,46 @@ pub fn escape(text: &str) -> String {
 /// classes; links only http, https and mailto; images only http, https and raster `data:`.
 /// Every element is closed, so the quote cannot close the markup around it.
 pub fn sanitize(html: &str) -> String {
-    clean(html, None, "quote").0
+    clean(html, None, "quote", "", 0).0
 }
 
 /// `sanitize`, with each `data:` image moved to an inline part that `src` names as `cid:`.
 pub fn sanitize_parts(html: &str) -> (String, Vec<crate::inline::InlinePart>) {
-    clean(html, Some(Vec::new()), "quote")
+    clean(html, Some(Vec::new()), "quote", "", 0)
 }
 
-/// `sanitize_parts` for the sender's own HTML signature. Its parts get names no quote part has.
-pub(crate) fn sanitize_signature(html: &str) -> (String, Vec<crate::inline::InlinePart>) {
-    clean(html, Some(Vec::new()), "signature")
+/// `sanitize_parts` with `used` bytes of `MAX_INLINE_BYTES` already taken by the signature's images.
+pub(crate) fn sanitize_quote(html: &str, used: usize) -> (String, Vec<crate::inline::InlinePart>) {
+    clean(html, Some(Vec::new()), "quote", "", used)
+}
+
+/// `sanitize_parts` for the sender's own HTML signature. Its parts get names no quote part has;
+/// `suffix` makes them unique per message, so a reader that caches by Content-ID never shows an
+/// older signature's image. Links may also be `tel:`. A remote image of at most 1 px goes: a pixel
+/// that tells the sender's signature tool who read the mail. Quotes that smart punctuation curled
+/// around an attribute value are straightened first.
+pub(crate) fn sanitize_signature(html: &str, suffix: &str) -> (String, Vec<crate::inline::InlinePart>) {
+    clean(&straight_quotes(html), Some(Vec::new()), "signature", suffix, 0)
+}
+
+/// `href=“x”` and `alt=‘x’`, as iOS types them, with straight quotes. Curly quotes in text and
+/// inside a straight-quoted value stay.
+fn straight_quotes(html: &str) -> String {
+    let (mut out, mut tag, mut value, mut prev) = (String::with_capacity(html.len()), false, None::<(char, bool)>, ' ');
+    for c in html.chars() {
+        let curly = match c { '“' | '”' | '„' => Some('"'), '‘' | '’' | '‚' => Some('\''), _ => None };
+        out.push(match (tag, value) {
+            (false, _) => { tag = c == '<'; c }
+            (true, None) if c == '>' => { tag = false; c }
+            (true, None) if prev == '=' && matches!(c, '"' | '\'') => { value = Some((c, false)); c }
+            (true, None) if prev == '=' && curly.is_some() => { value = curly.map(|q| (q, true)); curly.unwrap_or(c) }
+            (true, Some((q, _))) if c == q => { value = None; c }
+            (true, Some((q, true))) if curly == Some(q) => { value = None; q }
+            _ => c,
+        });
+        prev = c;
+    }
+    out
 }
 
 const KEEP: &[&str] = &["a", "abbr", "address", "article", "aside", "b", "bdi", "bdo", "big", "blockquote", "br", "caption", "center",
@@ -237,6 +266,8 @@ struct Clean {
     parts: Option<Vec<crate::inline::InlinePart>>,
     /// Starts each part's Content-ID.
     name: &'static str,
+    /// Ends each part's Content-ID local part.
+    suffix: String,
     /// The `data:` image sources kept so far, so the quote stays under `MAX_INLINE_BYTES`.
     data_bytes: usize,
     /// The distinct `data:` images kept so far and the source each got, at most `MAX_DATA_IMAGES`.
@@ -245,11 +276,11 @@ struct Clean {
 
 struct CleanSink(std::cell::RefCell<Clean>);
 
-fn clean(html: &str, parts: Option<Vec<crate::inline::InlinePart>>, name: &'static str) -> (String, Vec<crate::inline::InlinePart>) {
+fn clean(html: &str, parts: Option<Vec<crate::inline::InlinePart>>, name: &'static str, suffix: &str, used: usize) -> (String, Vec<crate::inline::InlinePart>) {
     use html5ever::tokenizer::{BufferQueue, Tokenizer};
     let queue = BufferQueue::default();
     queue.push_back(html.into());
-    let tokenizer = Tokenizer::new(CleanSink(Clean { parts, name, ..Default::default() }.into()), Default::default());
+    let tokenizer = Tokenizer::new(CleanSink(Clean { parts, name, suffix: suffix.into(), data_bytes: used, ..Default::default() }.into()), Default::default());
     let _ = tokenizer.feed(&queue);
     tokenizer.end();
     let state = tokenizer.sink.0.into_inner();
@@ -309,25 +340,29 @@ impl Clean {
             return TokenSinkResult::Continue;
         }
         let mut attrs = String::new();
-        let mut has_src = false;
+        let (mut has_src, mut remote, mut tiny) = (false, false, false);
         for attr in &tag.attrs {
             if !attr.name.ns.is_empty() { continue; }
             let (key, value): (&str, &str) = (&attr.name.local, &attr.value);
             let value = match key {
-                "href" if name == "a" => Some(value.trim()).filter(|v| link_allowed(v)).map(str::to_owned),
+                "href" if name == "a" => Some(value.trim()).filter(|v| link_allowed(v)
+                    || self.name == "signature" && v.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("tel:"))).map(str::to_owned),
                 "src" if name == "img" => self.image(value.trim()),
                 "background" => web_url(value.trim()),
                 "style" => style(value),
                 _ if ATTRS.contains(&key) => Some(value.to_owned()),
                 _ => None,
             };
+            // shortcut: reads only the width and height attributes, not CSS sizes; add CSS if pixels in styles turn up.
+            tiny |= matches!(key, "width" | "height") && attr.value.trim().trim_end_matches("px").trim().parse::<f32>().is_ok_and(|n| n <= 1.);
             if let Some(value) = value {
                 has_src |= key == "src";
+                remote |= key == "src" && web_url(&value).is_some();
                 attrs.push_str(&format!(" {key}=\"{}\"", escape(&value)));
             }
         }
         // An image with nothing safe to show goes, rather than a broken-image box.
-        if name == "img" && !has_src { return TokenSinkResult::Continue; }
+        if name == "img" && (!has_src || self.name == "signature" && remote && tiny) { return TokenSinkResult::Continue; }
         if !VOID.contains(&name) && self.open.len() >= MAX_DEPTH { return TokenSinkResult::Continue; }
         self.out.push_str(&format!("<{name}{attrs}>"));
         if !VOID.contains(&name) { self.open.push(name.to_owned()); }
@@ -345,7 +380,7 @@ impl Clean {
             self.data_bytes += data.len();
             let source = match &mut self.parts {
                 Some(parts) => {
-                    let cid = format!("{}{}@lagommail.app", self.name, parts.len() + 1);
+                    let cid = format!("{}{}{}@lagommail.app", self.name, parts.len() + 1, self.suffix);
                     parts.push(crate::inline::InlinePart { cid: cid.clone(), mime_type: mime.into(), data: data.clone() });
                     format!("cid:{cid}")
                 }
@@ -461,6 +496,23 @@ mod tests {
         assert_eq!((parts.len(), out.matches("cid:quote1@lagommail.app").count()), (1, 3), "one part per image, however often it shows");
         let claimed = sanitize(&format!("<img src=\"data:text/html;base64,{png}\">"));
         assert!(claimed.contains("data:image/png;base64,"), "the sniffed type, not the claimed one: {claimed}");
+    }
+
+    #[test]
+    fn signatures_straighten_typed_quotes_call_links_and_drop_pixels() {
+        use super::{sanitize_quote, sanitize_signature, straight_quotes};
+        assert_eq!(straight_quotes("<a href=“https://a.example” title=‘Hi’>“Hi” it’s</a>"), "<a href=\"https://a.example\" title='Hi'>“Hi” it’s</a>");
+        assert_eq!(straight_quotes("<p title=\"say “hi”\">x</p>"), "<p title=\"say “hi”\">x</p>", "curly inside a straight value stays");
+        assert_eq!(straight_quotes("<a href=“x\">“Hi”</a>"), "<a href=\"x\">“Hi”</a>", "a value closed straight leaves the text alone");
+        let html = "<a href=“tel:+4612345”>Call</a><img src=\"https://t.example/p.gif\" width=\"1\" height=\"1\"><img src=\"https://a.example/logo.png\" width=\"80\">";
+        assert_eq!(sanitize_signature(html, ".m").0, "<a href=\"tel:+4612345\">Call</a><img src=\"https://a.example/logo.png\" width=\"80\">");
+        assert_eq!(sanitize(html), "<a>Call</a><img src=\"https://t.example/p.gif\" width=\"1\" height=\"1\"><img src=\"https://a.example/logo.png\" width=\"80\">", "quotes keep their rules");
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+        let image = format!("<img src=\"data:image/png;base64,{png}\">");
+        assert_eq!(sanitize_signature(&image, ".m").1[0].cid, "signature1.m@lagommail.app");
+        // A quote gets what the signature left of the budget.
+        assert_eq!(sanitize_quote(&image, 0).1.len(), 1);
+        assert_eq!(sanitize_quote(&image, crate::inline::MAX_INLINE_BYTES).1.len(), 0);
     }
 
     #[test]

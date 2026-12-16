@@ -94,6 +94,8 @@ pub(crate) fn compose_message(account: &Account, outgoing: &Outgoing, draft: Opt
         }
         None => message_id(&account.email),
     };
+    // Names this message's signature images.
+    let suffix = format!(".{}", id.split('@').next().unwrap_or_default().chars().filter(char::is_ascii_alphanumeric).collect::<String>());
     let mut message = Message::builder()
         .from(from)
         .subject(&outgoing.subject)
@@ -138,9 +140,7 @@ pub(crate) fn compose_message(account: &Account, outgoing: &Outgoing, draft: Opt
     if !outgoing.references.is_empty() {
         message = message.references(outgoing.references.join(" "));
     }
-    // The quote is sanitized again here: a draft from the server's Drafts folder is input too.
-    let (quote, images) = outgoing.quoted.as_ref().map(|q| crate::html::sanitize_parts(&q.html)).unzip();
-    let mut images = images.unwrap_or_default();
+    let mut signature_images = Vec::new();
     let signature = signature.filter(|_| !plain_only).and_then(|html| {
         let shown = crate::compose::signature_text(html);
         if shown.is_empty() { return None; }
@@ -148,10 +148,16 @@ pub(crate) fn compose_message(account: &Account, outgoing: &Outgoing, draft: Opt
         // The last intact block: a mailto: body or pasted text goes above the signature.
         let at = body.rmatch_indices(&block).map(|(at, _)| at).find(|&at| (at == 0 || body[..at].ends_with('\n'))
             && body[at + block.len()..].chars().next().is_none_or(|c| c == '\n'))?;
-        let (html, parts) = crate::html::sanitize_signature(html);
-        images.extend(parts);
+        let (html, parts) = crate::html::sanitize_signature(html, &suffix);
+        signature_images = parts;
         Some((at..at + block.len(), html))
     });
+    // The quote is sanitized again here: a draft from the server's Drafts folder is input too.
+    // Its images get what the signature's leave of the size budget.
+    let used = signature_images.iter().map(|p| p.data.len()).sum();
+    let (quote, images) = outgoing.quoted.as_ref().map(|q| crate::html::sanitize_quote(&q.html, used)).unzip();
+    let mut images = images.unwrap_or_default();
+    images.extend(signature_images);
     let text = match &outgoing.quoted {
         Some(q) => format!("{}{QUOTE_BREAK}{}", outgoing.text, q.text),
         None => outgoing.text.clone(),
@@ -510,9 +516,9 @@ mod tests {
             <a href=\"https://example.com\">example.com</a></td></tr></table><script>alert(1)</script><form action=\"https://x.example\"><input name=\"q\"></form>");
         let shown = crate::compose::signature_text(&signature);
         let block = format!("-- \n{shown}");
-        let clean = "<div style=\"overflow:hidden\"><table><tr><td><img src=\"cid:signature1@lagommail.app\"></td><td><b>Alex</b><br><a href=\"https://example.com\">example.com</a></td></tr></table></div>";
+        let clean = "<div style=\"overflow:hidden\"><table><tr><td><img src=\"cid:signature1.t1@lagommail.app\"></td><td><b>Alex</b><br><a href=\"https://example.com\">example.com</a></td></tr></table></div>";
         let send = |text: &str, quoted: Option<crate::compose::Quoted>, plain_only: bool, signature: Option<&str>| {
-            let mail = Outgoing { to: vec!["b@example.com".into()], text: text.into(), quoted, ..Default::default() };
+            let mail = Outgoing { to: vec!["b@example.com".into()], text: text.into(), quoted, message_id: Some("<t-1@example.com>".into()), ..Default::default() };
             let raw = compose_message(&account(), &mail, None, plain_only, signature).unwrap().formatted();
             let parsed = mail_parser::MessageParser::default().parse(&raw).unwrap();
             let cids: Vec<String> = parsed.parts().filter_map(|p| p.content_id().map(str::to_owned)).collect();
@@ -526,14 +532,14 @@ mod tests {
         assert_eq!(plain, text);
         assert!(html.contains(&format!("<p>Hi <strong>there</strong></p>\n{clean}</body></html>")), "{html}");
         for gone in ["script", "alert", "onclick", "onerror", "<form", "<input", "x.example", "data:", "-- "] { assert!(!html.contains(gone), "{gone}: {html}"); }
-        assert_eq!(cids, ["signature1@lagommail.app"]);
+        assert_eq!(cids, ["signature1.t1@lagommail.app"], "unique per message");
         // A reply to HTML mail: the signature stays above the quote, and both keep their own image.
         let quoted = crate::compose::Quoted { text: "> Ready".into(), html: format!("<p>Ready</p><img src=\"data:image/png;base64,{png}\">") };
         let (plain, html, cids) = send(&format!("\n\n{block}"), Some(quoted), false, Some(&signature));
         let html = html.unwrap();
         assert_eq!(plain, format!("\n\n{block}\n\n> Ready"));
         assert!(html.find(clean).unwrap() < html.find(QUOTE_OPEN).unwrap() && html.contains("<img src=\"cid:quote1@lagommail.app\">"), "{html}");
-        assert_eq!(cids, ["quote1@lagommail.app", "signature1@lagommail.app"]);
+        assert_eq!(cids, ["quote1@lagommail.app", "signature1.t1@lagommail.app"]);
         // A reply to plain mail: its "> " quote follows the signature in the body.
         let (_, html, _) = send(&format!("Thanks\n\n{block}\n\n> On Monday, a@example.com wrote:\n> \n> Ready"), None, false, Some(&signature));
         let html = html.unwrap();
@@ -548,8 +554,12 @@ mod tests {
             assert_eq!(html.is_some(), !plain_only);
             assert!(!html.unwrap_or_default().contains("<table") && cids.is_empty(), "{text}");
         }
-        // A signature with no visible text has no block to find.
-        assert!(send("-- \n", None, false, Some("<img src=\"https://example.com/logo.png\">")).1.is_none_or(|html| !html.contains("<img")));
+        // A signature of only an image has its alt text as the block; a tracking pixel goes.
+        let logo = "<img src=\"https://example.com/logo.png\" alt=\"Logo\"><img src=\"https://t.example/p.gif\" width=\"1\" height=\"1\">";
+        let (plain, html, _) = send("Hi\n\n-- \n[image: Logo]", None, false, Some(logo));
+        assert_eq!(plain, "Hi\n\n-- \n[image: Logo]");
+        let html = html.unwrap();
+        assert!(html.contains("<div style=\"overflow:hidden\"><img src=\"https://example.com/logo.png\" alt=\"Logo\"></div>") && !html.contains("t.example"), "{html}");
     }
 
     #[test]

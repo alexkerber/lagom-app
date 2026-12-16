@@ -36,8 +36,16 @@ pub fn compose_body(signature: &str, original: Option<Original<'_>>, kind: Compo
 
 /// An HTML signature's visible text: what the editable body and the plain part hold.
 /// Read from the sanitized HTML, so text that only the source hides is shown here too.
+/// A signature of images only reads as their alt text, as Gmail writes it: "[image: Logo]".
 pub fn signature_text(html: &str) -> String {
-    crate::mime::html_to_text(&crate::html::sanitize(html)).trim().to_owned()
+    let html = crate::html::sanitize_signature(html, "").0;
+    let text = crate::mime::html_to_text(&html).trim().to_owned();
+    if !text.is_empty() { return text; }
+    let document = dom_query::Document::from(html.as_str());
+    document.select("img").iter().map(|img| match img.attr("alt").map(|a| a.trim().to_owned()).filter(|a| !a.is_empty()) {
+        Some(alt) => format!("[image: {alt}]"),
+        None => "[image]".to_owned(),
+    }).collect::<Vec<_>>().join("\n")
 }
 
 /// The original as "> " lines under its attribution or forward header.
@@ -189,7 +197,9 @@ mod tests {
         let html = "<table><tr><td><img src=\"https://example.com/logo.png\"></td><td><b>Alex</b><br>\n <a href=\"https://example.com\">example.com</a></td></tr></table><script>x()</script>";
         assert_eq!(signature_text(html), "Alex\nexample.com");
         assert_eq!(compose_body(&signature_text(html), None, ComposeKind::Reply), "\n\n-- \nAlex\nexample.com");
-        assert_eq!(signature_text("<img src=\"https://example.com/logo.png\">"), "");
+        assert_eq!(signature_text("<img src=\"https://example.com/logo.png\">"), "[image]");
+        assert_eq!(signature_text("<img src=“https://example.com/logo.png” alt=“Lagom”><img src=\"https://t.example/p.gif\" width=1 height=1>"), "[image: Lagom]");
+        assert_eq!(signature_text("<img src=\"https://t.example/p.gif\" width=\"1px\" height=\"1px\">"), "", "a pixel alone is no signature");
         // Hiding the sanitizer drops is not hiding: Compose shows what the HTML part shows.
         assert_eq!(signature_text("<div hidden>Internal note</div><b>Alex</b>"), "Internal note\n\nAlex");
     }
