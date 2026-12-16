@@ -143,15 +143,10 @@ pub(crate) fn compose_message(account: &Account, outgoing: &Outgoing, draft: Opt
     }
     let mut signature_images = Vec::new();
     let signature = signature.filter(|_| !plain_only).and_then(|html| {
-        let shown = crate::compose::signature_text(html);
-        if shown.is_empty() { return None; }
-        let (body, block) = (&outgoing.text, format!("-- \n{shown}"));
-        // The last intact block: a mailto: body or pasted text goes above the signature.
-        let at = body.rmatch_indices(&block).map(|(at, _)| at).find(|&at| (at == 0 || body[..at].ends_with('\n'))
-            && body[at + block.len()..].chars().next().is_none_or(|c| c == '\n'))?;
+        let at = crate::compose::signature_block(&outgoing.text, &crate::compose::signature_text(html))?;
         let (html, parts) = crate::html::sanitize_signature(html, &suffix);
         signature_images = parts;
-        Some((at..at + block.len(), html))
+        Some((at, html))
     });
     // The quote is sanitized again here: a draft from the server's Drafts folder is input too.
     // With signature images, both share the budget a reader fetches by: base64 bytes and line

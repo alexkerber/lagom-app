@@ -219,6 +219,11 @@ pub(crate) fn sanitize_signature(html: &str, suffix: &str) -> (String, Vec<crate
     clean(&straight_quotes(html), Some(Vec::new()), "signature", suffix, 0)
 }
 
+/// `sanitize_signature` with `data:` images kept in place: the signature as Compose previews it.
+pub fn signature_preview(html: &str) -> String {
+    clean(&straight_quotes(html), None, "signature", "", 0).0
+}
+
 /// `href=“x”` and `alt=‘x’`, as iOS types them, with straight quotes. A curly quote closes the
 /// value only before a space, `>`, `/` or the end, so `alt=‘O’Neill’` keeps its apostrophe.
 /// Curly quotes in text and inside a straight-quoted value stay.

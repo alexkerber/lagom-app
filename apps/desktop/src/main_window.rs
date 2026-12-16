@@ -750,6 +750,19 @@ impl MainWindow {
                 this.inbox.select(INBOX_LEN - 1);
                 this.open_compose(true, window, cx);
             }
+            // New mail from accounts with an HTML signature, its preview open under the editor.
+            "compose-signature" => {
+                this.prepare_signatures(window, cx);
+                let html = "<table cellpadding=\"0\" style=\"font-size:13px;color:#3a3a3a\"><tr>\
+                    <td style=\"padding-right:12px;border-right:2px solid #e8a04c\"><b>You</b><br>Home</td>\
+                    <td style=\"padding-left:12px\"><a href=\"https://home.example\">home.example</a><br><a href=\"tel:+15550100\">+1 555 0100</a></td></tr></table>";
+                for (id, input) in &this.signatures {
+                    this.signature_html.insert(id.clone());
+                    input.update(cx, |input, cx| { input.set_markdown(false, cx); input.set_text(html, cx); });
+                }
+                this.open_compose(true, window, cx);
+                if let Some(c) = this.compose.clone() { c.update(cx, |c, cx| c.toggle_signature(cx)); }
+            }
             // A written reply with a word selected, Cc open with its focus ring, and live Markdown.
             "compose-text" | "compose-cc" | "compose-md" | "compose-md-bar" => {
                 this.open_compose(true, window, cx);
@@ -1055,8 +1068,14 @@ impl MainWindow {
                 let source = m.filter(|_| kind == ComposeKind::Forward).and_then(|m| m.store);
                 let compose = cx.new(|cx| Compose::new(from, &to, &subject, headers, window, cx));
                 let bcc = link.as_ref().map_or_else(String::new, |l| l.bcc.join(", "));
+                let html_signature = match (&self.live, &account) {
+                    (Some(live), Some(account)) if live.store.signature_html(&account.id).unwrap_or(false) => live.store.signature(&account.id).ok(),
+                    (None, Some(account)) if self.signature_html.contains(&account.id) => self.signatures.get(&account.id).map(|input| input.read(cx).text().to_string()),
+                    _ => None,
+                };
                 compose.update(cx, |c, cx| {
                     c.set_quote(quoted, cx);
+                    c.set_signature(html_signature.as_deref());
                     c.initialize(&cc, &bcc, &body, source, cx);
                 });
                 if let (Some(live), Some(account)) = (&self.live, account) {

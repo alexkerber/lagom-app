@@ -71,7 +71,8 @@ fn document(html: &str, t: &Theme, remote: bool) -> (String, bool) {
     // Other HTML takes the theme's ink and accent and blends in.
     let paper = styled(html);
     let look = match (paper, t.dark) {
-        (true, true) => "body{background:#fff;color:#000;border-radius:10px;padding:16px}".to_string(),
+        // Links as on light paper: the dark scheme's own link colour is pale on white.
+        (true, true) => "body{background:#fff;color:#000;border-radius:10px;padding:16px}a{color:#0000ee}".to_string(),
         (true, false) => "body{background:#fff;color:#000}".to_string(),
         (false, _) => format!("body{{color:{ink}}}a{{color:{accent}}}img{{max-width:100%;height:auto}}"),
     };
@@ -431,6 +432,17 @@ impl Web {
             None => self.slot(inset, fade).into_any_element(),
         }
     }
+
+    /// The next document starts unseen and unmeasured: for a host that switches the view to
+    /// another kind of document, where the last one may not stay up until the next has loaded.
+    pub(crate) fn restart(&mut self) {
+        self.ready = false;
+        self.drawable.set(false);
+        self.height = None;
+    }
+
+    /// The last document's height in CSS pixels, once the web view has measured one.
+    pub(crate) fn height(&self) -> Option<f32> { self.height }
 
     /// The reading body: the surface at the document's height, inside the reading pane's scroll.
     pub(crate) fn body(&self, inset: Pixels) -> gpui::AnyElement {
@@ -1041,7 +1053,7 @@ mod tests {
     fn styled_mail_gets_white_paper_in_dark_mode() {
         let dark = Theme::dark(DEFAULT_ACCENT);
         let (doc, white) = document(r##"<table bgcolor="#f4f4f4">"##, &dark, false);
-        assert!(white && doc.contains("body{background:#fff;color:#000;border-radius:10px"));
+        assert!(white && doc.contains("body{background:#fff;color:#000;border-radius:10px") && doc.contains("a{color:#0000ee}"), "dark links are pale on white");
         // Simple HTML blends: theme ink, accent links.
         let (doc, white) = document("<div dir=ltr>Lunch?</div>", &dark, false);
         assert!(!white && !doc.contains("background:#fff") && doc.contains("a{color:rgba(138,176,245,1)}"));
