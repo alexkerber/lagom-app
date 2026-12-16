@@ -48,13 +48,15 @@ pub fn signature_text(html: &str) -> String {
     }).collect::<Vec<_>>().join("\n")
 }
 
-/// The quote's HTML as Send keeps it beside `signature`, the HTML signature whose block the body
-/// holds: images past the size budget the two share are left out, as they are at send.
-pub fn quote_preview(quote: &str, signature: Option<&str>) -> String {
-    match signature.map_or(0, |html| crate::smtp::quote_budget_used(&crate::html::sanitize_signature(html, "").1)) {
-        0 => quote.to_owned(),
-        used => crate::html::sanitize_within(quote, used),
-    }
+/// What an HTML signature's images take of the size budget a quote shares with them at send.
+pub fn signature_budget(html: &str) -> usize {
+    crate::smtp::quote_budget_used(&crate::html::sanitize_signature(html, "").1)
+}
+
+/// The quote's HTML as Send keeps it beside a signature whose block the body holds, `used` being
+/// its `signature_budget`: images past the shared budget are left out, as they are at send.
+pub fn quote_preview(quote: &str, used: usize) -> String {
+    if used == 0 { quote.to_owned() } else { crate::html::sanitize_within(quote, used) }
 }
 
 /// Where `body` still holds the signature block for `shown` (`signature_text`) unedited, on its own
@@ -217,11 +219,12 @@ mod tests {
         let image = |mb: usize, fill: u8| { let mut data = vec![fill; mb << 20]; data[..4].copy_from_slice(&[0x89, b'P', b'N', b'G']);
             format!("<img src=\"data:image/png;base64,{}\">", base64::engine::general_purpose::STANDARD.encode(data)) };
         let (signature, quote) = (format!("{}<b>Alex</b>", image(2, 1)), format!("<p>Ready</p>{}", image(6, 2)));
-        assert_eq!(quote_preview(&quote, Some(&signature)), "<p>Ready</p>", "the shared budget leaves the quote's image out");
-        assert_eq!(quote_preview(&quote, None), quote, "no signature, no change");
-        assert_eq!(quote_preview(&quote, Some("<b>Alex</b>")), quote, "a signature without images takes nothing");
+        let used = signature_budget(&signature);
+        assert_eq!(quote_preview(&quote, used), "<p>Ready</p>", "the shared budget leaves the quote's image out");
+        assert_eq!(quote_preview(&quote, 0), quote, "no signature images, no change");
+        assert_eq!(signature_budget("<b>Alex</b>"), 0, "a signature without images takes nothing");
         let small = format!("<p>Ready</p>{}", image(4, 2));
-        assert!(quote_preview(&small, Some(&signature)).contains("data:image/png"));
+        assert!(quote_preview(&small, used).contains("data:image/png"));
     }
 
     #[test]
