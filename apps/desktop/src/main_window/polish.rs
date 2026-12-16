@@ -73,7 +73,7 @@ impl MainWindow {
                     .child(div().size(px(7.)).rounded_full().bg(if selected { t.accent } else { self.account_accent(ix) }).flex_shrink_0())
                     .child(div().flex_1().min_w(px(0.)).one_line()
                         .debug_selector(move || format!("{label}-account-{ix}-{}", if selected { "accent" } else { "idle" }))
-                        .child(live::short_name(account)))
+                        .child(account.short_label(&accounts)))
                     .when(unread > 0, |d| d.child(roll(mono(unread.to_string(), t.ink2).debug_selector(move || format!("{label}-account-{ix}-count")), format!("{label}-{ix}-{unread}"))))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_mailbox(kind, Some(ix), cx)))
             })))

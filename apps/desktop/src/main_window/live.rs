@@ -102,10 +102,6 @@ pub(super) fn sent_note(delivery: Delivery, error: Option<String>) -> String {
     }
 }
 
-pub fn short_name(a: &Account) -> String {
-    a.label().to_owned()
-}
-
 // Closing a window must not recover or replace an in-flight mail worker.
 struct Mail {
     store: Rc<Store>,
@@ -3468,7 +3464,7 @@ mod tests {
             cx.run_until_parked();
             view.read_with(cx, |v, _| {
                 let live = v.live.as_ref().unwrap();
-                assert_eq!(short_name(&live.accounts[0]), label);
+                assert_eq!(live.accounts[0].short_label(&live.accounts), label);
                 assert_eq!(live.store.account(&id).unwrap().label(), label);
                 assert_eq!(live.accounts[0].display_name, email);
             });
@@ -3485,7 +3481,7 @@ mod tests {
             view.read_with(cx, |v, _| {
                 let live = v.live.as_ref().unwrap();
                 assert_eq!(live.accounts[0].display_name, saved);
-                assert_eq!(short_name(&live.accounts[0]), email);
+                assert_eq!(live.accounts[0].short_label(&live.accounts), email);
                 assert_eq!(live.store.accounts().unwrap().into_iter().find(|a| a.id == id).unwrap().display_name, saved);
             });
         }

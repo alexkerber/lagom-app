@@ -230,6 +230,7 @@ internal class MailModel(
     /** The open "New folder" dialog. */
     var newFolder by mutableStateOf<NewFolder?>(null)
     private var revision = 0
+    private var accountsRevision = 0
     private var appliedRevision = 0
     private var selectionRevision = 0
     private var syncAgain = false
@@ -323,6 +324,7 @@ internal class MailModel(
             val open = folder?.id
             val query = searchText.trim()
             val due = core.nextSnooze()
+            val accountsRequest = accountsRevision
             val accounts = core.accounts()
             if (accounts.isEmpty()) synced = false
             val counts = core.mailCounts()
@@ -350,7 +352,9 @@ internal class MailModel(
             } while (hasMore && page.size < count)
             val failures = core.sendFailures()
             if (request != revision) return
-            this.accounts = accounts
+            // A name saved during this reload wins over the list read before it.
+            this.accounts = if (accountsRequest == accountsRevision) accounts
+                else accounts.map { new -> this.accounts.firstOrNull { it.id == new.id } ?: new }
             this.counts = counts
             this.folders = folders
             this.failures = failures
@@ -680,11 +684,13 @@ internal class MailModel(
     }
     suspend fun setNickname(account: MailAccount, nickname: String) {
         val saved = core?.setAccountNickname(account.id, nickname) ?: return
+        accountsRevision++
         accounts = accounts.map { if (it.id == saved.id) saved else it }
     }
     /** "Your name" on desktop. An empty name falls back to the address. */
     suspend fun setName(account: MailAccount, name: String) {
         val saved = core?.setAccountName(account.id, name) ?: return
+        accountsRevision++
         accounts = accounts.map { if (it.id == saved.id) saved else it }
     }
     /** Undo for the last Done, Later, Delete or Move: each message goes back where it was. */

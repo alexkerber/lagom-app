@@ -314,6 +314,7 @@ final class MailModel: SyncProgress {
     var working: Bool { !actingIDs.isEmpty || !readingIDs.isEmpty || markingRows || emptyingTrash || creatingFolder }
     var hasMore = false
     private var revision = 0
+    private var accountsRevision = 0
     private var syncAgain = false
     private var foreground = true
     @ObservationIgnored private var wakeTask: Task<Void, Never>?
@@ -371,6 +372,7 @@ final class MailModel: SyncProgress {
         let query = searchQuery
         do {
             let due = try await core.nextSnooze()
+            let accountsRequest = accountsRevision
             let accounts = try await core.accounts()
             if accounts.isEmpty { synced = false }
             // Every account's: the sidebar lists them all, and opening one narrows the account.
@@ -398,7 +400,9 @@ final class MailModel: SyncProgress {
             } while hasMore && page.count < count
             let failures = try await core.sendFailures()
             guard request == revision, !Task.isCancelled else { return }
-            self.accounts = accounts
+            // A name saved during this reload wins over the list read before it.
+            self.accounts = accountsRequest == accountsRevision ? accounts
+                : accounts.map { new in self.accounts.first { $0.id == new.id } ?? new }
             self.folders = folders
             self.failures = failures
             let shown = page.filter { !$0.messageIds.contains(where: demoHidden.contains) }
@@ -765,6 +769,7 @@ final class MailModel: SyncProgress {
         guard let core else { return }
         do {
             let saved = try await core.setAccountNickname(accountId: account.id, nickname: nickname)
+            accountsRevision += 1
             accounts = accounts.map { $0.id == saved.id ? saved : $0 }
         } catch { self.error = error.localizedDescription }
     }
@@ -774,6 +779,7 @@ final class MailModel: SyncProgress {
         guard let core else { return }
         do {
             let saved = try await core.setAccountName(accountId: account.id, name: name)
+            accountsRevision += 1
             accounts = accounts.map { $0.id == saved.id ? saved : $0 }
         } catch { self.error = error.localizedDescription }
     }
