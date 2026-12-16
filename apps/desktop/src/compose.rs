@@ -49,13 +49,16 @@ pub struct Compose {
     quote_open: bool,
     /// The From account's HTML signature, as its text block (`signature_text`) and as Compose
     /// previews it. `None` for a Markdown signature.
-    signature: Option<(String, crate::mail::Mail)>,
+    /// Third, the source, for the quote's share of the image budget.
+    signature: Option<(String, crate::mail::Mail, String)>,
     /// The body still holds that block unedited, so the HTML goes out in its place.
     signature_intact: bool,
     /// The signature is expanded under the editor in place of the quote.
     signature_open: bool,
     /// Counts `set_signature` calls, so a changed signature loads again even at the same length.
     signature_gen: usize,
+    /// The `signature_gen` the quote preview was last built for.
+    quote_gen: usize,
     /// The quote's own web view, as in a message window; made the first time the quote or the
     /// signature opens. It shows one of them at a time.
     web: Web,
@@ -142,6 +145,7 @@ impl Compose {
             signature_intact: false,
             signature_open: false,
             signature_gen: 0,
+            quote_gen: 0,
             web: Web::default(),
             web_used: false,
             attachments: Vec::new(),
@@ -196,14 +200,24 @@ impl Compose {
 
     /// Before `initialize`, so an untouched sheet still counts as unedited.
     pub fn set_quote(&mut self, quoted: Option<lagom_core::compose::Quoted>, cx: &mut Context<Self>) {
-        self.quote_mail = quoted.as_ref().map(|q| crate::mail::Mail {
-            html: Some(q.html.clone().into()),
-            rich: cfg!(target_os = "linux").then(|| std::sync::Arc::new(crate::rich::Rich::new(&q.html))),
-            ..Default::default()
-        });
         self.quote_open = quoted.is_some();
         self.quoted = quoted;
+        self.show_quote();
         cx.notify();
+    }
+
+    /// The quote as it goes out: beside an intact HTML signature, without the images that their
+    /// shared size budget leaves out at send.
+    fn show_quote(&mut self) {
+        let signature = self.signature.as_ref().filter(|_| self.signature_intact).map(|s| s.2.as_str());
+        self.quote_mail = self.quoted.as_ref().map(|q| {
+            let html = lagom_core::compose::quote_preview(&q.html, signature);
+            crate::mail::Mail {
+                rich: cfg!(target_os = "linux").then(|| std::sync::Arc::new(crate::rich::Rich::new(&html))),
+                html: Some(html.into()),
+                ..Default::default()
+            }
+        });
     }
 
     pub fn toggle_quote(&mut self, cx: &mut Context<Self>) {
@@ -224,8 +238,8 @@ impl Compose {
                 // The sender's own images, which go out as they are.
                 remote: true,
                 ..Default::default()
-            })
-        }).filter(|(shown, _)| !shown.is_empty());
+            }, html.to_owned())
+        }).filter(|(shown, ..)| !shown.is_empty());
     }
 
     pub fn toggle_signature(&mut self, cx: &mut Context<Self>) {
@@ -245,8 +259,13 @@ impl Compose {
     /// Whether the body still holds the signature block unedited, as Send decides it.
     fn check_signature(&mut self, cx: &gpui::App) {
         let body = self.body.read(cx).text();
-        self.signature_intact = self.signature.as_ref().is_some_and(|(shown, _)| lagom_core::compose::signature_block(body, shown).is_some());
+        let was = self.signature_intact;
+        self.signature_intact = self.signature.as_ref().is_some_and(|(shown, ..)| lagom_core::compose::signature_block(body, shown).is_some());
         self.signature_open &= self.signature_intact;
+        if was != self.signature_intact || self.quote_gen != self.signature_gen {
+            self.quote_gen = self.signature_gen;
+            self.show_quote();
+        }
     }
 
     pub fn load_forward(&self, cx: &mut Context<Self>) {
@@ -740,7 +759,7 @@ impl Compose {
     /// that stands in where no HTML view runs.
     fn preview(&self) -> Option<(usize, &crate::mail::Mail, &str)> {
         if self.quote_open { return self.quote_mail.as_ref().zip(self.quoted.as_ref()).map(|(m, q)| (0, m, q.text.as_str())); }
-        self.signature.as_ref().filter(|_| self.signature_open).map(|(shown, m)| (1 + self.signature_gen, m, shown.as_str()))
+        self.signature.as_ref().filter(|_| self.signature_open).map(|(shown, m, _)| (1 + self.signature_gen, m, shown.as_str()))
     }
 
     /// The quote or the signature, read-only, drawn as the reading pane draws mail: the web view
@@ -1095,6 +1114,26 @@ mod tests {
         // A Markdown signature has nothing to preview.
         view.update(cx, |v, cx| { v.set_signature(None); v.initialize("", "", &format!("\n\n-- \n{}", lagom_core::compose::signature_text(html)), None, cx); });
         assert!(view.read_with(cx, |v, _| !v.signature_intact));
+    }
+
+    #[gpui::test]
+    fn quote_preview_drops_the_images_send_drops(cx: &mut TestAppContext) {
+        use base64::Engine;
+        let (view, cx) = open(cx);
+        let image = |mb: usize, fill: u8| { let mut data = vec![fill; mb << 20]; data[..4].copy_from_slice(&[0x89, b'P', b'N', b'G']);
+            format!("<img src=\"data:image/png;base64,{}\">", base64::engine::general_purpose::STANDARD.encode(data)) };
+        let signature = format!("{}<b>Alex</b>", image(2, 1));
+        let quoted = lagom_core::compose::Quoted { text: "> Ready".into(), html: format!("<p>Ready</p>{}", image(6, 2)) };
+        let shows_image = |view: &Entity<Compose>, cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.quote_mail.as_ref().unwrap().html.as_deref().unwrap().contains("data:image"));
+        view.update(cx, |v, cx| {
+            v.set_quote(Some(quoted), cx);
+            v.set_signature(Some(&signature));
+            v.initialize("", "", "\n\n-- \nAlex", None, cx);
+        });
+        assert!(!shows_image(&view, cx), "beside the signature's image the quote's goes, as at send");
+        // An edited block sends no signature images: the quote keeps its own.
+        view.update(cx, |v, cx| v.initialize("", "", "\n\n-- \nAlex K", None, cx));
+        assert!(shows_image(&view, cx));
     }
 
     #[gpui::test]

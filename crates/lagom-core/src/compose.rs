@@ -48,6 +48,15 @@ pub fn signature_text(html: &str) -> String {
     }).collect::<Vec<_>>().join("\n")
 }
 
+/// The quote's HTML as Send keeps it beside `signature`, the HTML signature whose block the body
+/// holds: images past the size budget the two share are left out, as they are at send.
+pub fn quote_preview(quote: &str, signature: Option<&str>) -> String {
+    match signature.map_or(0, |html| crate::smtp::quote_budget_used(&crate::html::sanitize_signature(html, "").1)) {
+        0 => quote.to_owned(),
+        used => crate::html::sanitize_within(quote, used),
+    }
+}
+
 /// Where `body` still holds the signature block for `shown` (`signature_text`) unedited, on its own
 /// lines: the HTML signature goes out there. The last such block, as a mailto: body or pasted text
 /// goes above the signature.
@@ -200,6 +209,19 @@ mod tests {
         assert!(forward.text.starts_with("> Forwarded message\n> From: App <Store> <no_reply@email.apple.com>"));
         // The editable body holds only the signature; a plain original still quotes into it.
         assert_eq!(compose_body("Alex", None, ComposeKind::Reply), "\n\n-- \nAlex");
+    }
+
+    #[test]
+    fn quote_preview_leaves_out_what_send_leaves_out() {
+        use base64::Engine;
+        let image = |mb: usize, fill: u8| { let mut data = vec![fill; mb << 20]; data[..4].copy_from_slice(&[0x89, b'P', b'N', b'G']);
+            format!("<img src=\"data:image/png;base64,{}\">", base64::engine::general_purpose::STANDARD.encode(data)) };
+        let (signature, quote) = (format!("{}<b>Alex</b>", image(2, 1)), format!("<p>Ready</p>{}", image(6, 2)));
+        assert_eq!(quote_preview(&quote, Some(&signature)), "<p>Ready</p>", "the shared budget leaves the quote's image out");
+        assert_eq!(quote_preview(&quote, None), quote, "no signature, no change");
+        assert_eq!(quote_preview(&quote, Some("<b>Alex</b>")), quote, "a signature without images takes nothing");
+        let small = format!("<p>Ready</p>{}", image(4, 2));
+        assert!(quote_preview(&small, Some(&signature)).contains("data:image/png"));
     }
 
     #[test]

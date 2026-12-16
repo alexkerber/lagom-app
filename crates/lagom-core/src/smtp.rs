@@ -151,11 +151,7 @@ pub(crate) fn compose_message(account: &Account, outgoing: &Outgoing, draft: Opt
     // The quote is sanitized again here: a draft from the server's Drafts folder is input too.
     // With signature images, both share the budget a reader fetches by: base64 bytes and line
     // breaks. The signature's images come first in the message and in the budget.
-    let encoded = |n: usize| { let b = n.div_ceil(3) * 4; b + b.div_ceil(76) * 2 };
-    let used = match signature_images.iter().map(|p| encoded(p.data.len())).sum::<usize>() {
-        0 => 0,
-        taken => crate::inline::MAX_INLINE_BYTES - crate::inline::MAX_INLINE_BYTES.saturating_sub(taken) / 4 * 3 * 76 / 78,
-    };
+    let used = quote_budget_used(&signature_images);
     let (quote, quote_images) = outgoing.quoted.as_ref().map(|q| crate::html::sanitize_quote(&q.html, used)).unzip();
     let mut images = signature_images;
     images.extend(quote_images.unwrap_or_default());
@@ -189,6 +185,15 @@ pub(crate) fn compose_message(account: &Account, outgoing: &Outgoing, draft: Opt
         message.multipart(mixed)
     };
     result.map_err(|_| Error::Invalid("could not construct message"))
+}
+/// What a quote's images may not use of `MAX_INLINE_BYTES` beside these signature images, counted
+/// as a reader fetches them: base64 bytes and line breaks. 0 without signature images.
+pub(crate) fn quote_budget_used(signature_images: &[crate::inline::InlinePart]) -> usize {
+    let encoded = |n: usize| { let b = n.div_ceil(3) * 4; b + b.div_ceil(76) * 2 };
+    match signature_images.iter().map(|p| encoded(p.data.len())).sum::<usize>() {
+        0 => 0,
+        taken => crate::inline::MAX_INLINE_BYTES - crate::inline::MAX_INLINE_BYTES.saturating_sub(taken) / 4 * 3 * 76 / 78,
+    }
 }
 /// Between the reply and its "> " quote in the plain part.
 pub(crate) const QUOTE_BREAK: &str = "\n\n";
