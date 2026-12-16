@@ -870,20 +870,9 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
     if (!wide) ViewPicker(view, Modifier.fillMaxWidth().padding(top = 4.dp), choose)
 }
 
-/** Day, Week and Month as Material's segmented buttons, in the house's small radius, hairline and selection fill. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun ViewPicker(view: CalendarView, modifier: Modifier = Modifier, choose: (CalendarView) -> Unit) {
-    val c = lagom
-    val views = CalendarView.entries
-    SingleChoiceSegmentedButtonRow(modifier) {
-        views.forEachIndexed { index, option ->
-            SegmentedButton(option == view, { choose(option) }, SegmentedButtonDefaults.itemShape(index, views.size, RoundedCornerShape(Radius.control)),
-                colors = SegmentedButtonDefaults.colors(activeContainerColor = c.sel, activeContentColor = c.ink, activeBorderColor = c.line,
-                    inactiveContainerColor = c.bg, inactiveContentColor = c.ink2, inactiveBorderColor = c.line),
-                label = { Text(option.title, maxLines = 1) })
-        }
-    }
-}
+/** Day, Week and Month. */
+@Composable private fun ViewPicker(view: CalendarView, modifier: Modifier = Modifier, choose: (CalendarView) -> Unit) =
+    Segments(CalendarView.entries.map { it to it.title }, view, modifier, choose = choose)
 
 /** A phone's Week as a seven-day list. At 412 dp seven hour columns get about 47 dp each, too narrow for a title; a
  *  list keeps each event's time, title and place readable, as Today's schedule. Today's heading is in the accent and

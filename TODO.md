@@ -5,6 +5,15 @@
       OAuth, FFI, desktop Calendar and sign-in tests passed. iOS built for testing. Android debug assembly and JVM tests passed.
       Live Google consent and device timing remain unverified.
 
+- [ ] A signature is Markdown or HTML, chosen per account in Settings on desktop, iOS and Android. An HTML signature shows as its text in Compose and goes out sanitized in the HTML part. Branch `feat/html-signature`; closes with its merged PR.
+      - [ ] An HTML signature with no visible text (only an image) is not added to mail. Give it a text line, or add a placeholder block.
+      - [ ] The copy in the server's Drafts folder shows the signature's text version; the HTML goes in at send.
+      - [ ] Compose shows the text version only. A preview of the HTML signature under the editor, as the HTML quote has, is not built.
+      - [ ] Not checked on a device or against a real server: how Gmail, Outlook and Apple Mail show a pasted signature after the sanitizer.
+      - [ ] A large quoted image and a signature image share no size budget; together they can pass the send limit, and the signature image is the one left out.
+      - [ ] Signature images use the same Content-IDs (`signature1@lagommail.app`) in every message; make them unique per message.
+      - [ ] Signatures keep remote images, as quotes do, so a pasted tracking pixel goes out too. `tel:` links are dropped.
+      - [ ] iOS: smart punctuation can turn typed quotes in HTML attributes curly. Pasted HTML is not affected.
 - [x] Accounts get a local nickname (Settings), shown in the sidebar and account lists instead of the sender name. #370.
       - [x] Sidebar rows shorten a long address to start…@domain. Two accounts that would look the same show full addresses.
       - [x] iOS and Android check the account revision so a reload keeps a newly saved name or nickname.

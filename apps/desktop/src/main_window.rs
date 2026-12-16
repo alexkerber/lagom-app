@@ -372,6 +372,8 @@ pub struct MainWindow {
     week: week::Week,
     task_undo: Option<i64>,
     signatures: HashMap<String, Entity<TextInput>>,
+    /// Accounts whose signature is HTML source, not Markdown.
+    signature_html: HashSet<String>,
     nicknames: HashMap<String, Entity<TextInput>>,
     names: HashMap<String, Entity<TextInput>>,
     /// The open account's Remove waits for a yes.
@@ -554,6 +556,7 @@ impl MainWindow {
             week: week::Week::default(),
             task_undo: None,
             signatures: HashMap::new(),
+            signature_html: HashSet::new(),
             nicknames: HashMap::new(),
             names: HashMap::new(),
             confirm_remove_account: false,
@@ -1033,12 +1036,14 @@ impl MainWindow {
                 let subject = if let Some(link) = &link { link.subject.clone() } else { m.map_or(String::new(), |m| if kind == ComposeKind::Forward { mail::forward_subject(&m.subject) } else { mail::reply_subject(&m.subject) }) };
                 let headers = m.filter(|_| kind != ComposeKind::Forward).map(|m| mail::reply_headers(&m.message_id, &m.thread_key));
                 let signature = match (&self.live, &account) {
-                    (Some(live), Some(account)) => match live.store.signature(&account.id) {
+                    (Some(live), Some(account)) => match live.store.signature_text(&account.id) {
                         Ok(signature) => signature,
                         Err(e) => { self.notify(format!("Could not read signature: {e}"), cx); return; }
                     },
-                    (None, Some(account)) => self.signatures.get(&account.id)
-                        .map_or_else(String::new, |input| input.read(cx).text().to_string()),
+                    (None, Some(account)) => self.signatures.get(&account.id).map_or_else(String::new, |input| {
+                        let text = input.read(cx).text();
+                        if self.signature_html.contains(&account.id) { lagom_core::compose::signature_text(text) } else { text.to_string() }
+                    }),
                     _ => String::new(),
                 };
                 let original = m.map(|m| m.text.as_ref().and_then(|text| text.borrow().clone())
@@ -3091,6 +3096,7 @@ impl Render for MainWindow {
                     nicknames: &self.nicknames,
                     names: &self.names,
                     signatures: &self.signatures,
+                    signature_html: &self.signature_html,
                     password: self.new_password.as_ref(),
                     scroll: &self.settings_scroll,
                     agents: &self.agents,

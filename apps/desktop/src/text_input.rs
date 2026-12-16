@@ -635,6 +635,13 @@ impl TextInput {
         self.multiline()
     }
 
+    /// Live Markdown off, or on again. The field stays multi-line.
+    pub fn set_markdown(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.markdown = on;
+        self.parse();
+        cx.notify();
+    }
+
     /// Password mode: bullets, and no copy or cut.
     pub fn masked(mut self) -> Self {
         self.masked = true;

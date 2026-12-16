@@ -1642,7 +1642,8 @@ internal class FakeCore : LagomCoreInterface {
     }
     override suspend fun newMailBody(accountId: String) = if (accountId == "fixture") "\n\n-- \nFixture team" else ""
     override suspend fun signature(accountId: String) = ""
-    override suspend fun setSignature(accountId: String, text: String) = Unit
+    override suspend fun signatureHtml(accountId: String) = false
+    override suspend fun setSignature(accountId: String, text: String, html: Boolean) = Unit
     override suspend fun later(ids: List<Long>, untilUnix: Long): List<MailChange> {
         laterThread = Thread.currentThread()
         check(!rejectAction); snoozed = ids to untilUnix

@@ -232,12 +232,28 @@ private fun ContentResolver.attachment(uri: Uri): SendAttachment {
         decorationBox = { inner -> Box { if (value.isEmpty() && hint != null) Text(hint, color = lagom.ink2, style = style, maxLines = 1); inner() } })
 
 /** A many-line field under the rows, as Compose's body: a quiet hint while it is empty. */
-@Composable internal fun AreaInput(value: String, change: (String) -> Unit, enabled: Boolean, hint: String, modifier: Modifier = Modifier) {
+@Composable internal fun AreaInput(value: String, change: (String) -> Unit, enabled: Boolean, hint: String, modifier: Modifier = Modifier,
+    keyboard: KeyboardOptions = KeyboardOptions.Default) {
     Box(modifier.fillMaxWidth().padding(vertical = 12.dp)) {
         val style = MaterialTheme.typography.bodyLarge
         if (value.isEmpty()) Text(hint, Modifier.clearAndSetSemantics {}, color = lagom.ink2, style = style)
         BasicTextField(value, change, Modifier.fillMaxWidth().heightIn(min = 120.dp).semantics { contentDescription = hint },
-            enabled = enabled, textStyle = style.copy(color = lagom.ink), cursorBrush = SolidColor(lagom.accent))
+            enabled = enabled, textStyle = style.copy(color = lagom.ink), cursorBrush = SolidColor(lagom.accent), keyboardOptions = keyboard)
+    }
+}
+
+/** One choice of several as Material's segmented buttons, in the house's small radius, hairline and selection fill. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun <T> Segments(options: List<Pair<T, String>>, chosen: T, modifier: Modifier = Modifier, enabled: Boolean = true, choose: (T) -> Unit) {
+    val c = lagom
+    SingleChoiceSegmentedButtonRow(modifier) {
+        options.forEachIndexed { index, (option, title) ->
+            SegmentedButton(option == chosen, { choose(option) }, SegmentedButtonDefaults.itemShape(index, options.size, RoundedCornerShape(Radius.control)),
+                enabled = enabled,
+                colors = SegmentedButtonDefaults.colors(activeContainerColor = c.sel, activeContentColor = c.ink, activeBorderColor = c.line,
+                    inactiveContainerColor = c.bg, inactiveContentColor = c.ink2, inactiveBorderColor = c.line),
+                label = { Text(title, maxLines = 1) })
+        }
     }
 }
 
@@ -379,22 +395,33 @@ internal class AccountForm(val choosing: Boolean = false, val fromList: Boolean 
 @Composable internal fun SignatureScreen(model: MailModel, account: MailAccount, close: () -> Unit) {
     // Saveable, so an edit not yet saved survives rotation; only a fresh screen loads the stored signature.
     var text by rememberSaveable(account.id) { mutableStateOf<String?>(null) }
+    // The text is HTML source, not Markdown.
+    var html by rememberSaveable(account.id) { mutableStateOf(false) }
     var saving by remember(account.id) { mutableStateOf(false) }
     LaunchedEffect(account.id) {
         if (text != null) return@LaunchedEffect
-        try { text = requireNotNull(model.core).signature(account.id) }
+        try {
+            val core = requireNotNull(model.core)
+            html = core.signatureHtml(account.id)
+            text = core.signature(account.id)
+        }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (e: Exception) { model.error = e.mailMessage(); close() }
     }
     FormScreen("Signature", "Save", canAct = text != null, busy = saving, close = close, act = {
         saving = true
         model.perform {
-            try { requireNotNull(model.core).setSignature(account.id, text.orEmpty()); close() }
+            try { requireNotNull(model.core).setSignature(account.id, text.orEmpty(), html); close() }
             finally { saving = false }
         }
     }) {
         FieldRow("Account") { Text(account.email, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        AreaInput(text.orEmpty(), { text = it }, text != null && !saving, "Added to new mail, replies and forwards")
+        FieldRow("Format") { Segments(listOf(false to "Markdown", true to "HTML"), html, Modifier.widthIn(max = 260.dp), text != null && !saving) { html = it } }
+        Text(if (html) "Paste HTML from your signature tool. Scripts, forms and page styles are removed." else "Bold, links and lists with Markdown.",
+            Modifier.padding(top = 10.dp), color = lagom.ink2, style = MaterialTheme.typography.bodySmall)
+        // Autocorrect would rewrite tag names.
+        AreaInput(text.orEmpty(), { text = it }, text != null && !saving, "Added to new mail, replies and forwards",
+            keyboard = if (html) KeyboardOptions(autoCorrectEnabled = false) else KeyboardOptions.Default)
     }
 }
 

@@ -34,6 +34,12 @@ pub fn compose_body(signature: &str, original: Option<Original<'_>>, kind: Compo
     body
 }
 
+/// An HTML signature's visible text: what the editable body and the plain part hold.
+/// Read from the sanitized HTML, so text that only the source hides is shown here too.
+pub fn signature_text(html: &str) -> String {
+    crate::mime::html_to_text(&crate::html::sanitize(html)).trim().to_owned()
+}
+
 /// The original as "> " lines under its attribution or forward header.
 fn quote_text(m: &Original<'_>, kind: ComposeKind) -> String {
     let header = if kind == ComposeKind::Forward {
@@ -176,6 +182,16 @@ mod tests {
         assert!(forward.text.starts_with("> Forwarded message\n> From: App <Store> <no_reply@email.apple.com>"));
         // The editable body holds only the signature; a plain original still quotes into it.
         assert_eq!(compose_body("Alex", None, ComposeKind::Reply), "\n\n-- \nAlex");
+    }
+
+    #[test]
+    fn html_signature_text_is_what_a_reader_sees() {
+        let html = "<table><tr><td><img src=\"https://example.com/logo.png\"></td><td><b>Alex</b><br>\n <a href=\"https://example.com\">example.com</a></td></tr></table><script>x()</script>";
+        assert_eq!(signature_text(html), "Alex\nexample.com");
+        assert_eq!(compose_body(&signature_text(html), None, ComposeKind::Reply), "\n\n-- \nAlex\nexample.com");
+        assert_eq!(signature_text("<img src=\"https://example.com/logo.png\">"), "");
+        // Hiding the sanitizer drops is not hiding: Compose shows what the HTML part shows.
+        assert_eq!(signature_text("<div hidden>Internal note</div><b>Alex</b>"), "Internal note\n\nAlex");
     }
 
     #[test]

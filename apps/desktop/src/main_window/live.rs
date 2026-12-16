@@ -1566,13 +1566,21 @@ impl MainWindow {
             window.focus(&self.focus);
         }
         self.signatures.retain(|id, _| !gone(id));
+        self.signature_html.retain(|id| !gone(id));
         for account in accounts {
             if self.signatures.contains_key(&account.id) { continue; }
-            let text = match self.live.as_ref().map_or_else(|| Ok(String::new()), |live| live.store.signature(&account.id)) {
-                Ok(text) => text,
-                Err(_) => continue,
+            let stored = |live: &Live| -> lagom_core::Result<_> { Ok((live.store.signature(&account.id)?, live.store.signature_html(&account.id)?)) };
+            let (text, html) = match self.live.as_ref().map(stored) {
+                Some(Ok(stored)) => stored,
+                Some(Err(_)) => continue,
+                None => (String::new(), self.signature_html.contains(&account.id)),
             };
-            let input = cx.new(|cx| TextInput::new(window, cx).markdown().bordered().placeholder("Signature, added to new mail, replies and forwards").with_text(&text));
+            if html { self.signature_html.insert(account.id.clone()); } else { self.signature_html.remove(&account.id); }
+            let input = cx.new(|cx| {
+                let mut input = TextInput::new(window, cx).markdown().bordered().placeholder("Signature, added to new mail, replies and forwards").with_text(&text);
+                if html { input.set_markdown(false, cx); }
+                input
+            });
             let id = account.id.clone();
             let focus = input.read(cx).focus_handle(cx);
             cx.on_blur(&focus, window, move |this, _, cx| {
@@ -1614,6 +1622,20 @@ impl MainWindow {
     }
 
     /// Saves "Nickname" on blur and at quit. False only when the write failed.
+    /// Markdown or HTML for the account's signature, saved at once. Only a Markdown field styles its text.
+    pub(crate) fn set_signature_html(&mut self, id: &str, html: bool, cx: &mut Context<Self>) {
+        if self.signature_html.contains(id) == html { return; }
+        if let Some(live) = &self.live {
+            if let Err(e) = live.store.with_short_lock_wait(|store| store.set_signature_html(id, html)) {
+                self.notify(format!("Could not save signature: {e}"), cx);
+                return;
+            }
+        }
+        if html { self.signature_html.insert(id.into()); } else { self.signature_html.remove(id); }
+        if let Some(input) = self.signatures.get(id) { input.update(cx, |input, cx| input.set_markdown(!html, cx)); }
+        cx.notify();
+    }
+
     pub(crate) fn save_nickname(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         let Some(input) = self.nicknames.get(id) else { return true };
         let Some(live) = &mut self.live else { return true };
@@ -3433,6 +3455,48 @@ mod tests {
             v.prepare_signatures(window, cx);
             assert_eq!(v.signatures[&first].read(cx).text(), "First edited\nTeam");
             assert_eq!(v.signatures[&second].read(cx).text(), "Second edited");
+        });
+    }
+
+    #[gpui::test]
+    fn signature_mode_switch_saves_and_new_mail_gets_the_visible_text(cx: &mut TestAppContext) {
+        let (view, cx, _rx) = window(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let (store, id) = view.update_in(cx, |v, window, cx| {
+            let live = v.live.as_ref().unwrap();
+            let id = live.accounts[0].id.clone();
+            live.store.set_signature(&id, "<b>Team</b><br>Contact").unwrap();
+            let store = live.store.clone();
+            v.open_account_settings(id.clone(), window, cx);
+            (store, id)
+        });
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); });
+        let click = |cx: &mut gpui::VisualTestContext, mode: &'static str| {
+            draw(cx);
+            let at = cx.debug_bounds(mode).unwrap().center();
+            cx.simulate_click(at, Default::default());
+        };
+        assert!(!store.signature_html(&id).unwrap());
+        click(cx, "signature-mode-HTML");
+        assert!(store.signature_html(&id).unwrap());
+        assert_eq!(store.signature(&id).unwrap(), "<b>Team</b><br>Contact", "the switch keeps the text");
+        view.update_in(cx, |v, window, cx| {
+            v.page = Page::Mail;
+            v.compose_kind(None, ComposeKind::Reply, window, cx);
+            assert_eq!(v.compose.take().unwrap().read(cx).outgoing(cx).text, "\n\n-- \nTeam\nContact");
+            // A fresh Settings page reads the stored mode.
+            v.signatures.clear();
+            v.signature_html.clear();
+            v.open_account_settings(id.clone(), window, cx);
+            assert!(v.signature_html.contains(&id));
+        });
+        click(cx, "signature-mode-Markdown");
+        assert!(!store.signature_html(&id).unwrap());
+        view.update_in(cx, |v, window, cx| {
+            v.page = Page::Mail;
+            v.compose_kind(None, ComposeKind::Reply, window, cx);
+            assert_eq!(v.compose.take().unwrap().read(cx).outgoing(cx).text, "\n\n-- \n<b>Team</b><br>Contact");
         });
     }
 
