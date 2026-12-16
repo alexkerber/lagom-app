@@ -50,12 +50,18 @@ pub struct Compose {
     /// The From account's HTML signature, as its text block (`signature_text`) and as Compose
     /// previews it. `None` for a Markdown signature.
     signature: Option<(String, crate::mail::Mail)>,
+    /// What the signature's images take of the size budget the quote shares with them at send.
+    signature_budget: usize,
     /// The body still holds that block unedited, so the HTML goes out in its place.
     signature_intact: bool,
     /// The signature is expanded under the editor in place of the quote.
     signature_open: bool,
     /// Counts `set_signature` calls, so a changed signature loads again even at the same length.
     signature_gen: usize,
+    /// The budget `quote_mail` was built with; `None` until the next `check_signature` builds it.
+    quote_budget: Option<usize>,
+    /// Counts quote previews that differ, so the web view loads a new one at any length.
+    quote_gen: usize,
     /// The quote's own web view, as in a message window; made the first time the quote or the
     /// signature opens. It shows one of them at a time.
     web: Web,
@@ -142,6 +148,9 @@ impl Compose {
             signature_intact: false,
             signature_open: false,
             signature_gen: 0,
+            signature_budget: 0,
+            quote_budget: None,
+            quote_gen: 0,
             web: Web::default(),
             web_used: false,
             attachments: Vec::new(),
@@ -196,14 +205,28 @@ impl Compose {
 
     /// Before `initialize`, so an untouched sheet still counts as unedited.
     pub fn set_quote(&mut self, quoted: Option<lagom_core::compose::Quoted>, cx: &mut Context<Self>) {
-        self.quote_mail = quoted.as_ref().map(|q| crate::mail::Mail {
-            html: Some(q.html.clone().into()),
-            rich: cfg!(target_os = "linux").then(|| std::sync::Arc::new(crate::rich::Rich::new(&q.html))),
-            ..Default::default()
-        });
         self.quote_open = quoted.is_some();
         self.quoted = quoted;
+        self.quote_budget = None;
+        self.check_signature(cx);
         cx.notify();
+    }
+
+    /// The quote as it goes out: beside an intact HTML signature, without the images that their
+    /// shared size budget leaves out at send. Built again only when that budget changes.
+    fn show_quote(&mut self) {
+        let used = if self.signature_intact { self.signature_budget } else { 0 };
+        if self.quote_budget == Some(used) { return; }
+        self.quote_budget = Some(used);
+        let Some(q) = &self.quoted else { self.quote_mail = None; return };
+        let html = lagom_core::compose::quote_preview(&q.html, used);
+        if self.quote_mail.as_ref().and_then(|m| m.html.as_ref()).is_some_and(|shown| shown.as_str() == html) { return; }
+        self.quote_gen += 1;
+        self.quote_mail = Some(crate::mail::Mail {
+            rich: cfg!(target_os = "linux").then(|| std::sync::Arc::new(crate::rich::Rich::new(&html))),
+            html: Some(html.into()),
+            ..Default::default()
+        });
     }
 
     pub fn toggle_quote(&mut self, cx: &mut Context<Self>) {
@@ -216,6 +239,7 @@ impl Compose {
     /// Before `initialize`, as `set_quote`. `html`: the From account's HTML signature source.
     pub fn set_signature(&mut self, html: Option<&str>) {
         self.signature_gen += 1;
+        self.signature_budget = html.map_or(0, lagom_core::compose::signature_budget);
         self.signature = html.map(|html| {
             let preview = lagom_core::html::signature_preview(html);
             (lagom_core::compose::signature_text(html), crate::mail::Mail {
@@ -247,6 +271,7 @@ impl Compose {
         let body = self.body.read(cx).text();
         self.signature_intact = self.signature.as_ref().is_some_and(|(shown, _)| lagom_core::compose::signature_block(body, shown).is_some());
         self.signature_open &= self.signature_intact;
+        self.show_quote();
     }
 
     pub fn load_forward(&self, cx: &mut Context<Self>) {
@@ -739,8 +764,8 @@ impl Compose {
     /// What the frame under the editor shows: the quote (0) or the signature (1), with the text
     /// that stands in where no HTML view runs.
     fn preview(&self) -> Option<(usize, &crate::mail::Mail, &str)> {
-        if self.quote_open { return self.quote_mail.as_ref().zip(self.quoted.as_ref()).map(|(m, q)| (0, m, q.text.as_str())); }
-        self.signature.as_ref().filter(|_| self.signature_open).map(|(shown, m)| (1 + self.signature_gen, m, shown.as_str()))
+        if self.quote_open { return self.quote_mail.as_ref().zip(self.quoted.as_ref()).map(|(m, q)| (2 * self.quote_gen, m, q.text.as_str())); }
+        self.signature.as_ref().filter(|_| self.signature_open).map(|(shown, m)| (2 * self.signature_gen + 1, m, shown.as_str()))
     }
 
     /// The quote or the signature, read-only, drawn as the reading pane draws mail: the web view
@@ -749,10 +774,10 @@ impl Compose {
         let (t, (which, m, text)) = (&self.theme, self.preview()?);
         let web = crate::main_window::html::supported() && !self.web.failed;
         // A signature is a few lines: its frame fits the measured document, within bounds.
-        let height = if which == 0 { 280. } else if web { self.web.height().unwrap_or(120.).clamp(40., 240.) + 2. } else { 120. };
+        let height = if which % 2 == 0 { 280. } else if web { self.web.height().unwrap_or(120.).clamp(40., 240.) + 2. } else { 120. };
         let frame = div().h(px(height)).flex_shrink_0().mx(px(24.)).mb(px(12.)).rounded(px(radius::CONTROL))
             .border_1().border_color(t.line).overflow_hidden()
-            .debug_selector(move || if which == 0 { "quote-preview".into() } else { "signature-preview".into() });
+            .debug_selector(move || if which % 2 == 0 { "quote-preview".into() } else { "signature-preview".into() });
         Some(if web {
             frame.child(self.web.surface(px(0.), px(0.))).into_any_element()
         } else {
@@ -1087,7 +1112,7 @@ mod tests {
         cx.run_until_parked();
         view.read_with(cx, |v, _| {
             let (which, m, _) = v.preview().unwrap();
-            assert!(which > 0 && m.remote && m.html.as_deref().unwrap().contains("<a href=\"https://example.com\">"));
+            assert!(which % 2 == 1 && m.remote && m.html.as_deref().unwrap().contains("<a href=\"https://example.com\">"));
         });
         // An edited block goes out as written: no preview of HTML that is not sent.
         view.update(cx, |v, cx| v.initialize("", "", &format!("\n\n-- \n{}.", lagom_core::compose::signature_text(html)), None, cx));
@@ -1095,6 +1120,26 @@ mod tests {
         // A Markdown signature has nothing to preview.
         view.update(cx, |v, cx| { v.set_signature(None); v.initialize("", "", &format!("\n\n-- \n{}", lagom_core::compose::signature_text(html)), None, cx); });
         assert!(view.read_with(cx, |v, _| !v.signature_intact));
+    }
+
+    #[gpui::test]
+    fn quote_preview_drops_the_images_send_drops(cx: &mut TestAppContext) {
+        use base64::Engine;
+        let (view, cx) = open(cx);
+        let image = |mb: usize, fill: u8| { let mut data = vec![fill; mb << 20]; data[..4].copy_from_slice(&[0x89, b'P', b'N', b'G']);
+            format!("<img src=\"data:image/png;base64,{}\">", base64::engine::general_purpose::STANDARD.encode(data)) };
+        let signature = format!("{}<b>Alex</b>", image(2, 1));
+        let quoted = lagom_core::compose::Quoted { text: "> Ready".into(), html: format!("<p>Ready</p>{}", image(6, 2)) };
+        let shows_image = |view: &Entity<Compose>, cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.quote_mail.as_ref().unwrap().html.as_deref().unwrap().contains("data:image"));
+        view.update(cx, |v, cx| {
+            v.set_quote(Some(quoted), cx);
+            v.set_signature(Some(&signature));
+            v.initialize("", "", "\n\n-- \nAlex", None, cx);
+        });
+        assert!(!shows_image(&view, cx), "beside the signature's image the quote's goes, as at send");
+        // An edited block sends no signature images: the quote keeps its own.
+        view.update(cx, |v, cx| v.initialize("", "", "\n\n-- \nAlex K", None, cx));
+        assert!(shows_image(&view, cx));
     }
 
     #[gpui::test]

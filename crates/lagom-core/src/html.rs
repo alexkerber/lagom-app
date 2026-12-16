@@ -210,6 +210,11 @@ pub(crate) fn sanitize_quote(html: &str, used: usize) -> (String, Vec<crate::inl
     clean(html, Some(Vec::new()), "quote", "", used)
 }
 
+/// `sanitize` with `used` bytes of `MAX_INLINE_BYTES` already taken: `data:` images stay in place.
+pub(crate) fn sanitize_within(html: &str, used: usize) -> String {
+    clean(html, None, "quote", "", used).0
+}
+
 /// `sanitize_parts` for the sender's own HTML signature. Its parts get names no quote part has;
 /// `suffix` makes them unique per message, so a reader that caches by Content-ID never shows an
 /// older signature's image. Links may also be `tel:`. A remote image of at most 1 px goes: a pixel

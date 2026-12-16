@@ -8,7 +8,7 @@
 - [ ] A signature is Markdown or HTML, chosen per account in Settings on desktop, iOS and Android. An HTML signature shows as its text in Compose and goes out sanitized in the HTML part. Branch `feat/html-signature`; closes with its merged PR.
       - [x] A signature of only images reads as their alt text ("[image: Logo]") in Compose and the plain part, and goes out in the HTML part.
       - [x] Desktop Compose previews the HTML signature under the editor while its text block is unedited. iOS and Android show the text version only; they have no HTML view in Compose.
-      - [ ] Compose previews quote and signature images each on their own; at send they share one size budget, so a very large quoted image (about 6 MiB with a 2 MiB signature image) shows in the preview but is left out of the mail. Apply the budget to the preview or say so.
+      - [x] The quote preview leaves out the images that the size budget it shares with the signature leaves out at send.
       - [ ] Not checked on a device or against a real server: how Gmail, Outlook and Apple Mail show a pasted signature after the sanitizer.
       - [x] Quote and signature images share one size budget; the signature's images come first.
       - [x] Signature image Content-IDs carry the message's ID, so each message has its own.
