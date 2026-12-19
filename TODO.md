@@ -221,7 +221,7 @@ Defaults in the code until the maintainer decides (Figma "Lagom · Folders", fra
 
 ## Product line
 
-- [ ] Site: when the Mac app is live in the Mac App Store, add a "macOS · Mac App Store" button beside the .dmg button; keep both. Add a Google Play button when Android is live.
+- [ ] Site: when the Mac app is live in the Mac App Store, add a "macOS · Mac App Store" button beside the .dmg button; keep both.
 - [ ] Desktop layout pass: the same place for page titles, primary actions, close buttons, side panels and keyboard hints on every page, so people find things. Audit first, then fixes on macOS, Windows and Linux.
   - [x] Pass 1 (branch `ui/layout-pass-1`): Compose has a Close at the top left that keeps the draft, "Discard draft" at the bottom left and Send at the bottom right. Inline confirms and Add account put Cancel first and the primary action last. Tooltips and hints write keys with `shortcuts::label()`, so Windows and Linux show Ctrl, Alt and Backspace. One name each for Search, Mark read or unread, the sidebar commands and the To-do and Calendar shortcut group. Verified: `cargo test -p lagom` and macOS demo screenshots in light and dark. Not verified: Windows and Linux by hand.
   - [x] Pass 1b (branch `ui/layout-pass-1b`): AI agents say Disconnect everywhere, also "Deny and disconnect". The activity log shows commands in the app's words ("Done", "Later", "Move", "Send"). The calendar panel tooltip uses `shortcuts::tip()` and the panel shortcut is in the shortcut list. Mailboxes other than Inbox say "N messages"; Inbox keeps "N left". Verified: `cargo test -p lagom` and macOS demo screenshots. Not verified: Windows and Linux by hand.
