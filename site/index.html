@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>lagom</title>
-  <meta name="description" content="A fast, keyboard-first email client with one job: getting you back to an empty inbox. Open source. Beta for macOS, Windows and Linux.">
+  <meta name="description" content="A fast, keyboard-first email client with one job: getting you back to an empty inbox. Open source. Beta for macOS, iPhone, iPad, Android, Windows and Linux.">
   <meta name="color-scheme" content="light">
   <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon-180.png">
@@ -194,28 +194,29 @@
           <h1 class="display">lagom</h1>
           <p class="pron"><span class="mono">/ˈlɑːɡɔm/</span> ("LAH-gom") <em>adv., adj.</em> <span class="sv"><svg class="flag" viewBox="0 0 16 10" aria-hidden="true"><rect width="16" height="10" fill="#006AA7"/><rect x="5" width="2" height="10" fill="#FECC00"/><rect y="4" width="16" height="2" fill="#FECC00"/></svg>Swedish.</span></p>
           <p class="def display">Not too much. Not too little. Just right.</p>
-          <p class="lede">A fast, keyboard-first email client with one job: getting you back to an empty inbox. <strong>Written in Rust for macOS, iPhone, iPad, Linux and Windows. Local-first.</strong></p>
+          <p class="lede">A fast, keyboard-first email client with one job: getting you back to an empty inbox. <strong>Written in Rust for macOS, iPhone, iPad, Android, Linux and Windows. Local-first.</strong></p>
           <!-- releases/latest/download follows each published release; upload-release.sh adds these version-free names. -->
           <div class="get" id="download">
             <h2>Download <span class="tag mono">Beta</span></h2>
             <ul class="oses" role="list">
               <li class="os" data-os="mac"><div><strong>macOS</strong><span class="req mono">macOS 13 or later. Apple silicon and Intel.</span></div><div class="dl"><a class="btn" href="https://github.com/alexkerber/lagom-app/releases/latest/download/lagom.dmg"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13.5h10"/></svg><span><span class="vh">Download for macOS, </span>.dmg</span></a></div></li>
               <li class="os" data-os="ios"><div><strong>iPhone and iPad</strong><span class="req mono">iOS and iPadOS 18 or later.</span></div><div class="dl"><a class="btn" href="https://apps.apple.com/app/id6832751327"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13.5h10"/></svg><span>App Store<span class="vh"> for iPhone and iPad</span></span></a></div></li>
+              <li class="os" data-os="android"><div><strong>Android</strong><span class="req mono">Android 10 or later.</span></div><div class="dl"><a class="btn" href="https://play.google.com/store/apps/details?id=com.alexkerber.lagom"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13.5h10"/></svg><span>Google Play<span class="vh"> for Android</span></span></a></div></li>
               <li class="os" data-os="windows"><div><strong>Windows</strong><span class="req mono">64-bit x86.</span></div><div class="dl"><a class="btn" href="https://github.com/alexkerber/lagom-app/releases/latest/download/lagom-windows-x64-setup.exe"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13.5h10"/></svg><span><span class="vh">Download for Windows, </span>.exe</span></a></div></li>
               <li class="os" data-os="linux"><div><strong>Linux</strong><span class="req mono">64-bit x86.</span></div><div class="dl"><a class="btn" href="https://github.com/alexkerber/lagom-app/releases/latest/download/lagom-linux-x86_64.AppImage"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13.5h10"/></svg><span><span class="vh">Download for Linux, </span>.AppImage</span></a><a class="btn" href="https://github.com/alexkerber/lagom-app/releases/latest/download/lagom-linux-x86_64.deb"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13.5h10"/></svg><span><span class="vh">Download for Linux, </span>.deb</span></a></div></li>
             </ul>
             <script>
               // Fills the first button on the visitor's platform and matches the bottom CTA when ready. Linux stays plain: an Android tablet in desktop mode looks like Linux. Without JavaScript all rows look the same.
               (function () {
-                var ua = navigator.userAgent, os = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "ios" : /Mac/.test(ua) ? "mac" : /Windows/.test(ua) ? "windows" : "";
+                var ua = navigator.userAgent, os = /Android/.test(ua) ? "android" : /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "ios" : /Mac/.test(ua) ? "mac" : /Windows/.test(ua) ? "windows" : "";
                 var row = os && document.querySelector('.os[data-os="' + os + '"]');
                 if (row) row.classList.add("you");
                 document.addEventListener("DOMContentLoaded", function () {
                   var primary = document.getElementById("cta-primary");
                   var secondary = document.getElementById("cta-secondary");
                   var link = row && row.querySelector(".dl a");
-                  var labels = { mac: "Download for macOS", ios: "Download on App Store", windows: "Download for Windows" };
-                  var kinds = { mac: ".dmg", ios: "", windows: ".exe" };
+                  var labels = { mac: "Download for macOS", ios: "Download on App Store", android: "Download on Google Play", windows: "Download for Windows" };
+                  var kinds = { mac: ".dmg", ios: "", android: "", windows: ".exe" };
                   if (primary && link && labels[os]) {
                     primary.href = link.href;
                     var text = primary.querySelector("[data-label]");
@@ -258,8 +259,8 @@
       </section>
 
       <section aria-labelledby="mobile">
-        <h2 id="mobile">iPhone and iPad are next.</h2>
-        <p class="lead">The same four pages and the same three buttons. Not in the App Store yet.</p>
+        <h2 id="mobile">Also on iPhone, iPad and Android.</h2>
+        <p class="lead">The same four pages and the same three buttons. Get it from the App Store or Google Play.</p>
         <div class="devices">
           <figure class="pad"><img src="ipad-mail.webp" width="1032" height="1376" loading="lazy" alt="lagom on an iPad in portrait: the sidebar, the Inbox list and an open email side by side, with Reply, Later and Done above the email."></figure>
           <figure><img src="iphone-inbox.webp" width="603" height="1311" loading="lazy" alt="lagom on an iPhone: the Inbox with 7 left, grouped by day, above a tab bar with Today, Mail, Calendar and To-do."></figure>
@@ -357,7 +358,7 @@
         <div class="cta">
           <div class="cta-copy">
             <h2 id="get-lagom">Download lagom.</h2>
-            <p>Beta for macOS, iPhone, iPad, Windows and Linux. Free and open source.</p>
+            <p>Beta for macOS, iPhone, iPad, Android, Windows and Linux. Free and open source.</p>
           </div>
           <div class="cta-actions">
             <a class="btn primary" id="cta-primary" href="#download">
