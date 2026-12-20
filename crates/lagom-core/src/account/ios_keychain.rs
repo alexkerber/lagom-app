@@ -5,7 +5,9 @@ use core_foundation::{
     string::{CFString, CFStringRef},
 };
 use security_framework_sys::{
-    access_control::kSecAttrAccessibleWhenUnlockedThisDeviceOnly, item::kSecValueData,
+    access_control::kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+    base::{errSecDuplicateItem, errSecItemNotFound},
+    item::{kSecAttrAccount, kSecAttrService, kSecClass, kSecClassGenericPassword, kSecValueData},
 };
 use zeroize::Zeroizing;
 
@@ -17,10 +19,7 @@ extern "C" {
 #[cfg(target_os = "ios")]
 pub(super) fn read(service: &str, account: &str) -> Option<Zeroizing<String>> {
     use security_framework::item::{ItemClass, ItemSearchOptions, SearchResult};
-    use security_framework_sys::{
-        item::{kSecAttrAccount, kSecAttrService, kSecClass, kSecClassGenericPassword},
-        keychain_item::SecItemUpdate,
-    };
+    use security_framework_sys::keychain_item::SecItemUpdate;
 
     let mut items = ItemSearchOptions::new()
         .class(ItemClass::generic_password())
@@ -43,6 +42,54 @@ pub(super) fn read(service: &str, account: &str) -> Option<Zeroizing<String>> {
         ]);
         SecItemUpdate(query.as_concrete_TypeRef(), changes.as_concrete_TypeRef())
     })
+}
+
+/// Updates the item in place and adds it only when it is missing, so a failed write keeps the old secret.
+#[cfg(target_os = "ios")]
+pub(super) fn write(service: &str, account: &str, secret: &[u8]) -> bool {
+    use security_framework_sys::keychain_item::{SecItemAdd, SecItemUpdate};
+    let (query, data, class) = write_attributes(service, account, secret);
+    let query_dict = CFDictionary::from_CFType_pairs(&query);
+    let changes_dict = CFDictionary::from_CFType_pairs(&data);
+    let all = CFDictionary::from_CFType_pairs(&[query, data, class].concat());
+    write_item(
+        || unsafe { SecItemUpdate(query_dict.as_concrete_TypeRef(), changes_dict.as_concrete_TypeRef()) },
+        || unsafe { SecItemAdd(all.as_concrete_TypeRef(), std::ptr::null_mut()) },
+    )
+}
+
+type Attributes = Vec<(CFString, CFType)>;
+
+/// The query matches the item in any accessibility class. An update changes only the data:
+/// an item from an older build may carry an access-control object, and `read` moves a legacy class.
+/// A new item gets ThisDeviceOnly.
+fn write_attributes(service: &str, account: &str, secret: &[u8]) -> (Attributes, Attributes, Attributes) {
+    let key = |k: CFStringRef| unsafe { CFString::wrap_under_get_rule(k) };
+    let query = unsafe {
+        vec![
+            (key(kSecClass), key(kSecClassGenericPassword).into_CFType()),
+            (key(kSecAttrService), CFString::from(service).into_CFType()),
+            (key(kSecAttrAccount), CFString::from(account).into_CFType()),
+        ]
+    };
+    let data = vec![(key(unsafe { kSecValueData }), CFData::from_buffer(secret).into_CFType())];
+    let class = unsafe {
+        vec![(key(kSecAttrAccessible), key(kSecAttrAccessibleWhenUnlockedThisDeviceOnly).into_CFType())]
+    };
+    (query, data, class)
+}
+
+fn write_item(mut update: impl FnMut() -> i32, add: impl FnOnce() -> i32) -> bool {
+    match update() {
+        0 => true,
+        // Another writer added the item between the two calls.
+        status if status == errSecItemNotFound => match add() {
+            0 => true,
+            status if status == errSecDuplicateItem => update() == 0,
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 fn read_item(
@@ -76,6 +123,35 @@ fn read_item(
 mod tests {
     use super::*;
     use security_framework_sys::access_control::kSecAttrAccessibleWhenUnlocked;
+
+    #[test]
+    fn keychain_write_updates_in_place_and_adds_only_a_missing_item() {
+        let run = |statuses: &[i32], added: i32| {
+            let (calls, adds) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+            let ok = write_item(
+                || { calls.set(calls.get() + 1); statuses[calls.get() - 1] },
+                || { adds.set(adds.get() + 1); added },
+            );
+            (ok, calls.get(), adds.get())
+        };
+        assert_eq!(run(&[0], 0), (true, 1, 0));
+        // A locked device or any other failure leaves the old item and adds nothing.
+        assert_eq!(run(&[-25308], 0), (false, 1, 0));
+        assert_eq!(run(&[errSecItemNotFound], 0), (true, 1, 1));
+        assert_eq!(run(&[errSecItemNotFound], -1), (false, 1, 1));
+        assert_eq!(run(&[errSecItemNotFound, 0], errSecDuplicateItem), (true, 2, 1));
+
+        let (query, data, class) = write_attributes("lagom.key", "id", b"refresh");
+        let key = |k: CFStringRef| unsafe { CFString::wrap_under_get_rule(k) };
+        let has = |list: &Attributes, k: CFStringRef| list.iter().any(|(name, _)| *name == key(k));
+        assert!(!has(&query, unsafe { kSecAttrAccessible }) && !has(&query, unsafe { kSecValueData }));
+        assert_eq!(data.len(), 1);
+        assert_eq!(data[0].1.clone().downcast_into::<CFData>().unwrap().bytes(), b"refresh");
+        assert_eq!(class.len(), 1);
+        assert!(has(&class, unsafe { kSecAttrAccessible }));
+        let this_device = key(unsafe { kSecAttrAccessibleWhenUnlockedThisDeviceOnly });
+        assert_eq!(class[0].1.clone().downcast_into::<CFString>().unwrap(), this_device);
+    }
 
     #[test]
     fn keychain_read_keeps_secret_and_updates_only_legacy_accessibility() {

@@ -192,20 +192,14 @@ impl Account {
         keyring::Entry::new(&Self::secret_service(key), id).map_err(|_| Error::Secret)
     }
     pub fn set_password(&self, password: &str) -> Result<()> {
-        let entry = Self::secret_entry(&self.id, self.credential_key.as_deref())?;
-        // iOS: readable only while unlocked and never in backups or device migration.
+        // iOS: readable only while unlocked, and never moved to another device.
         #[cfg(target_os = "ios")]
-        {
-            use security_framework::{access_control::{ProtectionMode, SecAccessControl}, passwords::{set_generic_password_options, PasswordOptions}};
-            let service = Self::secret_service(self.credential_key.as_deref());
-            let mut options = PasswordOptions::new_generic_password(&service, &self.id);
-            options.set_access_control(SecAccessControl::create_with_protection(Some(ProtectionMode::AccessibleWhenUnlockedThisDeviceOnly), 0).map_err(|_| Error::Secret)?);
-            // An update keeps an older item's class, so the item is replaced.
-            let _ = entry.delete_credential();
-            set_generic_password_options(password.as_bytes(), options).map_err(|_| Error::Secret)
-        }
+        // The entry check keeps keyring's rule against an empty service or account, which read and delete apply.
+        return Self::secret_entry(&self.id, self.credential_key.as_deref()).and_then(|_| ios_keychain::write(&Self::secret_service(self.credential_key.as_deref()), &self.id, password.as_bytes())
+            .then_some(())
+            .ok_or(Error::Secret));
         #[cfg(not(target_os = "ios"))]
-        entry.set_password(password).map_err(|_| Error::Secret)
+        Self::secret_entry(&self.id, self.credential_key.as_deref())?.set_password(password).map_err(|_| Error::Secret)
     }
     pub fn password(&self) -> Result<Zeroizing<String>> {
         let entry = Self::secret_entry(&self.id, self.credential_key.as_deref())?;
