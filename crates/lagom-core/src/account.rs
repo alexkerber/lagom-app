@@ -192,11 +192,12 @@ impl Account {
         keyring::Entry::new(&Self::secret_service(key), id).map_err(|_| Error::Secret)
     }
     pub fn set_password(&self, password: &str) -> Result<()> {
-        // iOS: readable only while unlocked and never in backups or device migration.
+        // iOS: readable only while unlocked, and never moved to another device.
         #[cfg(target_os = "ios")]
-        return ios_keychain::write(&Self::secret_service(self.credential_key.as_deref()), &self.id, password.as_bytes())
+        // The entry check keeps keyring's rule against an empty service or account, which read and delete apply.
+        return Self::secret_entry(&self.id, self.credential_key.as_deref()).and_then(|_| ios_keychain::write(&Self::secret_service(self.credential_key.as_deref()), &self.id, password.as_bytes())
             .then_some(())
-            .ok_or(Error::Secret);
+            .ok_or(Error::Secret));
         #[cfg(not(target_os = "ios"))]
         Self::secret_entry(&self.id, self.credential_key.as_deref())?.set_password(password).map_err(|_| Error::Secret)
     }
