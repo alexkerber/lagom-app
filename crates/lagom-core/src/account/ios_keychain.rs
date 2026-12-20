@@ -149,6 +149,8 @@ mod tests {
         assert_eq!(data[0].1.clone().downcast_into::<CFData>().unwrap().bytes(), b"refresh");
         assert_eq!(class.len(), 1);
         assert!(has(&class, unsafe { kSecAttrAccessible }));
+        let this_device = key(unsafe { kSecAttrAccessibleWhenUnlockedThisDeviceOnly });
+        assert_eq!(class[0].1.clone().downcast_into::<CFString>().unwrap(), this_device);
     }
 
     #[test]
