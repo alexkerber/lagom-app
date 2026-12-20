@@ -836,7 +836,9 @@ impl ImapSync {
             return Err(Error::Invalid("cross-account moves unsupported"));
         }
         if message.folder == target {
-            return store.cancel_move(id).map(|_| None);
+            // A real move replaces the row and so ends its snooze; a move that has nothing to do ends it too.
+            store.cancel_move(id)?;
+            return store.snooze(id, None).map(|_| None);
         }
         store.begin_move(id, target)?;
         let before = store.folder(message.folder)?.uidvalidity;
