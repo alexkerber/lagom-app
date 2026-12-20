@@ -43,7 +43,7 @@ Use the entry on the landing page hero, the about window and the empty-inbox sta
 ## Hard limits
 
 - Do not copy IKEA. No blue-and-yellow wordmark block, no IKEA typefaces, no IKEA product-name parody, no assembly figure lookalike. The reference is the era and the attitude, not the company.
-- No stock Scandinavian clichés: no Dala horses, no Vikings, no flags.
+- No stock Scandinavian clichés: no Dala horses, no Vikings, no flags. One exception: the site keeps a small Swedish flag before "Swedish." in the dictionary entry and before "Made in Sweden" in the footer. Do not add flags anywhere else.
 
 ## Deliverables
 
