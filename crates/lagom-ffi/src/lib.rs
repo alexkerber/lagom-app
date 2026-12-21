@@ -1012,25 +1012,10 @@ impl LagomCore {
                     stores.carry_read_flag(&mut session, s, id).await?;
                     let role = match target {
                         MoveTarget::Trash => { session.trash(s, id).await?; Some(FolderRole::Trash) }
-                        MoveTarget::Done => {
-                            session.archive(s, id).await?;
-                            // A real move replaces the row; an already archived message keeps its snooze.
-                            match s.snooze(id, None) {
-                                Ok(()) | Err(lagom_core::Error::NotFound) => {},
-                                Err(error) => return Err(error),
-                            }
-                            Some(FolderRole::Archive)
-                        }
+                        // A move ends the snooze, also when the message is already in the target.
+                        MoveTarget::Done => { session.archive(s, id).await?; Some(FolderRole::Archive) }
                         // move_message refuses a folder of another account.
-                        MoveTarget::Folder(folder) => {
-                            session.move_message(s, id, folder).await?;
-                            // Moved out of Later into its own folder: it shows there again. A real move replaced the row.
-                            match s.snooze(id, None) {
-                                Ok(()) | Err(lagom_core::Error::NotFound) => {},
-                                Err(error) => return Err(error),
-                            }
-                            None
-                        }
+                        MoveTarget::Folder(folder) => { session.move_message(s, id, folder).await?; None }
                     };
                     let _ = session.logout().await;
                     // The folder that now holds it: an account can have more than one folder with this role.

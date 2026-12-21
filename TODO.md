@@ -25,7 +25,7 @@
         #337 likely fixes this by refreshing Tasks while mail is still syncing.
 - [ ] Desktop Later count: Undo of a Later move after the snooze ran out counts the message again until the next store read.
 - [ ] Desktop unified Inbox, Done, Sent and Later: Move to a folder on another account's row switches the account. That replaces the list and clears Undo, also when the person cancels the palette, and leaves the list filtered to that account (`live.rs`, folder move). Read that account's folders without switching.
-- [ ] Done on snoozed mail that is already in Archive may keep the snooze: `move_on_server` returns early when the target is the current folder (`imap_sync.rs`). Not verified whether desktop clears the snooze elsewhere.
+- [x] Done on snoozed mail that is already in Archive kept the snooze on desktop. The core now ends the snooze when a move has nothing to do, so desktop and mobile share one rule.
 - [ ] iOS and Android: pull to refresh in Calendar and To-do reloads only the local store. It should fetch from Google, as the Mail pull does.
 - [ ] Seen while recording the Google verification demo on desktop 0.1.32. Not reproduced on purpose; check each one first.
       - Search shows the same message more than once.

@@ -1161,7 +1161,8 @@ impl Worker {
         // A move can finish the Inbox sync before a later folder fails.
         let notified = before.iter().try_for_each(|folder| self.notify_new_mail(folder));
         let moved = result?;
-        if moved.uid.is_some() || !message.message_id.is_empty() {
+        // A move to the folder it is already in keeps the row, so Undo needs no lookup.
+        if moved.folder != message.folder && (moved.uid.is_some() || !message.message_id.is_empty()) {
             let from = Place { folder: message.folder, uid: source_validity.map(|v| (v, message.uid)), message_id: message.message_id.clone() };
             follow(&mut self.moved, id, &from, Place { folder: moved.folder, uid: moved.uid, message_id: message.message_id });
         }
@@ -2237,6 +2238,65 @@ mod tests {
             server.await.unwrap();
             std::fs::remove_file(path).unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn done_on_archived_mail_ends_its_snooze_and_undo_restores_that_copy() {
+        use lagom_core::account::{Security, ServerConfig};
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = ServerConfig { host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(), security: Security::Plain, username: "fixture".into() };
+        let account = Account::new("fixture@example.com".into(), config.clone(), config).unwrap();
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            socket.get_mut().write_all(b"* OK fixture\r\n").await.unwrap();
+            loop {
+                let mut line = String::new();
+                if socket.read_line(&mut line).await.unwrap() == 0 { break; }
+                let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                let data = match command {
+                    "LOGIN \"fixture\" \"fixture\"" => "",
+                    "CAPABILITY" => "* CAPABILITY IMAP4rev1 UIDPLUS MOVE\r\n",
+                    "LIST \"\" \"*\"" => "* LIST (\\Archive) \"/\" \"Archive\"\r\n",
+                    _ => panic!("nothing moves, so nothing else reaches the server: {command}"),
+                };
+                socket.get_mut().write_all(format!("{data}{tag} OK fixture\r\n").as_bytes()).await.unwrap();
+            }
+        });
+        let path = std::env::temp_dir().join(format!("lagom-done-archived-{}-{}.db", std::process::id(), account.id));
+        let mut store = Store::open(&path).unwrap();
+        store.save_account(&account).unwrap();
+        let archive = store.save_folder(&account.id, "Archive", None, FolderRole::Archive).unwrap();
+        store.reset_uidvalidity(archive, 7).unwrap();
+        // Two copies in one folder can share a Message-ID; the newer one must not take the snooze.
+        let mail = |uid| lagom_core::store::Message { summary: lagom_core::store::MessageSummary {
+            account: account.id.clone(), folder: archive, uid, message_id: "<same@example.com>".into(), subject: "Fixture".into(), ..Default::default()
+        }, ..Default::default() };
+        let id = store.save_message(&mail(4)).unwrap();
+        let twin = store.save_message(&mail(5)).unwrap();
+        let until = i64::MAX;
+        store.snooze(id, Some(until)).unwrap();
+        let (me, _rx) = unbounded_channel();
+        let (events, mut out) = unbounded_channel();
+        let session = ImapSync::login(&account, "fixture").await.unwrap();
+        let mut worker = Worker { store, sessions: HashMap::from([(account.id.clone(), session)]), idle: HashMap::new(), moved: HashMap::new(), deferred: VecDeque::new(), sign_in: None, reauth: None, calendar_consent: false, calendars: tokio::task::JoinSet::new(), calendar_tasks: HashMap::new(), event_creates: tokio::task::JoinSet::new(), create_tasks: HashMap::new(), pending_events: Vec::new(), task_sync: None, reauth_required: HashSet::new(), discovery: None, me, events };
+        let mut finished = async |op| loop {
+            if let Some(Event::Op { op: done, error }) = out.recv().await { assert_eq!(done, op); return error; }
+        };
+        worker.quick(Cmd::Op { op: 1, id, act: Act::Archive }).await;
+        assert_eq!(finished(1).await, None);
+        assert_eq!(worker.store.message_summary(id).unwrap().snoozed_until, None, "Done ends the snooze");
+        // Undo as the UI sends it: back to the folder, then the old snooze.
+        worker.quick(Cmd::Op { op: 2, id, act: Act::Move(archive) }).await;
+        assert_eq!(finished(2).await, None);
+        worker.quick(Cmd::Op { op: 3, id, act: Act::Snooze(Some(until)) }).await;
+        assert_eq!(finished(3).await, None);
+        assert_eq!(worker.store.message_summary(id).unwrap().snoozed_until, Some(until));
+        assert_eq!(worker.store.message_summary(twin).unwrap().snoozed_until, None, "the twin keeps no snooze");
+        drop(worker);
+        server.await.unwrap();
+        std::fs::remove_file(path).unwrap();
     }
 
     #[tokio::test]
