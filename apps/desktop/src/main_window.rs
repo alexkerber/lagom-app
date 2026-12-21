@@ -862,7 +862,11 @@ impl MainWindow {
             this.close_palette(window, cx);
             this.open_palette(&query.0, window, cx);
         }).detach();
-        cx.subscribe_in(&palette, window, |this, _, target: &MoveTo, _, cx| {
+        // A read can land under the palette and select another message; the person chose these.
+        let picked = self.picked();
+        let (for_move, for_run) = (picked.clone(), picked);
+        cx.subscribe_in(&palette, window, move |this, _, target: &MoveTo, _, cx| {
+            if !this.still_picked(&for_move, cx) { return; }
             let f = match target {
                 MoveTo::Folder(f) => *f,
                 MoveTo::New(name) => {
@@ -886,15 +890,26 @@ impl MainWindow {
             this.act(Move::Folder(f), cx);
         })
         .detach();
-        cx.subscribe_in(&palette, window, |_, _, run: &Run, window, cx| {
+        cx.subscribe_in(&palette, window, move |this, _, run: &Run, window, cx| {
             // The palette closes after this; its dismiss would take focus back from a new sheet.
             let run = *run;
+            if run.on_selection() && !this.still_picked(&for_run, cx) { return; }
             cx.defer_in(window, move |this, window, cx| this.run(run, window, cx));
         })
         .detach();
         window.focus(&gpui::Focusable::focus_handle(&palette, cx));
         self.palette = Some(palette);
         cx.notify();
+    }
+
+    fn picked(&self) -> Vec<(usize, Option<i64>)> {
+        self.inbox.selected_members().into_iter().map(|id| (id, self.inbox.mail[id].store)).collect()
+    }
+
+    fn still_picked(&mut self, picked: &[(usize, Option<i64>)], cx: &mut Context<Self>) -> bool {
+        let same = self.picked() == picked;
+        if !same { self.notify("The selection changed. Nothing was done; try again", cx); }
+        same
     }
 
     /// The keys go back to the sheet under the palette, or to the inbox.

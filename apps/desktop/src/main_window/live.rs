@@ -7128,6 +7128,39 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_palette_never_acts_on_a_message_selected_under_it(cx: &mut TestAppContext) {
+        use crate::command_palette::MoveTo;
+        for act in 0..4 {
+            let (view, cx, mut rx) = window(cx);
+            view.update_in(cx, |v, window, cx| {
+                let (_, target) = review_accounts(v, cx);
+                let row = v.inbox.list().iter().position(|&id| v.inbox.mail[id].store == Some(target)).unwrap();
+                v.inbox.select(row);
+                v.open_palette(if act < 2 { "move " } else { "" }, window, cx);
+                let folder = v.other_targets("work-review").unwrap()[0].0;
+                // Another device deletes the message; the next read selects a neighbour.
+                v.live.as_ref().unwrap().store.delete_message(target).unwrap();
+                v.reload(cx);
+                assert!(v.inbox.single().is_some_and(|id| v.inbox.mail[id].store != Some(target)));
+                while rx.try_recv().is_ok() {}
+                let palette = v.palette.clone().unwrap();
+                palette.update(cx, |_, cx| match act {
+                    0 => cx.emit(MoveTo::Folder(folder)),
+                    1 => cx.emit(MoveTo::New("Plans".into())),
+                    2 => cx.emit(Run::Delete),
+                    _ => cx.emit(Run::Done),
+                });
+            });
+            view.update(cx, |v, _| {
+                assert!(rx.try_recv().is_err(), "nothing reaches the worker");
+                assert!(v.inbox.batches.is_empty());
+                assert!(!v.inbox.folders.iter().any(|f| f.full == "Plans"));
+                assert!(v.toast.as_ref().is_some_and(|t| t.0.contains("selection changed")));
+            });
+        }
+    }
+
+    #[gpui::test]
     fn unified_popout_action_rebinds_store_id_after_account_switch(cx: &mut TestAppContext) {
         use lagom_core::store::{FolderRole, Message, MessageSummary};
         let (view, cx, mut rx) = window(cx);

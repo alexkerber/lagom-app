@@ -25,7 +25,7 @@
         #337 likely fixes this by refreshing Tasks while mail is still syncing.
 - [ ] Desktop Later count: Undo of a Later move after the snooze ran out counts the message again until the next store read.
 - [x] Desktop unified Inbox, Done, Sent and Later: Move to a folder on another account's row lists that account's folders and keeps the open account, the list and Undo.
-- [ ] Desktop: a sync that removes the selected message while the move palette is open selects the next row, so Enter could move that one. Read from the code (`Inbox::apply`), not reproduced.
+- [x] Desktop: a sync that removed the selected message while the palette was open selected the next row, and Enter then moved, deleted or marked that one. The palette now does nothing when the selection changed under it.
 - [ ] `contacts::tests::lookup_50k_messages_under_5ms` can fail on a busy macOS CI runner: it times single lookups. It failed once and passed on a rerun.
 - [x] Done on snoozed mail that is already in Archive kept the snooze on desktop. The core now ends the snooze when a move has nothing to do, so desktop and mobile share one rule.
 - [ ] iOS and Android: pull to refresh in Calendar and To-do reloads only the local store. It should fetch from Google, as the Mail pull does.
