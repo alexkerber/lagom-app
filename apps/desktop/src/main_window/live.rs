@@ -7130,7 +7130,7 @@ mod tests {
     #[gpui::test]
     fn the_palette_never_acts_on_a_message_selected_under_it(cx: &mut TestAppContext) {
         use crate::command_palette::MoveTo;
-        for act in 0..4 {
+        for act in 0..5 {
             let (view, cx, mut rx) = window(cx);
             view.update_in(cx, |v, window, cx| {
                 let (_, target) = review_accounts(v, cx);
@@ -7148,9 +7148,12 @@ mod tests {
                     0 => cx.emit(MoveTo::Folder(folder)),
                     1 => cx.emit(MoveTo::New("Plans".into())),
                     2 => cx.emit(Run::Delete),
-                    _ => cx.emit(Run::Done),
+                    3 => cx.emit(Run::Done),
+                    _ => {}
                 });
             });
+            // Typing "move" opens the palette again, which must not adopt the new selection.
+            if act == 4 { cx.simulate_input("move Plans"); cx.simulate_keystrokes("enter"); }
             view.update(cx, |v, _| {
                 assert!(rx.try_recv().is_err(), "nothing reaches the worker");
                 assert!(v.inbox.batches.is_empty());

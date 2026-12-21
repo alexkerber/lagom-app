@@ -831,6 +831,12 @@ impl MainWindow {
     }
 
     fn open_palette(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette_on(self.picked(), query, window, cx);
+    }
+
+    /// `picked`: the messages the person chose. A read can land under the palette and select
+    /// others, which it must not act on.
+    fn open_palette_on(&mut self, picked: Vec<(usize, Option<i64>)>, query: &str, window: &mut Window, cx: &mut Context<Self>) {
         let mut other = None;
         if crate::command_palette::move_query(query).is_some() {
             other = match self.move_account().and_then(|account| account.map(|a| self.other_targets(&a)).transpose()) {
@@ -858,13 +864,11 @@ impl MainWindow {
         let composing = self.compose.as_ref().is_some_and(|c| c.read(cx).is_modal());
         let palette = cx.new(|cx| CommandPalette::new(query, composing, on_mail, targets, subject, search, window, cx));
         cx.subscribe_in(&palette, window, |this, _, _: &gpui::DismissEvent, window, cx| this.close_palette(window, cx)).detach();
-        cx.subscribe_in(&palette, window, |this, _, query: &crate::command_palette::PrepareMove, window, cx| {
+        let (for_reopen, for_move, for_run) = (picked.clone(), picked.clone(), picked);
+        cx.subscribe_in(&palette, window, move |this, _, query: &crate::command_palette::PrepareMove, window, cx| {
             this.close_palette(window, cx);
-            this.open_palette(&query.0, window, cx);
+            this.open_palette_on(for_reopen.clone(), &query.0, window, cx);
         }).detach();
-        // A read can land under the palette and select another message; the person chose these.
-        let picked = self.picked();
-        let (for_move, for_run) = (picked.clone(), picked);
         cx.subscribe_in(&palette, window, move |this, _, target: &MoveTo, _, cx| {
             if !this.still_picked(&for_move, cx) { return; }
             let f = match target {
