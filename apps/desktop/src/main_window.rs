@@ -831,7 +831,13 @@ impl MainWindow {
     }
 
     fn open_palette(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::command_palette::move_query(query).is_some() && !self.prepare_move(query, window, cx) { return; }
+        let mut other = None;
+        if crate::command_palette::move_query(query).is_some() {
+            other = match self.move_account().and_then(|account| account.map(|a| self.other_targets(&a)).transpose()) {
+                Ok(targets) => targets,
+                Err(e) => return self.notify(e, cx),
+            };
+        }
         self.mailbox_popover = false;
         // A task menu paints above the palette; it would stay clickable under it.
         self.today.menu = None;
@@ -842,11 +848,11 @@ impl MainWindow {
         self.folder_name = None;
         // The open folder stays listed, so its name never offers "New folder". Moving there is a no-op.
         let on_mail = matches!(self.page, Page::Mail);
-        let targets = folders::tree(&self.inbox.folders, true)
-            .into_iter()
-            .filter(|(f, _)| on_mail && self.inbox.folders[*f].kind == Kind::Custom)
-            .map(|(f, _)| (f, folders::path(&self.inbox.folders, f)))
-            .collect();
+        let targets = match other {
+            _ if !on_mail => Vec::new(),
+            Some(targets) => targets,
+            None => folders::tree(&self.inbox.folders, true).into_iter().map(|(f, _)| (f, folders::path(&self.inbox.folders, f))).collect(),
+        };
         let subject = self.inbox.single().filter(|_| on_mail).map(|id| self.inbox.mail[id].subject.clone());
         let search = self.live.as_ref().filter(|_| on_mail).and_then(|l| l.search());
         let composing = self.compose.as_ref().is_some_and(|c| c.read(cx).is_modal());
@@ -856,20 +862,25 @@ impl MainWindow {
             this.close_palette(window, cx);
             this.open_palette(&query.0, window, cx);
         }).detach();
-        cx.subscribe_in(&palette, window, |this, _, target: &MoveTo, window, cx| {
+        cx.subscribe_in(&palette, window, |this, _, target: &MoveTo, _, cx| {
             let f = match target {
                 MoveTo::Folder(f) => *f,
                 MoveTo::New(name) => {
-                    if !this.prepare_move(&format!("move {name}"), window, cx) { return; }
                     let name = name.trim();
-                    if let Err(e) = this.validate_folder_name(name) {
-                        this.notify(e, cx);
-                        return;
+                    let other = match this.move_account().and_then(|other| this.validate_folder_name(name, other.as_deref()).map(|_| other)) {
+                        Ok(other) => other,
+                        Err(e) => return this.notify(e, cx),
+                    };
+                    let f = this.inbox.create_folder(name);
+                    if other.is_some() {
+                        // Another account's folder never shows in this sidebar.
+                        this.inbox.folders[f].gone = true;
+                    } else {
+                        this.all_folders = true;
+                        this.folder_scroll.scroll_to_bottom();
+                        this.sidebar_scroll.scroll_to_item(1);
                     }
-                    this.all_folders = true;
-                    this.folder_scroll.scroll_to_bottom();
-                    this.sidebar_scroll.scroll_to_item(1);
-                    this.inbox.create_folder(name)
+                    f
                 }
             };
             this.act(Move::Folder(f), cx);
