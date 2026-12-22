@@ -275,13 +275,29 @@ impl Live {
 
     /// Full-text search for ⌘K in the current account: (store id, "Sender · Subject").
     pub fn search(&self) -> Option<crate::command_palette::Search> {
+        use lagom_core::store::{FolderRole, MessageSummary};
         let (store, account) = (self.store.clone(), self.account()?.id.clone());
         Some(Rc::new(move |q: &str| {
             let Some(q) = mail::fts_query(q) else { return Vec::new() };
-            store
-                .search(&account, &q, now(), 20, 0)
-                .unwrap_or_default()
-                .into_iter()
+            let folders = store.folder_metadata(&account).unwrap_or_default();
+            // The same mail can be in several folders. It shows once: in the inbox first, in Trash or Junk last.
+            let rank = |folder| match folders.iter().find(|f| f.id == folder).map(|f| f.role) {
+                Some(FolderRole::Inbox) => 0,
+                Some(FolderRole::Trash | FolderRole::Junk) => 2,
+                _ => 1,
+            };
+            let mut found: Vec<MessageSummary> = Vec::new();
+            // shortcut: copies past the first 100 hits are not compared; group in the store if that shows.
+            for m in store.search(&account, &q, now(), 100, 0).unwrap_or_default() {
+                // Each comparison is a query: at most four per hit, so many mails under one reused ID stay fast.
+                let copy = found.iter_mut().filter(|f| !m.message_id.is_empty() && f.message_id == m.message_id && f.date == m.date)
+                    .take(4).find(|f| store.same_stored_message(f.id, m.id).unwrap_or(false));
+                match copy {
+                    Some(copy) => if rank(m.folder) < rank(copy.folder) { *copy = m },
+                    None => found.push(m),
+                }
+            }
+            found.into_iter().take(20)
                 .map(|m| (m.id, format!("{} · {}", if m.from_name.is_empty() { &m.from_address } else { &m.from_name }, m.subject)))
                 .collect()
         }))
@@ -4886,6 +4902,33 @@ mod tests {
         let summary = MessageSummary { account: a.id.clone(), folder, uid, date: uid as i64, ..Default::default() };
         let id = live.store.save_message(&Message { summary, ..Default::default() }).unwrap();
         live.store.message(id).unwrap().summary
+    }
+
+    #[gpui::test]
+    fn search_shows_a_mail_in_several_folders_once(cx: &mut TestAppContext) {
+        use lagom_core::store::{FolderRole, Message, MessageSummary};
+        let (view, cx, _rx) = window(cx);
+        view.update(cx, |v, _| {
+            let live = v.live.as_ref().unwrap();
+            let account = live.account().unwrap().id.clone();
+            let mut uid = 0;
+            let mut save = |name: &str, role, message_id: &str, body: &str| {
+                uid += 1;
+                let folder = live.store.save_folder(&account, name, None, role).unwrap();
+                live.store.save_message(&Message { summary: MessageSummary { account: account.clone(), folder, uid,
+                    message_id: message_id.into(), from_name: "Ingrid".into(), subject: "Fixture plan".into(), ..Default::default() }, body_text: body.into(), ..Default::default() }).unwrap()
+            };
+            save("Trash", FolderRole::Trash, "<a@test>", "Balance 100");
+            save("Sent", FolderRole::Sent, "<a@test>", "Balance 100");
+            let inbox = save("INBOX", FolderRole::Inbox, "<a@test>", "Balance 100");
+            save("Archive", FolderRole::Archive, "<a@test>", "Balance 100");
+            // Not copies: no Message-ID to compare, or other text under a reused one.
+            let others = [save("Archive", FolderRole::Archive, "", "Balance 100"), save("INBOX", FolderRole::Inbox, "", "Balance 100"),
+                save("Archive", FolderRole::Archive, "<a@test>", "Balance 200")];
+            let found = live.search().unwrap()("fixture");
+            assert_eq!(found.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [inbox, others[0], others[1], others[2]]);
+            assert_eq!(found[0].1, "Ingrid · Fixture plan");
+        });
     }
 
     #[cfg(unix)]

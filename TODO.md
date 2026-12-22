@@ -30,8 +30,9 @@
 - [ ] `contacts::tests::lookup_50k_messages_under_5ms` can fail on a busy macOS CI runner: it times single lookups. It failed once and passed on a rerun.
 - [x] Done on snoozed mail that is already in Archive kept the snooze on desktop. The core now ends the snooze when a move has nothing to do, so desktop and mobile share one rule.
 - [ ] iOS and Android: pull to refresh in Calendar and To-do reloads only the local store. It should fetch from Google, as the Mail pull does.
+- [ ] Desktop search lists hits in the order they were stored, 20 at most, so a common word can leave out the newest mail. The grouped search of the mobile apps sorts by date but took about 210 ms on 100 000 hits; the budget is 50 ms.
 - [ ] Seen while recording the Google verification demo on desktop 0.1.32. Not reproduced on purpose; check each one first.
-      - Search shows the same message more than once.
+      - Fixed: search showed the same message more than once.
       - Fixed: a completed task could not be marked not done again.
       - Fixed: after a new task was added, the selection stayed on, or jumped to, a task of another list.
       - Fixed: the Empty Trash confirm cut its subtitle off after "Delete a…".
