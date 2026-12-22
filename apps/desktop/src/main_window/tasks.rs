@@ -396,7 +396,7 @@ impl MainWindow {
     }
 
     fn toggle_task(&mut self, id: i64, cx: &mut Context<Self>) {
-        // The second click of a double click lands on the row that is leaving.
+        // A second Space or click can come while the row is leaving.
         if self.today.leaving.iter().any(|t| t.id == id) { return; }
         let Some(mut task) = self.today.tasks.iter().find(|t| t.id == id).cloned() else { return };
         if task.done_at.is_some() { self.save_task(TaskChange::Done(id, false), cx); return; }
@@ -476,7 +476,13 @@ impl MainWindow {
                         .size(px(CHECK)).flex_shrink_0().flex().items_center().justify_center().border_1().border_color(t.ink2).rounded_full()
                         .when(done, |d| d.child(icon("icons/done.svg", t.ink2, 16.)))
                         .tooltip(move |_, cx| cx.new(|_| Tip(t, if done { "Mark as not done · Space" } else { "Complete task · Space" }.into())).into())
-                        .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.toggle_task(id, cx); })))
+                        // A double click here must not rename the row.
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            // The first click can move another task under the pointer; the second must not change it.
+                            if e.click_count() == 1 { this.toggle_task(id, cx); }
+                        })))
                     .child(div().flex_1().debug_selector(move || format!("task-title-{id}")).min_w(px(0.)).map(|d| match self.task_input(Edit::Rename(id)) {
                         Some(input) => d.child(input), None => d.one_line().when(done, |d| d.text_color(t.ink2).line_through()).child(task.title.clone()),
                     }))
@@ -967,11 +973,36 @@ mod tests {
         cx.simulate_click(at, Default::default());
         assert!(!done(&view, cx));
         cx.run_until_parked();
-        // A double click on an open task completes it once.
+        // Toggled twice while the row is leaving, it stays done.
         let at = cx.debug_bounds("complete-task-3").unwrap().center();
         cx.simulate_click(at, Default::default());
         view.update(cx, |v, cx| v.toggle_task(3, cx));
         assert!(done(&view, cx));
+    }
+
+    #[gpui::test]
+    fn a_double_click_on_a_check_changes_only_that_task(cx: &mut TestAppContext) {
+        use gpui::{MouseDownEvent, MouseUpEvent};
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut v = MainWindow::with_screen(true, "todo", window, cx);
+            // One open task and two done: marking the second as not done moves the first to its place.
+            v.today.tasks.retain(|t| t.list == 1);
+            v.today.tasks[1].done_at = Some(1);
+            v.today.completed.insert(1);
+            v
+        });
+        cx.run_until_parked();
+        let at = cx.debug_bounds("complete-task-3").unwrap().center();
+        for click_count in [1, 2] {
+            cx.simulate_event(MouseDownEvent { position: at, button: MouseButton::Left, click_count, ..Default::default() });
+            cx.simulate_event(MouseUpEvent { position: at, button: MouseButton::Left, click_count, ..Default::default() });
+            cx.run_until_parked();
+        }
+        assert_eq!(cx.debug_bounds("complete-task-2").unwrap().center(), at, "the other done task is now under the pointer");
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.today.tasks.iter().filter(|t| t.done_at.is_some()).map(|t| t.id).collect::<Vec<_>>(), [2]);
+            assert!(v.today.editor.is_none(), "the second click must not rename the other task");
+        });
     }
 
     #[gpui::test]
