@@ -4464,9 +4464,22 @@ mod tests {
             fixture.execute_batch("ROLLBACK;").unwrap();
             assert!(elapsed < Duration::from_millis(750), "{key} blocked for {elapsed:?}");
         }
+        // A failed delete keeps the Undo of the one before it.
+        store.add_task(list, "Second", "", None).unwrap();
+        view.update_in(cx, |v, window, cx| v.on_events(vec![Event::Changed], window, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(store.tasks(list, false).unwrap().len(), 1);
+        fixture.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        cx.simulate_keystrokes("backspace");
+        fixture.execute_batch("ROLLBACK;").unwrap();
+        assert!(toast(&view, cx).contains("could not read or save its data on this device"));
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(store.tasks(list, false).unwrap().iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Keep locked text and retry", "Second"]);
+
         cx.simulate_keystrokes("space");
-        assert!(store.tasks(list, false).unwrap().is_empty());
-        assert!(store.tasks(list, true).unwrap()[0].done_at.is_some());
+        assert_eq!(store.tasks(list, false).unwrap().len(), 1);
+        assert!(store.tasks(list, true).unwrap()[1].done_at.is_some());
     }
 
     #[gpui::test]

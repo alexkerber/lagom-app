@@ -160,12 +160,18 @@ async fn an_undone_delete_sends_nothing_until_the_delete_was_sent_and_then_recre
     assert!(handle.await.unwrap().iter().all(|r| r.starts_with("GET ")));
     assert_eq!(store.tasks(list, true).unwrap()[0].title, "Renamed elsewhere");
 
-    // In flight: the confirmation of the old revision leaves the task to be pushed.
-    let revision = |store: &Store| store.db.query_row("SELECT revision FROM tasks WHERE id=?1", [task.id], |r| r.get::<_, i64>(0)).unwrap();
+    // In flight: undone after the sync read the deletion. The task stays, and the next sync pushes it.
     store.delete_task(task.id).unwrap();
-    let sent = revision(&store);
-    store.restore_task(task.id, false).unwrap();
-    assert_ne!(revision(&store), sent);
+    let editor = Store::open(store.path()).unwrap();
+    let (url, handle) = server(vec![("200 OK", LIST), ("204 No Content", ""), ("200 OK", r#"{"items":[{"id":"task","deleted":true}]}"#)]).await;
+    let mut requests = 0;
+    sync_tasks_with(&mut store, &account.id, &url, |_| {
+        requests += 1;
+        if requests == 3 { editor.restore_task(task.id, false).unwrap(); }
+        token(None)
+    }).await.unwrap();
+    assert!(handle.await.unwrap()[1].starts_with("DELETE "));
+    assert_eq!(store.tasks(list, true).unwrap().iter().map(|t| (t.id, t.dirty)).collect::<Vec<_>>(), [(task.id, true)]);
 
     // Sent: the old task is gone or answers with its tombstone, and a new one takes its place.
     for gone in [("404 Not Found", ""), ("200 OK", r#"{"id":"task","deleted":true}"#)] {

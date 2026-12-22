@@ -209,7 +209,10 @@ impl MainWindow {
                 true
             }
             Err(e) => {
+                // What the toast offered to undo stays on offer beside the error.
+                let undo = self.shown_undo();
                 self.notify(format!("Could not save task: {e}"), cx);
+                if !undo.is_empty() { self.keep_undo(undo); }
                 false
             }
         }
@@ -416,32 +419,31 @@ impl MainWindow {
 
     /// Changes made while the toast is up stack: a held Backspace deletes several tasks, and each Undo takes one back.
     fn offer_undo(&mut self, text: impl Into<SharedString>, change: TaskChange, cx: &mut Context<Self>) {
-        let mut undo = if self.toast.is_some() { std::mem::take(&mut self.task_undo) } else { Vec::new() };
+        let mut undo = self.shown_undo();
         undo.push(change);
-        self.show_undo(text, undo, cx);
+        self.notify(text, cx);
+        self.keep_undo(undo);
     }
 
-    fn show_undo(&mut self, text: impl Into<SharedString>, undo: Vec<TaskChange>, cx: &mut Context<Self>) {
-        self.notify(text, cx);
+    /// Takes what the toast on screen can undo; an expired toast offers nothing.
+    fn shown_undo(&mut self) -> Vec<TaskChange> {
+        if self.toast.is_some() { std::mem::take(&mut self.task_undo) } else { Vec::new() }
+    }
+
+    fn keep_undo(&mut self, undo: Vec<TaskChange>) {
         self.task_undo = undo;
         if let Some(toast) = &mut self.toast { toast.1 = true; }
     }
 
     pub(super) fn undo_task(&mut self, cx: &mut Context<Self>) {
-        let mut undo = std::mem::take(&mut self.task_undo);
-        let Some(change) = undo.pop() else { return };
-        if !self.save_task(change.clone(), cx) {
-            // Undo stays on offer beside the error.
-            undo.push(change);
-            let error = self.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
-            return self.show_undo(error, undo, cx);
-        }
+        let Some(change) = self.task_undo.last().cloned() else { return };
+        if !self.save_task(change.clone(), cx) { return; }
         if let TaskChange::Restore(task) = &change { self.select_created(task.id); }
-        match undo.last() {
-            Some(TaskChange::Restore(_)) => self.show_undo("Task deleted", undo, cx),
-            Some(_) => self.show_undo("Task created", undo, cx),
-            None => self.toast = None,
-        }
+        let mut undo = self.shown_undo();
+        undo.pop();
+        let Some(next) = undo.last() else { self.toast = None; return };
+        self.notify(if matches!(next, TaskChange::Restore(_)) { "Task deleted" } else { "Task created" }, cx);
+        self.keep_undo(undo);
     }
 
     fn toggle_task(&mut self, id: i64, cx: &mut Context<Self>) {
