@@ -688,6 +688,10 @@ impl MainWindow {
             "later" => this.open_palette("later", window, cx),
             // The demo Trash is empty: an empty mailbox's own line.
             "trash" => this.open_kind(Kind::Trash, cx),
+            "trash-confirm" => {
+                this.open_kind(Kind::Trash, cx);
+                this.confirm_empty_trash = true;
+            }
             "folders" => {
                 let first = folders::tree(&this.inbox.folders, false).first().map(|r| r.0);
                 this.open_box(first, cx);
