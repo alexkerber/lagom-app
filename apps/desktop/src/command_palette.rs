@@ -45,6 +45,13 @@ pub enum Run {
     Open(i64),
 }
 
+impl Run {
+    /// Acts on the selected mail.
+    pub fn on_selection(self) -> bool {
+        matches!(self, Self::Done | Self::Later(_) | Self::Delete | Self::Reply | Self::ReplyAll | Self::Forward | Self::ToggleRead)
+    }
+}
+
 /// What Enter on an item does.
 #[derive(Clone, Debug, PartialEq)]
 enum Action {
@@ -270,7 +277,7 @@ impl CommandPalette {
             commands(query).into_iter().filter(|item| item.action == Action::Run(Run::InsertFile)).collect()
         } else {
             matches(query, &self.folders, &self.hits).into_iter().filter(|item| {
-                self.mail || !matches!(item.action, Action::Run(Run::Done | Run::Later(_) | Run::Delete | Run::Reply | Run::ReplyAll | Run::Forward | Run::ToggleRead) | Action::Move(_) | Action::Fill(_))
+                self.mail || match item.action { Action::Run(run) => !run.on_selection(), Action::Move(_) | Action::Fill(_) => false }
             }).collect()
         }
     }

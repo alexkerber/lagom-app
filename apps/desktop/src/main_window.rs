@@ -831,7 +831,19 @@ impl MainWindow {
     }
 
     fn open_palette(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::command_palette::move_query(query).is_some() && !self.prepare_move(query, window, cx) { return; }
+        self.open_palette_on(self.picked(), query, window, cx);
+    }
+
+    /// `picked`: the messages the person chose. A read can land under the palette and select
+    /// others, which it must not act on.
+    fn open_palette_on(&mut self, picked: Vec<(usize, Option<i64>)>, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut other = None;
+        if crate::command_palette::move_query(query).is_some() {
+            other = match self.move_account().and_then(|account| account.map(|a| self.other_targets(&a)).transpose()) {
+                Ok(targets) => targets,
+                Err(e) => return self.notify(e, cx),
+            };
+        }
         self.mailbox_popover = false;
         // A task menu paints above the palette; it would stay clickable under it.
         self.today.menu = None;
@@ -842,48 +854,66 @@ impl MainWindow {
         self.folder_name = None;
         // The open folder stays listed, so its name never offers "New folder". Moving there is a no-op.
         let on_mail = matches!(self.page, Page::Mail);
-        let targets = folders::tree(&self.inbox.folders, true)
-            .into_iter()
-            .filter(|(f, _)| on_mail && self.inbox.folders[*f].kind == Kind::Custom)
-            .map(|(f, _)| (f, folders::path(&self.inbox.folders, f)))
-            .collect();
+        let targets = match other {
+            _ if !on_mail => Vec::new(),
+            Some(targets) => targets,
+            None => folders::tree(&self.inbox.folders, true).into_iter().map(|(f, _)| (f, folders::path(&self.inbox.folders, f))).collect(),
+        };
         let subject = self.inbox.single().filter(|_| on_mail).map(|id| self.inbox.mail[id].subject.clone());
         let search = self.live.as_ref().filter(|_| on_mail).and_then(|l| l.search());
         let composing = self.compose.as_ref().is_some_and(|c| c.read(cx).is_modal());
         let palette = cx.new(|cx| CommandPalette::new(query, composing, on_mail, targets, subject, search, window, cx));
         cx.subscribe_in(&palette, window, |this, _, _: &gpui::DismissEvent, window, cx| this.close_palette(window, cx)).detach();
-        cx.subscribe_in(&palette, window, |this, _, query: &crate::command_palette::PrepareMove, window, cx| {
+        let (for_reopen, for_move, for_run) = (picked.clone(), picked.clone(), picked);
+        cx.subscribe_in(&palette, window, move |this, _, query: &crate::command_palette::PrepareMove, window, cx| {
             this.close_palette(window, cx);
-            this.open_palette(&query.0, window, cx);
+            this.open_palette_on(for_reopen.clone(), &query.0, window, cx);
         }).detach();
-        cx.subscribe_in(&palette, window, |this, _, target: &MoveTo, window, cx| {
+        cx.subscribe_in(&palette, window, move |this, _, target: &MoveTo, _, cx| {
+            if !this.still_picked(&for_move, cx) { return; }
             let f = match target {
                 MoveTo::Folder(f) => *f,
                 MoveTo::New(name) => {
-                    if !this.prepare_move(&format!("move {name}"), window, cx) { return; }
                     let name = name.trim();
-                    if let Err(e) = this.validate_folder_name(name) {
-                        this.notify(e, cx);
-                        return;
+                    let other = match this.move_account().and_then(|other| this.validate_folder_name(name, other.as_deref()).map(|_| other)) {
+                        Ok(other) => other,
+                        Err(e) => return this.notify(e, cx),
+                    };
+                    let f = this.inbox.create_folder(name);
+                    if other.is_some() {
+                        // Another account's folder never shows in this sidebar.
+                        this.inbox.folders[f].gone = true;
+                    } else {
+                        this.all_folders = true;
+                        this.folder_scroll.scroll_to_bottom();
+                        this.sidebar_scroll.scroll_to_item(1);
                     }
-                    this.all_folders = true;
-                    this.folder_scroll.scroll_to_bottom();
-                    this.sidebar_scroll.scroll_to_item(1);
-                    this.inbox.create_folder(name)
+                    f
                 }
             };
             this.act(Move::Folder(f), cx);
         })
         .detach();
-        cx.subscribe_in(&palette, window, |_, _, run: &Run, window, cx| {
+        cx.subscribe_in(&palette, window, move |this, _, run: &Run, window, cx| {
             // The palette closes after this; its dismiss would take focus back from a new sheet.
             let run = *run;
+            if run.on_selection() && !this.still_picked(&for_run, cx) { return; }
             cx.defer_in(window, move |this, window, cx| this.run(run, window, cx));
         })
         .detach();
         window.focus(&gpui::Focusable::focus_handle(&palette, cx));
         self.palette = Some(palette);
         cx.notify();
+    }
+
+    fn picked(&self) -> Vec<(usize, Option<i64>)> {
+        self.inbox.selected_members().into_iter().map(|id| (id, self.inbox.mail[id].store)).collect()
+    }
+
+    fn still_picked(&mut self, picked: &[(usize, Option<i64>)], cx: &mut Context<Self>) -> bool {
+        let same = self.picked() == picked;
+        if !same { self.notify("The selection changed. Nothing was done; try again", cx); }
+        same
     }
 
     /// The keys go back to the sheet under the palette, or to the inbox.

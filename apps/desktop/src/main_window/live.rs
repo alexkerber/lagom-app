@@ -322,47 +322,40 @@ impl Live {
 }
 
 impl MainWindow {
-    /// Whether the move palette can open now. A selection in another account first opens that
-    /// account's list; the palette (`query`) opens once its read lands.
-    pub(super) fn prepare_move(&mut self, query: &str, window: &Window, cx: &mut Context<Self>) -> bool {
+    /// The selection's account when it is not the open one. A move to a folder then uses that
+    /// account's folders; the list on screen and its undo history stay.
+    pub(super) fn move_account(&self) -> Result<Option<String>, String> {
         let members = self.inbox.selected_members();
-        let accounts: HashSet<_> = members.iter().map(|&id| self.inbox.mail[id].account.clone()).collect();
+        let mut accounts = members.iter().map(|&id| &self.inbox.mail[id].account);
+        let Some(account) = accounts.next() else { return Ok(None) };
         // shortcut: custom-folder moves use one account at a time, add per-account destinations for mixed selections.
-        if accounts.len() > 1 {
-            self.notify("Select messages from one account to move to a folder", cx);
-            return false;
-        }
-        let Some(live) = &self.live else { return true };
-        let Some(account) = accounts.iter().next() else { return true };
-        if live.account().is_some_and(|a| a.id == *account) { return true; }
-        let selected: HashSet<_> = members.iter().filter_map(|&id| self.inbox.mail[id].store).collect();
-        let Some(&first) = selected.iter().next() else { return false };
-        if !live.ops.is_empty() { self.notify("Wait for the pending operation before choosing a folder", cx); return false; }
-        let summaries = match selected.iter().map(|&id| live.store.message_summary(id)).collect::<lagom_core::Result<Vec<_>>>() {
-            Ok(summaries) => summaries,
-            Err(e) => { self.notify(format!("Could not read selection: {e}"), cx); return false; }
-        };
-        let query = query.to_owned();
-        self.open_found(first, Then::new(window, move |this, window, cx| {
-            let Some(live) = &this.live else { return };
-            // Selected rows can straddle a page after switching accounts.
-            for summary in summaries {
-                let id = this.inbox.intern(&summary, &live.seen, chrono::Local::now());
-                if !this.inbox.raw_list().contains(&id) { this.inbox.list_mut().push(id); }
-            }
-            this.inbox.regroup();
-            this.inbox.chosen = Some(this.inbox.list().iter().copied().filter(|&id|
-                this.inbox.members(id).iter().any(|&member| this.inbox.mail[member].store.is_some_and(|id| selected.contains(&id)))).collect());
-            this.open_palette(&query, window, cx);
-        }), cx);
-        false
+        if accounts.any(|a| a != account) { return Err("Select messages from one account to move to a folder".into()); }
+        Ok(self.live.as_ref().and_then(Live::account).filter(|open| open.id != *account).map(|_| account.clone()))
     }
 
-    pub(super) fn validate_folder_name(&self, name: &str) -> Result<(), String> {
-        let local = self.inbox.folders.iter().filter(|f| !f.gone).map(|f| f.full.as_str());
+    /// Another account's folders as move targets. They join `inbox.folders` marked gone, so moves
+    /// and undo can index them and the sidebar never lists them.
+    pub(super) fn other_targets(&mut self, account: &str) -> Result<Vec<(usize, String)>, String> {
+        let Some(live) = &self.live else { return Ok(Vec::new()) };
+        let mut other = Vec::new();
+        folders::merge(&mut other, &live.store.folder_metadata(account).map_err(|e| format!("Could not read folders: {e}"))?);
+        let known = &mut self.inbox.folders;
+        Ok(folders::tree(&other, true).into_iter().map(|(f, _)| {
+            let folder = &other[f];
+            let at = known.iter().position(|k| k.store == folder.store).unwrap_or_else(|| {
+                known.push(Folder { full: folder.full.clone(), store: folder.store, gone: true, ..Folder::new(&folder.name, None, &[]) });
+                known.len() - 1
+            });
+            (at, folders::path(&other, f))
+        }).collect())
+    }
+
+    /// `other`: the account the folder goes to, when it is not the open one.
+    pub(super) fn validate_folder_name(&self, name: &str, other: Option<&str>) -> Result<(), String> {
+        let local = self.inbox.folders.iter().filter(|f| other.is_none() && !f.gone).map(|f| f.full.as_str());
         if let Some(live) = &self.live {
-            let account = live.account().ok_or("Add an account before creating folders")?;
-            let server = live.store.folders(&account.id, now()).map_err(|e| e.to_string())?;
+            let open = live.account().ok_or("Add an account before creating folders")?;
+            let server = live.store.folders(other.unwrap_or(&open.id), now()).map_err(|e| e.to_string())?;
             if server.is_empty() {
                 return Err("Sync folders before creating a folder".into());
             }
@@ -373,7 +366,7 @@ impl MainWindow {
     }
 
     pub(super) fn create_folder(&mut self, name: &str, cx: &mut Context<Self>) -> Result<(), String> {
-        self.validate_folder_name(name)?;
+        self.validate_folder_name(name, None)?;
         self.toast = None;
         self.inbox.create_folder(name);
         self.all_folders = true;
@@ -1439,6 +1432,12 @@ impl MainWindow {
         if live.store.message_summary(store).is_err() {
             self.notify("That message is no longer available locally", cx);
             return;
+        }
+        let row = self.inbox.list().iter().position(|&rep| self.inbox.members(rep).iter().any(|&id| self.inbox.mail[id].store == Some(store)));
+        // On screen already: no jump, so the list, its filter and Undo stay.
+        if let Some(ix) = row.filter(|_| matches!(self.page, Page::Mail)) {
+            self.select(|inbox| inbox.select(ix), cx);
+            return self.open_palette("move ", window, cx);
         }
         self.open_found(store, Then::new(window, move |this, window, cx| {
             if this.inbox.single().is_some_and(|id| this.inbox.members(id).iter().any(|&id| this.inbox.mail[id].store == Some(store))) {
@@ -5875,7 +5874,7 @@ mod tests {
             assert_ne!(replacement, id);
             v.on_events(vec![Event::Op { op, error: None }], window, cx);
             v.undo(cx);
-            assert!(v.prepare_move("move ", window, cx));
+            assert_eq!(v.move_account(), Ok(None));
             let folder = v.inbox.folders.iter().position(|f| f.store == Some(next)).unwrap();
             v.act(Move::Folder(folder), cx);
             assert!(matches!(rx.try_recv().unwrap(), Cmd::Op { id, act: Act::Move(folder), .. } if id == original.id && folder == original.folder));
@@ -6940,18 +6939,19 @@ mod tests {
     fn review_generic_palette_prepares_move_on_entry(cx: &mut TestAppContext) {
         for typed in [false, true] {
             let (view, cx, mut rx) = window(cx);
-            let target = view.update_in(cx, |v, window, cx| {
+            let (target, open) = view.update_in(cx, |v, window, cx| {
                 let (_, target) = review_accounts(v, cx);
                 let row = v.inbox.list().iter().position(|&id| v.inbox.mail[id].store == Some(target)).unwrap();
                 v.inbox.select(row);
                 v.open_palette("", window, cx);
-                target
+                (target, v.live.as_ref().unwrap().account().unwrap().id.clone())
             });
             if typed { cx.simulate_input("MOVE Work files"); }
             else { cx.simulate_keystrokes("down down down down down enter"); }
             cx.run_until_parked();
             view.read_with(cx, |v, _| {
-                assert_eq!(v.live.as_ref().unwrap().account().unwrap().id, "work-review");
+                assert_ne!(open, "work-review");
+                assert_eq!(v.live.as_ref().unwrap().account().unwrap().id, open);
                 assert_eq!(v.inbox.mail[v.inbox.single().unwrap()].store, Some(target));
             });
             cx.simulate_keystrokes("enter");
@@ -7046,44 +7046,121 @@ mod tests {
     }
 
     #[gpui::test]
-    fn unified_move_palette_uses_selected_account_and_rejects_mixed_selection(cx: &mut TestAppContext) {
+    fn unified_move_uses_the_rows_account_and_keeps_the_list_and_undo(cx: &mut TestAppContext) {
+        use crate::command_palette::MoveTo;
         use lagom_core::store::{FolderRole, Message, MessageSummary};
-        let (view, cx, _rx) = window(cx);
-        let (other, message) = view.update_in(cx, |v, window, cx| {
-            incoming(v, 1);
+        let (view, cx, mut rx) = window(cx);
+        let (open, inbox, work, first, message) = view.update_in(cx, |v, window, cx| {
+            let first = incoming(v, 1).id;
             let live = v.live.as_ref().unwrap();
+            let open = live.accounts[0].id.clone();
             let mut other = live.accounts[0].clone();
             other.id = "other-fixture".into();
             other.email = "other@example.com".into();
             live.store.save_account(&other).unwrap();
-            let folder = live.store.save_folder(&other.id, "INBOX", None, FolderRole::Inbox).unwrap();
-            live.store.save_folder(&other.id, "Work files", None, FolderRole::Other).unwrap();
+            let inbox = live.store.save_folder(&other.id, "INBOX", None, FolderRole::Inbox).unwrap();
+            live.store.save_folder(&other.id, "Work", Some("/"), FolderRole::Other).unwrap();
+            let work = live.store.save_folder(&other.id, "Work/Files", Some("/"), FolderRole::Other).unwrap();
             let message = live.store.save_message(&Message { summary: MessageSummary {
-                account: other.id.clone(), folder, uid: 1, date: 10, ..Default::default()
+                account: other.id.clone(), folder: inbox, uid: 1, date: 10, ..Default::default()
             }, body_text: "Fixture".into(), body_html: None }).unwrap();
             v.inbox = Inbox::live();
             v.reload(cx);
             v.inbox.select_all();
-            assert!(!v.prepare_move("move ", window, cx));
-            assert!(v.palette.is_none());
+            v.open_palette("move ", window, cx);
+            assert!(v.palette.is_none(), "a selection across accounts has no one folder list");
+            assert!(v.toast.as_ref().is_some_and(|t| t.0.contains("one account")));
             // A drop onto a folder keeps the same rule.
             v.folder_drag = v.inbox.list().first().copied();
             v.drop_on_folder(0, &v.inbox.selected_rows(), cx);
             assert!(v.toast.as_ref().is_some_and(|t| t.0.contains("one account")));
             assert!(v.inbox.batches.is_empty());
-            let row = v.inbox.list().iter().position(|&id| v.inbox.mail[id].store == Some(message)).unwrap();
-            v.inbox.select(row);
-            // The other account's list opens first; the palette opens once its read lands.
-            assert!(!v.prepare_move("move ", window, cx));
-            (other.id, message)
+            (open, inbox, work, first, message)
+        });
+        let row = |v: &MainWindow, store| v.inbox.list().iter().position(|&id| v.inbox.mail[id].store == Some(store));
+        view.update_in(cx, |v, window, cx| {
+            // An earlier action, which Undo must still reach.
+            v.inbox.select(row(v, first).unwrap());
+            v.act(Move::Read(true), cx);
+            let Cmd::Op { op, act: Act::Read(true), .. } = rx.try_recv().unwrap() else { panic!("expected read") };
+            v.on_events(vec![Event::Op { op, error: None }], window, cx);
+            let batches = v.inbox.batches.len();
+            assert_eq!(batches, 1);
+            v.inbox.select(row(v, message).unwrap());
+            for from_menu in [false, true] {
+                if from_menu { v.message_action(v.inbox.by_store[&message], polish::MessageAction::Move, window, cx); }
+                else { v.open_palette("move ", window, cx); }
+                assert!(v.palette.is_some());
+                v.close_palette(window, cx);
+                assert_eq!(v.live.as_ref().unwrap().account().unwrap().id, open, "cancel leaves the account");
+                assert_eq!((v.inbox.account_filter.clone(), v.inbox.batches.len()), (None, batches));
+                assert!(row(v, first).is_some() && row(v, message).is_some());
+            }
+            assert!(!v.inbox.folders.iter().any(|f| f.listed() && f.full.starts_with("Work")), "the sidebar keeps the open account's folders");
+            let known = v.inbox.folders.len();
+            let targets = v.other_targets("other-fixture").unwrap();
+            assert_eq!(targets.iter().map(|t| t.1.as_str()).collect::<Vec<_>>(), ["Work", "Work / Files"]);
+            assert_eq!(v.inbox.folders.len(), known, "opening the palette again adds nothing");
+            while rx.try_recv().is_ok() {}
+
+            v.open_palette("move ", window, cx);
+            let palette = v.palette.clone().unwrap();
+            palette.update(cx, |_, cx| cx.emit(MoveTo::Folder(targets[1].0)));
         });
         view.update_in(cx, |v, window, cx| {
-            assert!(v.palette.is_some());
-            assert_eq!(v.live.as_ref().unwrap().account().unwrap().id, other);
-            assert_eq!(v.inbox.mail[v.inbox.single().unwrap()].store, Some(message));
-            assert!(v.inbox.folders.iter().any(|f| f.full == "Work files" && !f.gone));
-            assert!(v.prepare_move("move ", window, cx));
+            assert!(row(v, message).is_none() && row(v, first).is_some());
+            assert!(matches!(rx.try_recv().unwrap(), Cmd::Op { id, act: Act::Move(folder), .. } if id == message && folder == work));
+            v.undo(cx);
+            assert!(row(v, message).is_some());
+            assert!(matches!(rx.try_recv().unwrap(), Cmd::Op { id, act: Act::Move(folder), .. } if id == message && folder == inbox));
+
+            v.close_palette(window, cx);
+            v.inbox.select(row(v, message).unwrap());
+            v.open_palette("move ", window, cx);
+            let palette = v.palette.clone().unwrap();
+            palette.update(cx, |_, cx| cx.emit(MoveTo::New("Plans".into())));
         });
+        view.update(cx, |v, _| {
+            assert!(matches!(rx.try_recv().unwrap(), Cmd::Op { id, act: Act::NewFolder(name), .. } if id == message && name == "Plans"));
+            assert!(!v.inbox.folders.iter().any(|f| f.listed() && f.full == "Plans"));
+            assert_eq!(v.live.as_ref().unwrap().account().unwrap().id, open);
+        });
+    }
+
+    #[gpui::test]
+    fn the_palette_never_acts_on_a_message_selected_under_it(cx: &mut TestAppContext) {
+        use crate::command_palette::MoveTo;
+        for act in 0..5 {
+            let (view, cx, mut rx) = window(cx);
+            view.update_in(cx, |v, window, cx| {
+                let (_, target) = review_accounts(v, cx);
+                let row = v.inbox.list().iter().position(|&id| v.inbox.mail[id].store == Some(target)).unwrap();
+                v.inbox.select(row);
+                v.open_palette(if act < 2 { "move " } else { "" }, window, cx);
+                let folder = v.other_targets("work-review").unwrap()[0].0;
+                // Another device deletes the message; the next read selects a neighbour.
+                v.live.as_ref().unwrap().store.delete_message(target).unwrap();
+                v.reload(cx);
+                assert!(v.inbox.single().is_some_and(|id| v.inbox.mail[id].store != Some(target)));
+                while rx.try_recv().is_ok() {}
+                let palette = v.palette.clone().unwrap();
+                palette.update(cx, |_, cx| match act {
+                    0 => cx.emit(MoveTo::Folder(folder)),
+                    1 => cx.emit(MoveTo::New("Plans".into())),
+                    2 => cx.emit(Run::Delete),
+                    3 => cx.emit(Run::Done),
+                    _ => {}
+                });
+            });
+            // Typing "move" opens the palette again, which must not adopt the new selection.
+            if act == 4 { cx.simulate_input("move Plans"); cx.simulate_keystrokes("enter"); }
+            view.update(cx, |v, _| {
+                assert!(rx.try_recv().is_err(), "nothing reaches the worker");
+                assert!(v.inbox.batches.is_empty());
+                assert!(!v.inbox.folders.iter().any(|f| f.full == "Plans"));
+                assert!(v.toast.as_ref().is_some_and(|t| t.0.contains("selection changed")));
+            });
+        }
     }
 
     #[gpui::test]
