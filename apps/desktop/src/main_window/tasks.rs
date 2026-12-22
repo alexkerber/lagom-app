@@ -8,6 +8,7 @@ pub(super) static DATE_LOCALE: std::sync::LazyLock<chrono::Locale> = std::sync::
     sys_locale::get_locale().and_then(|locale| locale.replace('-', "_").parse().ok()).unwrap_or(chrono::Locale::en_US)
 });
 
+#[derive(Clone)]
 pub(crate) enum TaskChange {
     Add { list: i64, title: String },
     FromMail(lagom_core::store::MessageSummary),
@@ -30,7 +31,7 @@ impl TaskChange {
             Self::Rename(id, title) => store.rename_task(id, &title)?,
             Self::Done(id, done) => store.set_done(id, done)?,
             Self::Delete(id) => store.delete_task(id)?,
-            Self::Restore(task) => store.restore_task(task.id)?,
+            Self::Restore(task) => store.restore_task(task.id, task.dirty)?,
             Self::Move { id, list, position } => store.move_task(id, list, position)?,
             Self::AddList(name) => { store.add_task_list(&name)?; }
             Self::RenameList(id, name) => store.rename_task_list(id, &name)?,
@@ -201,10 +202,8 @@ impl MainWindow {
                 if sync { let _ = live.bridge.send(crate::sync::Cmd::TasksEdited); }
                 self.reload_tasks(cx);
                 if let Some(id) = created {
-                    self.notify("Task created", cx);
-                    self.task_undo = Some(TaskChange::Delete(id));
+                    self.offer_undo("Task created", TaskChange::Delete(id), cx);
                     self.select_created(id);
-                    if let Some(toast) = &mut self.toast { toast.1 = true; }
                 }
                 cx.notify();
                 true
@@ -387,9 +386,7 @@ impl MainWindow {
         }
         if let Some(id) = created {
             self.select_created(id);
-            self.notify("Task created", cx);
-            self.task_undo = Some(TaskChange::Delete(id));
-            if let Some(toast) = &mut self.toast { toast.1 = true; }
+            self.offer_undo("Task created", TaskChange::Delete(id), cx);
         }
         cx.notify();
         true
@@ -414,17 +411,37 @@ impl MainWindow {
         if !self.save_task(TaskChange::Delete(id), cx) { return; }
         let visible = self.visible_tasks();
         self.today.selected = visible.get(index.min(visible.len().saturating_sub(1))).map(|t| t.id);
-        self.notify("Task deleted", cx);
-        self.task_undo = Some(TaskChange::Restore(Box::new(task)));
-        if let Some(toast) = &mut self.toast { toast.1 = true; }
-        cx.notify();
+        self.offer_undo("Task deleted", TaskChange::Restore(Box::new(task)), cx);
     }
 
-    pub(super) fn undo_task(&mut self, change: TaskChange, cx: &mut Context<Self>) {
-        let restored = if let TaskChange::Restore(task) = &change { Some(task.id) } else { None };
-        if !self.save_task(change, cx) { return; }
-        self.toast = None;
-        if let Some(id) = restored { self.select_created(id); }
+    /// Changes made while the toast is up stack: a held Backspace deletes several tasks, and each Undo takes one back.
+    fn offer_undo(&mut self, text: impl Into<SharedString>, change: TaskChange, cx: &mut Context<Self>) {
+        let mut undo = if self.toast.is_some() { std::mem::take(&mut self.task_undo) } else { Vec::new() };
+        undo.push(change);
+        self.show_undo(text, undo, cx);
+    }
+
+    fn show_undo(&mut self, text: impl Into<SharedString>, undo: Vec<TaskChange>, cx: &mut Context<Self>) {
+        self.notify(text, cx);
+        self.task_undo = undo;
+        if let Some(toast) = &mut self.toast { toast.1 = true; }
+    }
+
+    pub(super) fn undo_task(&mut self, cx: &mut Context<Self>) {
+        let mut undo = std::mem::take(&mut self.task_undo);
+        let Some(change) = undo.pop() else { return };
+        if !self.save_task(change.clone(), cx) {
+            // Undo stays on offer beside the error.
+            undo.push(change);
+            let error = self.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+            return self.show_undo(error, undo, cx);
+        }
+        if let TaskChange::Restore(task) = &change { self.select_created(task.id); }
+        match undo.last() {
+            Some(TaskChange::Restore(_)) => self.show_undo("Task deleted", undo, cx),
+            Some(_) => self.show_undo("Task created", undo, cx),
+            None => self.toast = None,
+        }
     }
 
     fn toggle_task(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -1057,6 +1074,21 @@ mod tests {
         cx.simulate_keystrokes("secondary-z");
         assert_eq!(ids(&view, cx), all);
         assert_eq!(view.read_with(cx, |v, _| (v.today.selected, v.toast.is_none())), (Some(1), true));
+        // A held key deletes one task after the other; each Undo takes one back.
+        cx.simulate_keystrokes("backspace backspace backspace");
+        assert_eq!(ids(&view, cx).len(), all.len() - 3);
+        cx.simulate_keystrokes("secondary-z secondary-z");
+        assert_eq!(ids(&view, cx).len(), all.len() - 1);
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(ids(&view, cx), all);
+        assert!(view.read_with(cx, |v, _| v.toast.is_none()));
+        // What an expired toast offered is not offered again.
+        cx.simulate_keystrokes("backspace");
+        cx.executor().advance_clock(crate::compose::UNDO_WINDOW * 2);
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.toast.is_none()));
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(view.read_with(cx, |v, _| v.task_undo.len()), 1);
     }
 
     #[gpui::test]

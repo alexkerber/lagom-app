@@ -196,19 +196,11 @@ impl Store {
             [id],
         )?)
     }
-    /// Undo for `delete_task`. The deletion may already be at the provider, so the task goes up as a new
-    /// one and a tombstone keeps the old copy's ID for deletion.
-    pub fn restore_task(&self, id: i64) -> Result<()> {
-        let tx = self.db.unchecked_transaction()?;
-        let remote: Option<(i64, String, Option<String>)> = tx.query_row("SELECT list,remote_id,remote_list_id FROM tasks WHERE id=?1 AND deleted=1 AND remote_id IS NOT NULL",
-            [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
-        changed(tx.execute("UPDATE tasks SET deleted=0,remote_id=NULL,remote_list_id=NULL,etag=NULL,remote_updated=NULL,updated=unixepoch(),dirty=1
-            WHERE id=?1 AND deleted=1 AND list IN (SELECT id FROM task_lists WHERE deleted=0)", [id])?)?;
-        if let Some((list, remote, remote_list)) = remote {
-            tx.execute("INSERT INTO tasks(list,remote_id,remote_list_id,title,updated,created,dirty,deleted) SELECT ?2,?3,?4,title,updated,created,1,1 FROM tasks WHERE id=?1",
-                params![id, list, remote, remote_list])?;
-        }
-        Ok(tx.commit()?)
+    /// Undo for `delete_task`; `dirty` is the task's state before it. A deletion that no sync has confirmed
+    /// goes back to that state, so nothing is sent over a newer remote edit. After a confirmed one the task is
+    /// pushed again. The new revision makes a deletion in flight leave the task dirty.
+    pub fn restore_task(&self, id: i64, dirty: bool) -> Result<()> {
+        changed(self.db.execute("UPDATE tasks SET deleted=0,dirty=CASE WHEN dirty THEN ?2 ELSE 1 END,revision=revision+1,updated=unixepoch() WHERE id=?1 AND deleted=1", params![id, dirty])?)
     }
     pub fn task_from_mail(&self, preferred: i64, mail: &MessageSummary) -> Result<Task> {
         let tx = self.write_transaction()?;

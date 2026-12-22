@@ -370,7 +370,8 @@ pub struct MainWindow {
     page: Page,
     today: tasks::Today,
     week: week::Week,
-    task_undo: Option<tasks::TaskChange>,
+    /// The task changes the toast on screen can undo, the newest last.
+    task_undo: Vec<tasks::TaskChange>,
     signatures: HashMap<String, Entity<TextInput>>,
     /// Accounts whose signature is HTML source, not Markdown.
     signature_html: HashSet<String>,
@@ -554,7 +555,7 @@ impl MainWindow {
             page: Page::restore(panes.start_page),
             today: tasks::Today::default(),
             week: week::Week::default(),
-            task_undo: None,
+            task_undo: Vec::new(),
             signatures: HashMap::new(),
             signature_html: HashSet::new(),
             nicknames: HashMap::new(),
@@ -822,7 +823,7 @@ impl MainWindow {
 
     /// A toast without Undo, for 5 s.
     pub(crate) fn notify(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.task_undo = None;
+        self.task_undo.clear();
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(crate::compose::UNDO_WINDOW).await;
             this.update(cx, |this, cx| {
@@ -1370,7 +1371,7 @@ impl MainWindow {
 
     fn undo(&mut self, cx: &mut Context<Self>) {
         if self.toast.as_ref().is_some_and(|t| t.1) {
-            if let Some(change) = self.task_undo.take() { return self.undo_task(change, cx); }
+            if !self.task_undo.is_empty() { return self.undo_task(cx); }
         }
         if self.emptying_trash() { return; }
         let open = self.inbox.open;

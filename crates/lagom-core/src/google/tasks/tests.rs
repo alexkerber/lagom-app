@@ -148,26 +148,39 @@ async fn delete_tasks_in_both_directions_and_never_resurrect_a_local_tombstone()
 }
 
 #[tokio::test]
-async fn undone_delete_goes_up_as_a_new_task_whether_or_not_the_delete_was_sent() {
-    for sent in [true, false] {
+async fn an_undone_delete_sends_nothing_until_the_delete_was_sent_and_then_recreates_the_task() {
+    // Never sent: the other device's new title comes down instead of being deleted or overwritten.
+    let (_dir, mut store, account, list) = setup(true);
+    let task = linked_task(&store, list);
+    store.delete_task(task.id).unwrap();
+    store.restore_task(task.id, task.dirty).unwrap();
+    assert!(store.restore_task(task.id, task.dirty).is_err(), "only a deleted task");
+    let (url, handle) = server(vec![("200 OK", LIST), ("200 OK", r#"{"items":[{"id":"task","title":"Renamed elsewhere"}]}"#)]).await;
+    sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
+    assert!(handle.await.unwrap().iter().all(|r| r.starts_with("GET ")));
+    assert_eq!(store.tasks(list, true).unwrap()[0].title, "Renamed elsewhere");
+
+    // In flight: the confirmation of the old revision leaves the task to be pushed.
+    let revision = |store: &Store| store.db.query_row("SELECT revision FROM tasks WHERE id=?1", [task.id], |r| r.get::<_, i64>(0)).unwrap();
+    store.delete_task(task.id).unwrap();
+    let sent = revision(&store);
+    store.restore_task(task.id, false).unwrap();
+    assert_ne!(revision(&store), sent);
+
+    // Sent: the old task is gone or answers with its tombstone, and a new one takes its place.
+    for gone in [("404 Not Found", ""), ("200 OK", r#"{"id":"task","deleted":true}"#)] {
         let (_dir, mut store, account, list) = setup(true);
         let task = linked_task(&store, list);
         store.delete_task(task.id).unwrap();
-        if sent {
-            let (url, handle) = server(vec![("200 OK", LIST), ("204 No Content", ""), ("200 OK", r#"{"items":[]}"#)]).await;
-            sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
-            handle.await.unwrap();
-        }
-        store.restore_task(task.id).unwrap();
-        assert!(store.restore_task(task.id).is_err(), "only a deleted task");
-        // The pull still lists the old copy as deleted: the restored task stays.
-        let (url, handle) = server(vec![("200 OK", LIST), ("404 Not Found", ""), ("200 OK", r#"{"id":"new","title":"Local title"}"#),
+        let (url, handle) = server(vec![("200 OK", LIST), ("204 No Content", ""), ("200 OK", r#"{"items":[]}"#)]).await;
+        sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
+        handle.await.unwrap();
+        store.restore_task(task.id, task.dirty).unwrap();
+        let (url, handle) = server(vec![("200 OK", LIST), gone, ("200 OK", r#"{"id":"new","title":"Local title"}"#),
             ("200 OK", r#"{"items":[{"id":"task","deleted":true},{"id":"new","title":"Local title"}]}"#)]).await;
         sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
-        let requests: Vec<_> = handle.await.unwrap().iter().map(|r| r.split(" HTTP").next().unwrap().to_string()).collect();
-        assert!(requests.iter().any(|r| r.starts_with("POST ")) && requests.iter().any(|r| r.starts_with("DELETE ") && r.ends_with("/tasks/task")), "{requests:?}");
-        let tasks = store.tasks(list, true).unwrap();
-        assert_eq!(tasks.iter().map(|t| (t.id, t.remote_id.as_deref(), t.title.as_str())).collect::<Vec<_>>(), [(task.id, Some("new"), "Local title")]);
+        assert!(handle.await.unwrap()[2].starts_with("POST "));
+        assert_eq!(store.tasks(list, true).unwrap().iter().map(|t| (t.id, t.remote_id.as_deref())).collect::<Vec<_>>(), [(task.id, Some("new"))]);
     }
 }
 

@@ -4757,7 +4757,7 @@ mod tests {
         cx.run_until_parked();
         cx.simulate_input("First task");
         cx.simulate_keystrokes("enter");
-        let created = |v: &MainWindow| match v.task_undo { Some(TaskChange::Delete(id)) => id, _ => panic!("no created task") };
+        let created = |v: &MainWindow| match v.task_undo.last() { Some(TaskChange::Delete(id)) => *id, _ => panic!("no created task") };
         let first = view.read_with(cx, |v, _| created(v));
         cx.simulate_keystrokes("t");
         cx.simulate_input("Second task");
