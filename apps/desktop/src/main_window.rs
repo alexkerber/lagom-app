@@ -2565,7 +2565,11 @@ impl MainWindow {
                                 .on_click(cx.listener(|this, _, _, cx| { this.sync_now(); cx.notify(); }))
                         }).into_any_element()))
                     .h(px(self.list_header_height() - if two_rows { LIST_CONTROLS_ROW } else { 0. }))
-                    .when(self.confirm_empty_trash, |d| d.flex_col().items_start().py(px(8.)));
+                    .when(self.confirm_empty_trash, |mut d| {
+                        // At the start edge a column gives one-line text its shortest word's width, which cut the question off.
+                        d.style().align_items = Some(gpui::AlignItems::Stretch);
+                        d.flex_col().py(px(8.))
+                    });
                 let controls = div().flex().items_center().gap(px(8.)).child(if self.inbox.open_kind() == Some(Kind::Trash) {
                         let controls = div().flex().gap(px(8.));
                         if self.emptying_trash() {

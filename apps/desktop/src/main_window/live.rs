@@ -6097,6 +6097,8 @@ mod tests {
         let at = cx.debug_bounds("Empty Trash").unwrap().center();
         cx.simulate_click(at, Default::default());
         cx.run_until_parked();
+        let (title, header) = (cx.debug_bounds("page-title").unwrap(), cx.debug_bounds("page-header").unwrap());
+        assert_eq!(title.right(), header.right() - px(PAGE_GUTTER), "the question has the header's width, so it is not cut off");
         let at = cx.debug_bounds("Delete all").unwrap().center();
         cx.simulate_click(at, Default::default());
         assert!(matches!(rx.try_recv().unwrap(), Cmd::EmptyTrash { folder, .. } if folder == trash));
