@@ -33,9 +33,9 @@
 - [ ] Desktop search lists hits in the order they were stored, 20 at most, so a common word can leave out the newest mail. The grouped search of the mobile apps sorts by date but took about 210 ms on 100 000 hits; the budget is 50 ms.
 - [ ] Seen while recording the Google verification demo on desktop 0.1.32. Not reproduced on purpose; check each one first.
       - Fixed: search showed the same message more than once.
-      - A completed task cannot be marked not done again.
-      - After a new task is added, the selection jumps to the first task of another list.
-      - The Empty Trash confirm cuts its subtitle off after "Delete a…".
+      - Fixed: a completed task could not be marked not done again.
+      - Fixed: after a new task was added, the selection stayed on, or jumped to, a task of another list.
+      - Fixed: the Empty Trash confirm cut its subtitle off after "Delete a…".
       - Backspace does not delete the selected task. Not verified whether this is intended.
 
 - [ ] Builds without Google sign-in list Gmail first under "Other mail" on iOS, Android and desktop. The row opens the shared address form, where a Gmail address uses an app password. Branch `gmail-app-password-row`; closes with its merged PR.

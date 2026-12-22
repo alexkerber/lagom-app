@@ -4780,7 +4780,8 @@ mod tests {
         let second = view.read_with(cx, |v, _| v.task_undo.unwrap());
         let list = store.default_task_list().unwrap();
         assert_eq!(store.tasks(list, false).unwrap().len(), 2);
-        cx.simulate_keystrokes("alt-down");
+        // The new task is selected; go back to the first.
+        cx.simulate_keystrokes("up alt-down");
         assert_eq!(store.tasks(list, false).unwrap().iter().map(|t| t.id).collect::<Vec<_>>(), [second, first]);
         cx.simulate_keystrokes("enter secondary-a");
         cx.simulate_input("Renamed task");
@@ -6139,6 +6140,9 @@ mod tests {
         let at = cx.debug_bounds("Empty Trash").unwrap().center();
         cx.simulate_click(at, Default::default());
         cx.run_until_parked();
+        let question = cx.debug_bounds("list-subtitle").unwrap();
+        let row = cx.debug_bounds("Delete all").unwrap();
+        assert!(question.size.width > px(100.) && question.bottom() <= row.top(), "the whole question is above the buttons");
         let at = cx.debug_bounds("Delete all").unwrap().center();
         cx.simulate_click(at, Default::default());
         assert!(matches!(rx.try_recv().unwrap(), Cmd::EmptyTrash { folder, .. } if folder == trash));
