@@ -7118,8 +7118,18 @@ mod tests {
             v.drop_on_folder(0, &v.inbox.selected_rows(), cx);
             assert!(v.toast.as_ref().is_some_and(|t| t.0.contains("one account")));
             assert!(v.inbox.batches.is_empty());
+            // Typed in ⌘K, the palette stays open and keeps the letters.
+            v.open_palette("", window, cx);
             (open, inbox, work, first, message)
         });
+        cx.simulate_input("move e");
+        assert!(cx.debug_bounds("palette-no-move").is_some());
+        cx.simulate_keystrokes("enter");
+        view.update(cx, |v, _| {
+            assert!(v.palette.is_none() && v.inbox.batches.is_empty());
+            assert!(v.inbox.folders.iter().all(|f| f.full != "e"));
+        });
+        assert!(rx.try_recv().is_err(), "no letter acts on the mail");
         let row = |v: &MainWindow, store| v.inbox.list().iter().position(|&id| v.inbox.mail[id].store == Some(store));
         view.update_in(cx, |v, window, cx| {
             // An earlier action, which Undo must still reach.
