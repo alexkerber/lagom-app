@@ -4925,8 +4925,8 @@ mod tests {
             let others = [save("Archive", FolderRole::Archive, "", "Balance 100"), save("INBOX", FolderRole::Inbox, "", "Balance 100"),
                 save("Archive", FolderRole::Archive, "<a@test>", "Balance 200")];
             let found = live.search().unwrap()("fixture");
-            assert_eq!(found.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [inbox, others[0], others[1], others[2]]);
-            assert_eq!(found[0].1, "Ingrid · Fixture plan");
+            assert_eq!(found.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [others[2], others[1], others[0], inbox]);
+            assert_eq!(found[3].1, "Ingrid · Fixture plan");
         });
     }
 

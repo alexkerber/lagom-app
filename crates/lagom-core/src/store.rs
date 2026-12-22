@@ -1191,8 +1191,14 @@ impl Store {
         if query.len() > 4096 {
             return Err(Error::Invalid("search query too long"));
         }
-        // shortcut: index order avoids ranking every hit, add bounded relevance ranking when needed.
-        let mut stmt=self.db.prepare(&format!("SELECT {VISIBLE_SUMMARY_COLUMNS} FROM messages_fts JOIN messages m ON m.id=messages_fts.rowid WHERE messages_fts MATCH ?1 AND (?2 IS NULL OR m.account=?2) AND (m.snoozed_until IS NULL OR m.snoozed_until<=?3) ORDER BY messages_fts.rowid LIMIT ?4 OFFSET ?5"))?;
+        // Newest first. Sorting the ids alone keeps a common word fast, and the snoozed ids come from their
+        // own index: `snoozed_until` sits behind the body in the row.
+        let mut stmt = self.db.prepare(&format!("SELECT {VISIBLE_SUMMARY_COLUMNS} FROM (
+            SELECT m.id FROM messages_fts JOIN messages m ON m.id=messages_fts.rowid
+            WHERE messages_fts MATCH ?1 AND (?2 IS NULL OR m.account=?2)
+                AND m.id NOT IN (SELECT id FROM messages INDEXED BY messages_later_date WHERE snoozed_until>?3)
+            ORDER BY m.date DESC,m.id DESC LIMIT ?4 OFFSET ?5) hit
+            JOIN messages m ON m.id=hit.id ORDER BY m.date DESC,m.id DESC"))?;
         let rows = stmt.query_map(params![query, account, now, limit, offset], summary_row)?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
@@ -1771,6 +1777,13 @@ pub(crate) mod mail_tests {
         for q in ["Hello", "Alice", "from_address:alice", "sqlite"] {
             assert_eq!(s.search(&a.id, q, 100, 10, 0).unwrap().len(), 2);
         }
+        // Newest first, also when an older mail was stored last.
+        let uids = |limit, offset| s.search(&a.id, "sqlite", 100, limit, offset).unwrap().iter().map(|m| m.uid).collect::<Vec<_>>();
+        let mut old = mail(&a, f, 3);
+        old.summary.date = 0;
+        let old = s.save_message(&old).unwrap();
+        assert_eq!((uids(10, 0), uids(1, 0), uids(1, 1)), (vec![2, 1, 3], vec![2], vec![1]));
+        s.delete_message(old).unwrap();
         s.snooze(id, Some(200)).unwrap();
         assert_eq!(s.list_messages(f, 100, 10, 0).unwrap().len(), 1);
         assert_eq!(s.search(&a.id, "sqlite", 100, 10, 0).unwrap().len(), 1);
