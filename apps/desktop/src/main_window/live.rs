@@ -286,16 +286,17 @@ impl Live {
                 Some(FolderRole::Trash | FolderRole::Junk) => 2,
                 _ => 1,
             };
-            let mut found: Vec<(MessageSummary, String)> = Vec::new();
+            let mut found: Vec<MessageSummary> = Vec::new();
             // shortcut: copies past the first 100 hits are not compared; group in the store if that shows.
             for m in store.search(&account, &q, now(), 100, 0).unwrap_or_default() {
-                let label = format!("{} · {}", if m.from_name.is_empty() { &m.from_address } else { &m.from_name }, m.subject);
-                match found.iter_mut().find(|(f, l)| !m.message_id.is_empty() && f.message_id == m.message_id && *l == label) {
-                    Some(copy) => if rank(m.folder) < rank(copy.0.folder) { copy.0 = m },
-                    None => found.push((m, label)),
+                match found.iter_mut().find(|f| !m.message_id.is_empty() && f.message_id == m.message_id && store.same_stored_message(f.id, m.id).unwrap_or(false)) {
+                    Some(copy) => if rank(m.folder) < rank(copy.folder) { *copy = m },
+                    None => found.push(m),
                 }
             }
-            found.into_iter().take(20).map(|(m, label)| (m.id, label)).collect()
+            found.into_iter().take(20)
+                .map(|m| (m.id, format!("{} · {}", if m.from_name.is_empty() { &m.from_address } else { &m.from_name }, m.subject)))
+                .collect()
         }))
     }
 
@@ -4907,19 +4908,19 @@ mod tests {
             let live = v.live.as_ref().unwrap();
             let account = live.account().unwrap().id.clone();
             let mut uid = 0;
-            let mut save = |name: &str, role, message_id: &str, subject: &str| {
+            let mut save = |name: &str, role, message_id: &str, body: &str| {
                 uid += 1;
                 let folder = live.store.save_folder(&account, name, None, role).unwrap();
                 live.store.save_message(&Message { summary: MessageSummary { account: account.clone(), folder, uid,
-                    message_id: message_id.into(), from_name: "Ingrid".into(), subject: subject.into(), ..Default::default() }, ..Default::default() }).unwrap()
+                    message_id: message_id.into(), from_name: "Ingrid".into(), subject: "Fixture plan".into(), ..Default::default() }, body_text: body.into(), ..Default::default() }).unwrap()
             };
-            save("Trash", FolderRole::Trash, "<a@test>", "Fixture plan");
-            save("Sent", FolderRole::Sent, "<a@test>", "Fixture plan");
-            let inbox = save("INBOX", FolderRole::Inbox, "<a@test>", "Fixture plan");
-            save("Archive", FolderRole::Archive, "<a@test>", "Fixture plan");
-            // Not copies: no Message-ID to compare, or another subject under a reused one.
-            let others = [save("INBOX", FolderRole::Inbox, "", "Fixture plan"), save("INBOX", FolderRole::Inbox, "", "Fixture plan"),
-                save("INBOX", FolderRole::Inbox, "<a@test>", "Fixture bill")];
+            save("Trash", FolderRole::Trash, "<a@test>", "Balance 100");
+            save("Sent", FolderRole::Sent, "<a@test>", "Balance 100");
+            let inbox = save("INBOX", FolderRole::Inbox, "<a@test>", "Balance 100");
+            save("Archive", FolderRole::Archive, "<a@test>", "Balance 100");
+            // Not copies: no Message-ID to compare, or other text under a reused one.
+            let others = [save("Archive", FolderRole::Archive, "", "Balance 100"), save("INBOX", FolderRole::Inbox, "", "Balance 100"),
+                save("Archive", FolderRole::Archive, "<a@test>", "Balance 200")];
             let found = live.search().unwrap()("fixture");
             assert_eq!(found.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [inbox, others[0], others[1], others[2]]);
             assert_eq!(found[0].1, "Ingrid · Fixture plan");
