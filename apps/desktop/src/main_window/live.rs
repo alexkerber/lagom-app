@@ -289,7 +289,10 @@ impl Live {
             let mut found: Vec<MessageSummary> = Vec::new();
             // shortcut: copies past the first 100 hits are not compared; group in the store if that shows.
             for m in store.search(&account, &q, now(), 100, 0).unwrap_or_default() {
-                match found.iter_mut().find(|f| !m.message_id.is_empty() && f.message_id == m.message_id && store.same_stored_message(f.id, m.id).unwrap_or(false)) {
+                // Each comparison is a query: at most four per hit, so many mails under one reused ID stay fast.
+                let copy = found.iter_mut().filter(|f| !m.message_id.is_empty() && f.message_id == m.message_id && f.date == m.date)
+                    .take(4).find(|f| store.same_stored_message(f.id, m.id).unwrap_or(false));
+                match copy {
                     Some(copy) => if rank(m.folder) < rank(copy.folder) { *copy = m },
                     None => found.push(m),
                 }
