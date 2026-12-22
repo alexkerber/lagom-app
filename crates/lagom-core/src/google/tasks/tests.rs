@@ -152,12 +152,14 @@ async fn an_undone_delete_sends_nothing_until_the_delete_was_sent_and_then_recre
     // Never sent: the other device's new title comes down instead of being deleted or overwritten.
     let (_dir, mut store, account, list) = setup(true);
     let task = linked_task(&store, list);
+    store.db.execute("UPDATE task_lists SET pulled_through='2026-11-09T09:00:00Z'", []).unwrap();
     store.delete_task(task.id).unwrap();
     store.restore_task(task.id, task.dirty).unwrap();
     assert!(store.restore_task(task.id, task.dirty).is_err(), "only a deleted task");
     let (url, handle) = server(vec![("200 OK", LIST), ("200 OK", r#"{"items":[{"id":"task","title":"Renamed elsewhere"}]}"#)]).await;
     sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
-    assert!(handle.await.unwrap().iter().all(|r| r.starts_with("GET ")));
+    let requests = handle.await.unwrap();
+    assert!(requests.iter().all(|r| r.starts_with("GET ") && !r.contains("updatedMin")), "a pull that skipped the task is made up for");
     assert_eq!(store.tasks(list, true).unwrap()[0].title, "Renamed elsewhere");
 
     // In flight: undone after the sync read the deletion. The task stays, and the next sync pushes it.

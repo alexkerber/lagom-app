@@ -409,8 +409,10 @@ impl MainWindow {
     }
 
     fn delete_task(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some(task) = self.today.tasks.iter().find(|t| t.id == id).cloned() else { return };
-        let index = self.visible_tasks().iter().position(|t| t.id == id).unwrap_or(0);
+        // Only a task on screen: a completed row that was clicked while it left keeps the selection.
+        let visible = self.visible_tasks();
+        let Some(index) = visible.iter().position(|t| t.id == id) else { return };
+        let task = visible[index].clone();
         if !self.save_task(TaskChange::Delete(id), cx) { return; }
         let visible = self.visible_tasks();
         self.today.selected = visible.get(index.min(visible.len().saturating_sub(1))).map(|t| t.id);
@@ -1084,6 +1086,13 @@ mod tests {
         cx.simulate_keystrokes("secondary-z");
         assert_eq!(ids(&view, cx), all);
         assert!(view.read_with(cx, |v, _| v.toast.is_none()));
+        // A completed row that was clicked while it left: hidden now, so the key does nothing.
+        view.update(cx, |v, cx| { v.toggle_task(1, cx); (v.today.selected, v.today.focused) = (Some(1), true); });
+        cx.executor().advance_clock(MOTION * 2);
+        cx.run_until_parked();
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(ids(&view, cx), all);
+        view.update(cx, |v, _| v.today.selected = Some(2));
         // What an expired toast offered is not offered again.
         cx.simulate_keystrokes("backspace");
         cx.executor().advance_clock(crate::compose::UNDO_WINDOW * 2);
