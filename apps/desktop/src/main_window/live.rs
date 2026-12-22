@@ -4764,7 +4764,8 @@ mod tests {
         let second = view.read_with(cx, |v, _| v.task_undo.unwrap());
         let list = store.default_task_list().unwrap();
         assert_eq!(store.tasks(list, false).unwrap().len(), 2);
-        cx.simulate_keystrokes("alt-down");
+        // The new task is selected; go back to the first.
+        cx.simulate_keystrokes("up alt-down");
         assert_eq!(store.tasks(list, false).unwrap().iter().map(|t| t.id).collect::<Vec<_>>(), [second, first]);
         cx.simulate_keystrokes("enter secondary-a");
         cx.simulate_input("Renamed task");

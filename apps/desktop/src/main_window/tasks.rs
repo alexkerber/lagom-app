@@ -12,7 +12,7 @@ pub(crate) enum TaskChange {
     Add { list: i64, title: String },
     FromMail(lagom_core::store::MessageSummary),
     Rename(i64, String),
-    Complete(i64),
+    Done(i64, bool),
     Delete(i64),
     Move { id: i64, list: i64, position: i64 },
     AddList(String),
@@ -27,7 +27,7 @@ impl TaskChange {
             Self::Add { list, title } => return store.add_task(list, &title, "", None).map(|t| Some(t.id)),
             Self::FromMail(mail) => return store.task_from_mail(store.default_task_list()?, &mail).map(|t| Some(t.id)),
             Self::Rename(id, title) => store.rename_task(id, &title)?,
-            Self::Complete(id) => store.set_done(id, true)?,
+            Self::Done(id, done) => store.set_done(id, done)?,
             Self::Delete(id) => store.delete_task(id)?,
             Self::Move { id, list, position } => store.move_task(id, list, position)?,
             Self::AddList(name) => { store.add_task_list(&name)?; }
@@ -198,8 +198,7 @@ impl MainWindow {
                 if let Some(id) = created {
                     self.notify("Task created", cx);
                     self.task_undo = Some(id);
-                    if self.today.selected.is_none() { self.today.selected = Some(id); }
-                    self.today.focused = true;
+                    self.select_created(id);
                     if let Some(toast) = &mut self.toast { toast.1 = true; }
                 }
                 cx.notify();
@@ -317,8 +316,14 @@ impl MainWindow {
                 if let Some(id) = this.today.selected { this.edit_task(Edit::Rename(id), window, cx); }
             }))
             .on_action(cx.listener(|this, _: &Complete, _, cx| {
-                if let Some(id) = this.today.selected { this.complete_task(id, cx); }
+                if let Some(id) = this.today.selected { this.toggle_task(id, cx); }
             }))
+    }
+
+    /// Today can leave a new task out; the selection then stays.
+    fn select_created(&mut self, id: i64) {
+        if self.visible_tasks().iter().any(|t| t.id == id) { self.today.selected = Some(id); }
+        self.today.focused = true;
     }
 
     fn save_demo_task(&mut self, change: TaskChange, cx: &mut Context<Self>) -> bool {
@@ -342,7 +347,7 @@ impl MainWindow {
                 }
             }
             TaskChange::Rename(id, title) => { if let Some(task) = self.today.tasks.iter_mut().find(|t| t.id == id) { task.title = title; } else { return false; } }
-            TaskChange::Complete(id) => { if let Some(task) = self.today.tasks.iter_mut().find(|t| t.id == id) { task.done_at = Some(chrono::Local::now().timestamp()); } else { return false; } }
+            TaskChange::Done(id, done) => { if let Some(task) = self.today.tasks.iter_mut().find(|t| t.id == id) { task.done_at = done.then(|| chrono::Local::now().timestamp()); } else { return false; } }
             TaskChange::Delete(id) => self.today.tasks.retain(|t| t.id != id),
             TaskChange::Move { id, list, position } => {
                 if !self.today.lists.iter().any(|l| l.id == list) { return false; }
@@ -368,8 +373,7 @@ impl MainWindow {
             self.today.selected = self.visible_tasks().first().map(|t| t.id);
         }
         if let Some(id) = created {
-            if self.today.selected.is_none() { self.today.selected = Some(id); }
-            self.today.focused = true;
+            self.select_created(id);
             self.notify("Task created", cx);
             self.task_undo = Some(id);
             if let Some(toast) = &mut self.toast { toast.1 = true; }
@@ -391,11 +395,14 @@ impl MainWindow {
             .chain(self.today.tasks.iter().filter(move |t| t.list == list.id && t.done_at.is_some() && self.today.completed.contains(&list.id)))).collect()
     }
 
-    fn complete_task(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some(mut task) = self.today.tasks.iter().find(|t| t.id == id && t.done_at.is_none()).cloned() else { return };
+    fn toggle_task(&mut self, id: i64, cx: &mut Context<Self>) {
+        // The second click of a double click lands on the row that is leaving.
+        if self.today.leaving.iter().any(|t| t.id == id) { return; }
+        let Some(mut task) = self.today.tasks.iter().find(|t| t.id == id).cloned() else { return };
+        if task.done_at.is_some() { self.save_task(TaskChange::Done(id, false), cx); return; }
         let visible = self.visible_tasks();
         let index = visible.iter().position(|t| t.id == id).unwrap_or(0);
-        if !self.save_task(TaskChange::Complete(id), cx) { return; }
+        if !self.save_task(TaskChange::Done(id, true), cx) { return; }
         task.done_at = Some(chrono::Local::now().timestamp());
         self.today.leaving.push(task);
         let visible = self.visible_tasks();
@@ -412,7 +419,8 @@ impl MainWindow {
         // While a title is edited the keys type into it: no hints.
         if self.today.editor.is_some() { return hint_bar(&self.theme, &[]); }
         if self.today.focused && self.today.selected.is_some() && self.today.editor.is_none() && self.focus.is_focused(window) {
-            hint_bar(&self.theme, &[(&["up", "down"], "select"), (&["space"], "complete"), (&["enter"], "rename"), (&["alt-up", "alt-down"], "reorder")])
+            let done = self.today.tasks.iter().any(|t| Some(t.id) == self.today.selected && t.done_at.is_some());
+            hint_bar(&self.theme, &[(&["up", "down"], "select"), (&["space"], if done { "mark as not done" } else { "complete" }), (&["enter"], "rename"), (&["alt-up", "alt-down"], "reorder")])
                 .debug_selector(|| "task-hint".into())
         } else {
             hint_bar(&self.theme, &[(&["t"], "new task"), (&["up", "down"], "select")])
@@ -467,8 +475,8 @@ impl MainWindow {
                     .child(pressable(div().id("complete-task"), &t, false).debug_selector(move || format!("complete-task-{id}"))
                         .size(px(CHECK)).flex_shrink_0().flex().items_center().justify_center().border_1().border_color(t.ink2).rounded_full()
                         .when(done, |d| d.child(icon("icons/done.svg", t.ink2, 16.)))
-                        .tooltip(move |_, cx| cx.new(|_| Tip(t, "Complete task · Space".into())).into())
-                        .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.complete_task(id, cx); })))
+                        .tooltip(move |_, cx| cx.new(|_| Tip(t, if done { "Mark as not done · Space" } else { "Complete task · Space" }.into())).into())
+                        .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.toggle_task(id, cx); })))
                     .child(div().flex_1().debug_selector(move || format!("task-title-{id}")).min_w(px(0.)).map(|d| match self.task_input(Edit::Rename(id)) {
                         Some(input) => d.child(input), None => d.one_line().when(done, |d| d.text_color(t.ink2).line_through()).child(task.title.clone()),
                     }))
@@ -939,6 +947,34 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_new_task_is_selected_and_a_done_task_can_be_marked_not_done(cx: &mut TestAppContext) {
+        cx.update(|cx| { super::super::bind_keys(cx); crate::text_input::bind_keys(cx); });
+        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "todo", window, cx));
+        cx.run_until_parked();
+        // The second list: the selection must not go to the first task of the first one.
+        let at = cx.debug_bounds("add-task-2").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.simulate_input("Fixture task"); cx.simulate_keystrokes("enter");
+        let id = view.read_with(cx, |v, _| v.today.tasks.iter().find(|t| t.title == "Fixture task").unwrap().id);
+        assert_eq!(view.read_with(cx, |v, _| v.today.selected), Some(id));
+
+        let at = cx.debug_bounds("completed-1").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        let done = |view: &Entity<MainWindow>, cx: &mut gpui::VisualTestContext| view.read_with(cx, |v, _| v.today.tasks.iter().find(|t| t.id == 3).unwrap().done_at.is_some());
+        assert!(done(&view, cx));
+        let at = cx.debug_bounds("complete-task-3").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        assert!(!done(&view, cx));
+        cx.run_until_parked();
+        // A double click on an open task completes it once.
+        let at = cx.debug_bounds("complete-task-3").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        view.update(cx, |v, cx| v.toggle_task(3, cx));
+        assert!(done(&view, cx));
+    }
+
+    #[gpui::test]
     fn task_menu_keyboard_moves_and_deletes_with_list_confirmation(cx: &mut TestAppContext) {
         cx.update(|cx| { super::super::bind_keys(cx); crate::text_input::bind_keys(cx); });
         let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "todo", window, cx));
@@ -970,7 +1006,7 @@ mod tests {
             let first_selector = format!("task-{first}").leak();
             let next_selector = format!("task-{next}").leak();
             let before = cx.debug_bounds(first_selector).unwrap().top();
-            view.update(cx, |v, cx| v.complete_task(first, cx));
+            view.update(cx, |v, cx| v.toggle_task(first, cx));
             cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); });
             let leaving = cx.debug_bounds(first_selector).unwrap();
             let following = cx.debug_bounds(next_selector).unwrap();
