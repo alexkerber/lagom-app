@@ -973,7 +973,7 @@ mod tests {
             v.web.shown = Some((id, v.inbox.mail[id].html.as_ref().unwrap().len(), v.inbox.mail[id].remote, v.theme.dark, v.inbox.mail[id].inline.len()));
             v.web.ready = true;
             v.notify("Task created", cx);
-            v.task_undo = Some(1);
+            v.task_undo = Some(TaskChange::Delete(1));
             v.toast.as_mut().unwrap().1 = true;
             v.web_frame(window, cx);
             assert!(v.web.drawable.get(), "task toast must not blank the HTML body");

@@ -35,7 +35,7 @@
       - Fixed: a completed task could not be marked not done again.
       - Fixed: after a new task was added, the selection stayed on, or jumped to, a task of another list.
       - Fixed: the Empty Trash confirm cut its subtitle off after "Delete a…".
-      - Backspace does not delete the selected task. Not verified whether this is intended.
+      - Fixed: Backspace did not delete the selected task. It now does, with Undo.
 
 - [ ] Builds without Google sign-in list Gmail first under "Other mail" on iOS, Android and desktop. The row opens the shared address form, where a Gmail address uses an app password. Branch `gmail-app-password-row`; closes with its merged PR.
 - [ ] Mobile Calendar and To-do pull to refresh: when several Google accounts fail at once, only one alert shows and the others are lost.

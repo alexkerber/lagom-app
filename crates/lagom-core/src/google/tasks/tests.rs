@@ -148,6 +148,30 @@ async fn delete_tasks_in_both_directions_and_never_resurrect_a_local_tombstone()
 }
 
 #[tokio::test]
+async fn undone_delete_goes_up_as_a_new_task_whether_or_not_the_delete_was_sent() {
+    for sent in [true, false] {
+        let (_dir, mut store, account, list) = setup(true);
+        let task = linked_task(&store, list);
+        store.delete_task(task.id).unwrap();
+        if sent {
+            let (url, handle) = server(vec![("200 OK", LIST), ("204 No Content", ""), ("200 OK", r#"{"items":[]}"#)]).await;
+            sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
+            handle.await.unwrap();
+        }
+        store.restore_task(task.id).unwrap();
+        assert!(store.restore_task(task.id).is_err(), "only a deleted task");
+        // The pull still lists the old copy as deleted: the restored task stays.
+        let (url, handle) = server(vec![("200 OK", LIST), ("404 Not Found", ""), ("200 OK", r#"{"id":"new","title":"Local title"}"#),
+            ("200 OK", r#"{"items":[{"id":"task","deleted":true},{"id":"new","title":"Local title"}]}"#)]).await;
+        sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
+        let requests: Vec<_> = handle.await.unwrap().iter().map(|r| r.split(" HTTP").next().unwrap().to_string()).collect();
+        assert!(requests.iter().any(|r| r.starts_with("POST ")) && requests.iter().any(|r| r.starts_with("DELETE ") && r.ends_with("/tasks/task")), "{requests:?}");
+        let tasks = store.tasks(list, true).unwrap();
+        assert_eq!(tasks.iter().map(|t| (t.id, t.remote_id.as_deref(), t.title.as_str())).collect::<Vec<_>>(), [(task.id, Some("new"), "Local title")]);
+    }
+}
+
+#[tokio::test]
 async fn first_sync_maps_names_creates_missing_lists_and_repeats_without_duplicates() {
     let (_dir, mut store, account, _) = setup(false);
     store.add_task_list("Local only").unwrap();

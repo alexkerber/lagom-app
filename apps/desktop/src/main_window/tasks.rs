@@ -14,6 +14,7 @@ pub(crate) enum TaskChange {
     Rename(i64, String),
     Done(i64, bool),
     Delete(i64),
+    Restore(Box<LocalTask>),
     Move { id: i64, list: i64, position: i64 },
     AddList(String),
     RenameList(i64, String),
@@ -29,6 +30,7 @@ impl TaskChange {
             Self::Rename(id, title) => store.rename_task(id, &title)?,
             Self::Done(id, done) => store.set_done(id, done)?,
             Self::Delete(id) => store.delete_task(id)?,
+            Self::Restore(task) => store.restore_task(task.id)?,
             Self::Move { id, list, position } => store.move_task(id, list, position)?,
             Self::AddList(name) => { store.add_task_list(&name)?; }
             Self::RenameList(id, name) => store.rename_task_list(id, &name)?,
@@ -102,7 +104,7 @@ enum Edit { Add(i64), Rename(i64), AddList, RenameList(i64) }
 enum MenuAction { Edit(Edit), Menu(TaskMenu), Delete(i64), DeleteList(i64), Move(i64, i64), Cancel }
 struct MenuItem { id: String, label: String, icon: &'static str, danger: bool, action: MenuAction }
 
-actions!(tasks, [Next, Prev, Rename, Complete, Earlier, Later, OpenTaskMenu]);
+actions!(tasks, [Next, Prev, Rename, Complete, Earlier, Later, OpenTaskMenu, DeleteTask]);
 
 pub(super) fn bind_keys(cx: &mut App) {
     let context = Some("Tasks && !TextInput && !TaskMenu");
@@ -115,6 +117,9 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", Rename, context),
         KeyBinding::new("alt-enter", OpenTaskMenu, context),
         KeyBinding::new("space", Complete, context),
+        KeyBinding::new("backspace", DeleteTask, context),
+        KeyBinding::new("delete", DeleteTask, context),
+        KeyBinding::new("secondary-backspace", DeleteTask, context),
         KeyBinding::new("alt-up", Earlier, context),
         KeyBinding::new("alt-down", Later, context),
     ]);
@@ -197,7 +202,7 @@ impl MainWindow {
                 self.reload_tasks(cx);
                 if let Some(id) = created {
                     self.notify("Task created", cx);
-                    self.task_undo = Some(id);
+                    self.task_undo = Some(TaskChange::Delete(id));
                     self.select_created(id);
                     if let Some(toast) = &mut self.toast { toast.1 = true; }
                 }
@@ -318,6 +323,10 @@ impl MainWindow {
             .on_action(cx.listener(|this, _: &Complete, _, cx| {
                 if let Some(id) = this.today.selected { this.toggle_task(id, cx); }
             }))
+            // Only a row that shows its selection: the first key press on the page must not delete.
+            .on_action(cx.listener(|this, _: &DeleteTask, _, cx| {
+                if let Some(id) = this.today.selected.filter(|_| this.today.focused) { this.delete_task(id, cx); }
+            }))
     }
 
     /// Today can leave a new task out; the selection then stays.
@@ -349,6 +358,10 @@ impl MainWindow {
             TaskChange::Rename(id, title) => { if let Some(task) = self.today.tasks.iter_mut().find(|t| t.id == id) { task.title = title; } else { return false; } }
             TaskChange::Done(id, done) => { if let Some(task) = self.today.tasks.iter_mut().find(|t| t.id == id) { task.done_at = done.then(|| chrono::Local::now().timestamp()); } else { return false; } }
             TaskChange::Delete(id) => self.today.tasks.retain(|t| t.id != id),
+            TaskChange::Restore(task) => {
+                self.today.tasks.push(*task);
+                self.today.tasks.sort_by_key(|t| (t.list, t.position, t.id));
+            }
             TaskChange::Move { id, list, position } => {
                 if !self.today.lists.iter().any(|l| l.id == list) { return false; }
                 for task in &mut self.today.tasks { if task.list == list && task.position.unwrap_or(0) >= position { task.position = Some(task.position.unwrap_or(0) + 1); } }
@@ -375,7 +388,7 @@ impl MainWindow {
         if let Some(id) = created {
             self.select_created(id);
             self.notify("Task created", cx);
-            self.task_undo = Some(id);
+            self.task_undo = Some(TaskChange::Delete(id));
             if let Some(toast) = &mut self.toast { toast.1 = true; }
         }
         cx.notify();
@@ -393,6 +406,25 @@ impl MainWindow {
         if matches!(self.page, Page::Home) { return today_tasks(&self.today.tasks, self.today.default, &self.today.day); }
         self.today.lists.iter().flat_map(|list| self.today.tasks.iter().filter(move |t| t.list == list.id && t.done_at.is_none())
             .chain(self.today.tasks.iter().filter(move |t| t.list == list.id && t.done_at.is_some() && self.today.completed.contains(&list.id)))).collect()
+    }
+
+    fn delete_task(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(task) = self.today.tasks.iter().find(|t| t.id == id).cloned() else { return };
+        let index = self.visible_tasks().iter().position(|t| t.id == id).unwrap_or(0);
+        if !self.save_task(TaskChange::Delete(id), cx) { return; }
+        let visible = self.visible_tasks();
+        self.today.selected = visible.get(index.min(visible.len().saturating_sub(1))).map(|t| t.id);
+        self.notify("Task deleted", cx);
+        self.task_undo = Some(TaskChange::Restore(Box::new(task)));
+        if let Some(toast) = &mut self.toast { toast.1 = true; }
+        cx.notify();
+    }
+
+    pub(super) fn undo_task(&mut self, change: TaskChange, cx: &mut Context<Self>) {
+        let restored = if let TaskChange::Restore(task) = &change { Some(task.id) } else { None };
+        if !self.save_task(change, cx) { return; }
+        self.toast = None;
+        if let Some(id) = restored { self.select_created(id); }
     }
 
     fn toggle_task(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -591,7 +623,7 @@ impl MainWindow {
         match action {
             MenuAction::Menu(menu) => { self.open_task_menu(menu, window, cx); return; }
             MenuAction::Edit(edit) => { self.today.menu = None; self.edit_task(edit, window, cx); return; }
-            MenuAction::Delete(id) => { if !self.save_task(TaskChange::Delete(id), cx) { return; } }
+            MenuAction::Delete(id) => self.delete_task(id, cx),
             MenuAction::DeleteList(id) => { if !self.save_task(TaskChange::DeleteList(id), cx) { return; } }
             MenuAction::Move(id, list) => {
                 let position = self.today.tasks.iter().filter(|t| t.list == list).filter_map(|t| t.position).max().unwrap_or(-1) + 1;
@@ -1003,6 +1035,28 @@ mod tests {
             assert_eq!(v.today.tasks.iter().filter(|t| t.done_at.is_some()).map(|t| t.id).collect::<Vec<_>>(), [2]);
             assert!(v.today.editor.is_none(), "the second click must not rename the other task");
         });
+    }
+
+    #[gpui::test]
+    fn backspace_deletes_the_highlighted_task_and_undo_brings_it_back(cx: &mut TestAppContext) {
+        cx.update(|cx| { super::super::bind_keys(cx); crate::text_input::bind_keys(cx); });
+        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "todo", window, cx));
+        cx.run_until_parked();
+        let ids = |view: &Entity<MainWindow>, cx: &mut gpui::VisualTestContext| view.read_with(cx, |v, _| v.today.tasks.iter().map(|t| t.id).collect::<Vec<_>>());
+        let all = ids(&view, cx);
+        view.update(cx, |v, _| v.today.selected = Some(1));
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(ids(&view, cx), all, "no row shows a selection yet");
+        let at = cx.debug_bounds("task-1").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.simulate_keystrokes("enter backspace escape");
+        assert_eq!(ids(&view, cx), all, "in the title field Backspace edits the text");
+        cx.simulate_keystrokes("backspace");
+        assert!(!ids(&view, cx).contains(&1));
+        assert_eq!(view.read_with(cx, |v, _| v.today.selected), Some(2), "the next task is selected");
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(ids(&view, cx), all);
+        assert_eq!(view.read_with(cx, |v, _| (v.today.selected, v.toast.is_none())), (Some(1), true));
     }
 
     #[gpui::test]

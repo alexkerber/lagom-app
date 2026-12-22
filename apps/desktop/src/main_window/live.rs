@@ -4757,11 +4757,12 @@ mod tests {
         cx.run_until_parked();
         cx.simulate_input("First task");
         cx.simulate_keystrokes("enter");
-        let first = view.read_with(cx, |v, _| v.task_undo.unwrap());
+        let created = |v: &MainWindow| match v.task_undo { Some(TaskChange::Delete(id)) => id, _ => panic!("no created task") };
+        let first = view.read_with(cx, |v, _| created(v));
         cx.simulate_keystrokes("t");
         cx.simulate_input("Second task");
         cx.simulate_keystrokes("enter");
-        let second = view.read_with(cx, |v, _| v.task_undo.unwrap());
+        let second = view.read_with(cx, |v, _| created(v));
         let list = store.default_task_list().unwrap();
         assert_eq!(store.tasks(list, false).unwrap().len(), 2);
         // The new task is selected; go back to the first.
@@ -4777,6 +4778,10 @@ mod tests {
         cx.simulate_input("Not saved");
         cx.simulate_keystrokes("escape");
         assert_eq!(store.tasks(list, true).unwrap().len(), 2);
+        cx.simulate_keystrokes("backspace");
+        assert!(store.tasks(list, false).unwrap().is_empty());
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(store.tasks(list, false).unwrap().iter().map(|t| t.id).collect::<Vec<_>>(), [first]);
     }
 
     #[gpui::test]

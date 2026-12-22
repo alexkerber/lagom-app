@@ -370,7 +370,7 @@ pub struct MainWindow {
     page: Page,
     today: tasks::Today,
     week: week::Week,
-    task_undo: Option<i64>,
+    task_undo: Option<tasks::TaskChange>,
     signatures: HashMap<String, Entity<TextInput>>,
     /// Accounts whose signature is HTML source, not Markdown.
     signature_html: HashSet<String>,
@@ -1370,10 +1370,7 @@ impl MainWindow {
 
     fn undo(&mut self, cx: &mut Context<Self>) {
         if self.toast.as_ref().is_some_and(|t| t.1) {
-            if let Some(id) = self.task_undo.take() {
-                if self.save_task(TaskChange::Delete(id), cx) { self.toast = None; }
-                return;
-            }
+            if let Some(change) = self.task_undo.take() { return self.undo_task(change, cx); }
         }
         if self.emptying_trash() { return; }
         let open = self.inbox.open;
