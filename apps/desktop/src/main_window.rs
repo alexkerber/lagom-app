@@ -370,7 +370,8 @@ pub struct MainWindow {
     page: Page,
     today: tasks::Today,
     week: week::Week,
-    task_undo: Option<i64>,
+    /// The task changes the toast on screen can undo, the newest last.
+    task_undo: Vec<tasks::TaskChange>,
     signatures: HashMap<String, Entity<TextInput>>,
     /// Accounts whose signature is HTML source, not Markdown.
     signature_html: HashSet<String>,
@@ -554,7 +555,7 @@ impl MainWindow {
             page: Page::restore(panes.start_page),
             today: tasks::Today::default(),
             week: week::Week::default(),
-            task_undo: None,
+            task_undo: Vec::new(),
             signatures: HashMap::new(),
             signature_html: HashSet::new(),
             nicknames: HashMap::new(),
@@ -688,6 +689,11 @@ impl MainWindow {
             "later" => this.open_palette("later", window, cx),
             // The demo Trash is empty: an empty mailbox's own line.
             "trash" => this.open_kind(Kind::Trash, cx),
+            "trash-confirm" => {
+                for _ in 0..2 { this.inbox.act_at(0, Move::Delete); }
+                this.open_kind(Kind::Trash, cx);
+                this.confirm_empty_trash = true;
+            }
             "folders" => {
                 let first = folders::tree(&this.inbox.folders, false).first().map(|r| r.0);
                 this.open_box(first, cx);
@@ -824,7 +830,7 @@ impl MainWindow {
 
     /// A toast without Undo, for 5 s.
     pub(crate) fn notify(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.task_undo = None;
+        self.task_undo.clear();
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(crate::compose::UNDO_WINDOW).await;
             this.update(cx, |this, cx| {
@@ -1375,10 +1381,7 @@ impl MainWindow {
 
     fn undo(&mut self, cx: &mut Context<Self>) {
         if self.toast.as_ref().is_some_and(|t| t.1) {
-            if let Some(id) = self.task_undo.take() {
-                if self.save_task(TaskChange::Delete(id), cx) { self.toast = None; }
-                return;
-            }
+            if !self.task_undo.is_empty() { return self.undo_task(cx); }
         }
         if self.emptying_trash() { return; }
         let open = self.inbox.open;
@@ -2561,7 +2564,7 @@ impl MainWindow {
                 let header = page_header(self.header_lead, page_title(self.list_title()).one_line(), Some(div().id("sync-status").flex().items_center().gap(px(6.))
                         // The sync button spins while a sync runs; the cloud shows only when one fails.
                         .when(self.sync_icon() == "icons/cloud-failed.svg", |d| d.child(icon(self.sync_icon(), t.ink2, 16.)))
-                        .child(mono(subtitle, t.ink2).one_line())
+                        .child(mono(subtitle, t.ink2).debug_selector(|| "list-subtitle".into()).one_line())
                         // A failed sync says why on hover and tries again on click.
                         .when_some(self.sync_error(), |d, error| {
                             let theme = *t;
@@ -2570,8 +2573,7 @@ impl MainWindow {
                                 .tooltip(move |_, cx| cx.new(|_| Tip(theme, tip.clone())).into())
                                 .on_click(cx.listener(|this, _, _, cx| { this.sync_now(); cx.notify(); }))
                         }).into_any_element()))
-                    .h(px(self.list_header_height() - if two_rows { LIST_CONTROLS_ROW } else { 0. }))
-                    .when(self.confirm_empty_trash, |d| d.flex_col().items_start().py(px(8.)));
+                    .h(px(self.list_header_height() - if two_rows { LIST_CONTROLS_ROW } else { 0. }));
                 let controls = div().flex().items_center().gap(px(8.)).child(if self.inbox.open_kind() == Some(Kind::Trash) {
                         let controls = div().flex().gap(px(8.));
                         if self.emptying_trash() {
@@ -2624,13 +2626,14 @@ impl MainWindow {
     }
 
     fn list_header_height(&self) -> f32 {
-        let confirm = if self.confirm_empty_trash && self.inbox.open_kind() == Some(Kind::Trash) { 32. } else { 0. };
-        HEADER_H + confirm + if self.list_header_two_rows() { LIST_CONTROLS_ROW } else { 0. }
+        HEADER_H + if self.list_header_two_rows() { LIST_CONTROLS_ROW } else { 0. }
     }
 
     /// The title, its count, the filter and the create action need about this much on one row.
+    /// The Empty Trash question needs the first row for itself.
     fn list_header_two_rows(&self) -> bool {
-        self.list_w - self.header_lead_max - PAGE_GUTTER < LIST_HEADER_ONE_ROW
+        self.confirm_empty_trash && self.inbox.open_kind() == Some(Kind::Trash)
+            || self.list_w - self.header_lead_max - PAGE_GUTTER < LIST_HEADER_ONE_ROW
     }
 
     /// The list on screen, for its header and the window title.
