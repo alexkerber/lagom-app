@@ -26,6 +26,8 @@
 - [ ] Desktop Later count: Undo of a Later move after the snooze ran out counts the message again until the next store read.
 - [x] Desktop unified Inbox, Done, Sent and Later: Move to a folder on another account's row lists that account's folders and keeps the open account, the list and Undo.
 - [x] Desktop: a sync that removed the selected message while the palette was open selected the next row, and Enter then moved, deleted or marked that one. The palette now does nothing when the selection changed under it.
+- [ ] Google Tasks: any local change sends the whole task before the pull, so marking a task done can overwrite a note that another device just changed. Send only the changed fields, or use `If-Match`.
+- [ ] Google Tasks: a task edited offline on one device, and deleted and undone on another, comes back as two tasks. Nothing is lost.
 - [ ] Desktop: with messages from several accounts selected, typing "move" in ⌘K closes the palette with a toast. The letters typed after that reach the window as shortcuts. Read from the code, not reproduced.
 - [ ] `contacts::tests::lookup_50k_messages_under_5ms` can fail on a busy macOS CI runner: it times single lookups. It failed once and passed on a rerun.
 - [x] Done on snoozed mail that is already in Archive kept the snooze on desktop. The core now ends the snooze when a move has nothing to do, so desktop and mobile share one rule.
@@ -36,7 +38,7 @@
       - Fixed: a completed task could not be marked not done again.
       - Fixed: after a new task was added, the selection stayed on, or jumped to, a task of another list.
       - Fixed: the Empty Trash confirm cut its subtitle off after "Delete a…".
-      - Backspace does not delete the selected task. Not verified whether this is intended.
+      - Fixed: Backspace did not delete the selected task. It now does, with Undo.
 
 - [ ] Builds without Google sign-in list Gmail first under "Other mail" on iOS, Android and desktop. The row opens the shared address form, where a Gmail address uses an app password. Branch `gmail-app-password-row`; closes with its merged PR.
 - [ ] Mobile Calendar and To-do pull to refresh: when several Google accounts fail at once, only one alert shows and the others are lost.

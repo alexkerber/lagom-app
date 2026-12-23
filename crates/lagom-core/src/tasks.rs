@@ -196,6 +196,16 @@ impl Store {
             [id],
         )?)
     }
+    /// Undo for `delete_task`; `dirty` is the task's state before it. A deletion that no sync has confirmed
+    /// goes back to that state, so nothing is sent over a newer remote edit. After a confirmed one the task is
+    /// pushed again. The new revision makes a deletion in flight leave the task dirty.
+    pub fn restore_task(&self, id: i64, dirty: bool) -> Result<()> {
+        let tx = self.write_transaction()?;
+        changed(tx.execute("UPDATE tasks SET deleted=0,dirty=CASE WHEN dirty THEN ?2 ELSE 1 END,revision=revision+1,updated=unixepoch() WHERE id=?1 AND deleted=1", params![id, dirty])?)?;
+        // A pull skipped the task while it was deleted: read the whole list again. '' already asks for that.
+        tx.execute("UPDATE task_lists SET pulled_through=NULL WHERE id=(SELECT list FROM tasks WHERE id=?1) AND pulled_through<>''", [id])?;
+        Ok(tx.commit()?)
+    }
     pub fn task_from_mail(&self, preferred: i64, mail: &MessageSummary) -> Result<Task> {
         let tx = self.write_transaction()?;
         let list = tx.query_row(

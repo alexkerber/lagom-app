@@ -51,6 +51,7 @@ pub(crate) const LIST: &[Group] = &[
     ("To-do and Calendar", &[
         ("New task", &["t"]),
         ("Complete task", &["space"]),
+        ("Delete task", &["backspace"]),
         ("New event", &["n"]),
         ("Previous and next week", &["left", "right"]),
         ("Show or hide the calendar panel", &["alt-secondary-p"]),

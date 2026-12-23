@@ -8,12 +8,14 @@ pub(super) static DATE_LOCALE: std::sync::LazyLock<chrono::Locale> = std::sync::
     sys_locale::get_locale().and_then(|locale| locale.replace('-', "_").parse().ok()).unwrap_or(chrono::Locale::en_US)
 });
 
+#[derive(Clone)]
 pub(crate) enum TaskChange {
     Add { list: i64, title: String },
     FromMail(lagom_core::store::MessageSummary),
     Rename(i64, String),
     Done(i64, bool),
     Delete(i64),
+    Restore(Box<LocalTask>),
     Move { id: i64, list: i64, position: i64 },
     AddList(String),
     RenameList(i64, String),
@@ -29,6 +31,7 @@ impl TaskChange {
             Self::Rename(id, title) => store.rename_task(id, &title)?,
             Self::Done(id, done) => store.set_done(id, done)?,
             Self::Delete(id) => store.delete_task(id)?,
+            Self::Restore(task) => store.restore_task(task.id, task.dirty)?,
             Self::Move { id, list, position } => store.move_task(id, list, position)?,
             Self::AddList(name) => { store.add_task_list(&name)?; }
             Self::RenameList(id, name) => store.rename_task_list(id, &name)?,
@@ -102,7 +105,7 @@ enum Edit { Add(i64), Rename(i64), AddList, RenameList(i64) }
 enum MenuAction { Edit(Edit), Menu(TaskMenu), Delete(i64), DeleteList(i64), Move(i64, i64), Cancel }
 struct MenuItem { id: String, label: String, icon: &'static str, danger: bool, action: MenuAction }
 
-actions!(tasks, [Next, Prev, Rename, Complete, Earlier, Later, OpenTaskMenu]);
+actions!(tasks, [Next, Prev, Rename, Complete, Earlier, Later, OpenTaskMenu, DeleteTask]);
 
 pub(super) fn bind_keys(cx: &mut App) {
     let context = Some("Tasks && !TextInput && !TaskMenu");
@@ -115,6 +118,9 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", Rename, context),
         KeyBinding::new("alt-enter", OpenTaskMenu, context),
         KeyBinding::new("space", Complete, context),
+        KeyBinding::new("backspace", DeleteTask, context),
+        KeyBinding::new("delete", DeleteTask, context),
+        KeyBinding::new("secondary-backspace", DeleteTask, context),
         KeyBinding::new("alt-up", Earlier, context),
         KeyBinding::new("alt-down", Later, context),
     ]);
@@ -196,16 +202,17 @@ impl MainWindow {
                 if sync { let _ = live.bridge.send(crate::sync::Cmd::TasksEdited); }
                 self.reload_tasks(cx);
                 if let Some(id) = created {
-                    self.notify("Task created", cx);
-                    self.task_undo = Some(id);
+                    self.offer_undo("Task created", TaskChange::Delete(id), cx);
                     self.select_created(id);
-                    if let Some(toast) = &mut self.toast { toast.1 = true; }
                 }
                 cx.notify();
                 true
             }
             Err(e) => {
+                // What the toast offered to undo stays on offer beside the error.
+                let undo = self.shown_undo();
                 self.notify(format!("Could not save task: {e}"), cx);
+                if !undo.is_empty() { self.keep_undo(undo); }
                 false
             }
         }
@@ -318,6 +325,10 @@ impl MainWindow {
             .on_action(cx.listener(|this, _: &Complete, _, cx| {
                 if let Some(id) = this.today.selected { this.toggle_task(id, cx); }
             }))
+            // Only a row that shows its selection: the first key press on the page must not delete.
+            .on_action(cx.listener(|this, _: &DeleteTask, _, cx| {
+                if let Some(id) = this.today.selected.filter(|_| this.today.focused) { this.delete_task(id, cx); }
+            }))
     }
 
     /// Today can leave a new task out; the selection then stays.
@@ -349,6 +360,10 @@ impl MainWindow {
             TaskChange::Rename(id, title) => { if let Some(task) = self.today.tasks.iter_mut().find(|t| t.id == id) { task.title = title; } else { return false; } }
             TaskChange::Done(id, done) => { if let Some(task) = self.today.tasks.iter_mut().find(|t| t.id == id) { task.done_at = done.then(|| chrono::Local::now().timestamp()); } else { return false; } }
             TaskChange::Delete(id) => self.today.tasks.retain(|t| t.id != id),
+            TaskChange::Restore(task) => {
+                self.today.tasks.push(*task);
+                self.today.tasks.sort_by_key(|t| (t.list, t.position, t.id));
+            }
             TaskChange::Move { id, list, position } => {
                 if !self.today.lists.iter().any(|l| l.id == list) { return false; }
                 for task in &mut self.today.tasks { if task.list == list && task.position.unwrap_or(0) >= position { task.position = Some(task.position.unwrap_or(0) + 1); } }
@@ -374,9 +389,7 @@ impl MainWindow {
         }
         if let Some(id) = created {
             self.select_created(id);
-            self.notify("Task created", cx);
-            self.task_undo = Some(id);
-            if let Some(toast) = &mut self.toast { toast.1 = true; }
+            self.offer_undo("Task created", TaskChange::Delete(id), cx);
         }
         cx.notify();
         true
@@ -393,6 +406,46 @@ impl MainWindow {
         if matches!(self.page, Page::Home) { return today_tasks(&self.today.tasks, self.today.default, &self.today.day); }
         self.today.lists.iter().flat_map(|list| self.today.tasks.iter().filter(move |t| t.list == list.id && t.done_at.is_none())
             .chain(self.today.tasks.iter().filter(move |t| t.list == list.id && t.done_at.is_some() && self.today.completed.contains(&list.id)))).collect()
+    }
+
+    fn delete_task(&mut self, id: i64, cx: &mut Context<Self>) {
+        // Only a task on screen: a completed row that was clicked while it left keeps the selection.
+        let visible = self.visible_tasks();
+        let Some(index) = visible.iter().position(|t| t.id == id) else { return };
+        let task = visible[index].clone();
+        if !self.save_task(TaskChange::Delete(id), cx) { return; }
+        let visible = self.visible_tasks();
+        self.today.selected = visible.get(index.min(visible.len().saturating_sub(1))).map(|t| t.id);
+        self.offer_undo("Task deleted", TaskChange::Restore(Box::new(task)), cx);
+    }
+
+    /// Changes made while the toast is up stack: a held Backspace deletes several tasks, and each Undo takes one back.
+    fn offer_undo(&mut self, text: impl Into<SharedString>, change: TaskChange, cx: &mut Context<Self>) {
+        let mut undo = self.shown_undo();
+        undo.push(change);
+        self.notify(text, cx);
+        self.keep_undo(undo);
+    }
+
+    /// Takes what the toast on screen can undo; an expired toast offers nothing.
+    fn shown_undo(&mut self) -> Vec<TaskChange> {
+        if self.toast.is_some() { std::mem::take(&mut self.task_undo) } else { Vec::new() }
+    }
+
+    fn keep_undo(&mut self, undo: Vec<TaskChange>) {
+        self.task_undo = undo;
+        if let Some(toast) = &mut self.toast { toast.1 = true; }
+    }
+
+    pub(super) fn undo_task(&mut self, cx: &mut Context<Self>) {
+        let Some(change) = self.task_undo.last().cloned() else { return };
+        if !self.save_task(change.clone(), cx) { return; }
+        if let TaskChange::Restore(task) = &change { self.select_created(task.id); }
+        let mut undo = self.shown_undo();
+        undo.pop();
+        let Some(next) = undo.last() else { self.toast = None; return };
+        self.notify(if matches!(next, TaskChange::Restore(_)) { "Task deleted" } else { "Task created" }, cx);
+        self.keep_undo(undo);
     }
 
     fn toggle_task(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -591,7 +644,7 @@ impl MainWindow {
         match action {
             MenuAction::Menu(menu) => { self.open_task_menu(menu, window, cx); return; }
             MenuAction::Edit(edit) => { self.today.menu = None; self.edit_task(edit, window, cx); return; }
-            MenuAction::Delete(id) => { if !self.save_task(TaskChange::Delete(id), cx) { return; } }
+            MenuAction::Delete(id) => self.delete_task(id, cx),
             MenuAction::DeleteList(id) => { if !self.save_task(TaskChange::DeleteList(id), cx) { return; } }
             MenuAction::Move(id, list) => {
                 let position = self.today.tasks.iter().filter(|t| t.list == list).filter_map(|t| t.position).max().unwrap_or(-1) + 1;
@@ -1003,6 +1056,50 @@ mod tests {
             assert_eq!(v.today.tasks.iter().filter(|t| t.done_at.is_some()).map(|t| t.id).collect::<Vec<_>>(), [2]);
             assert!(v.today.editor.is_none(), "the second click must not rename the other task");
         });
+    }
+
+    #[gpui::test]
+    fn backspace_deletes_the_highlighted_task_and_undo_brings_it_back(cx: &mut TestAppContext) {
+        cx.update(|cx| { super::super::bind_keys(cx); crate::text_input::bind_keys(cx); });
+        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "todo", window, cx));
+        cx.run_until_parked();
+        let ids = |view: &Entity<MainWindow>, cx: &mut gpui::VisualTestContext| view.read_with(cx, |v, _| v.today.tasks.iter().map(|t| t.id).collect::<Vec<_>>());
+        let all = ids(&view, cx);
+        view.update(cx, |v, _| v.today.selected = Some(1));
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(ids(&view, cx), all, "no row shows a selection yet");
+        let at = cx.debug_bounds("task-1").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.simulate_keystrokes("enter backspace escape");
+        assert_eq!(ids(&view, cx), all, "in the title field Backspace edits the text");
+        cx.simulate_keystrokes("backspace");
+        assert!(!ids(&view, cx).contains(&1));
+        assert_eq!(view.read_with(cx, |v, _| v.today.selected), Some(2), "the next task is selected");
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(ids(&view, cx), all);
+        assert_eq!(view.read_with(cx, |v, _| (v.today.selected, v.toast.is_none())), (Some(1), true));
+        // A held key deletes one task after the other; each Undo takes one back.
+        cx.simulate_keystrokes("backspace backspace backspace");
+        assert_eq!(ids(&view, cx).len(), all.len() - 3);
+        cx.simulate_keystrokes("secondary-z secondary-z");
+        assert_eq!(ids(&view, cx).len(), all.len() - 1);
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(ids(&view, cx), all);
+        assert!(view.read_with(cx, |v, _| v.toast.is_none()));
+        // A completed row that was clicked while it left: hidden now, so the key does nothing.
+        view.update(cx, |v, cx| { v.toggle_task(1, cx); (v.today.selected, v.today.focused) = (Some(1), true); });
+        cx.executor().advance_clock(MOTION * 2);
+        cx.run_until_parked();
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(ids(&view, cx), all);
+        view.update(cx, |v, _| v.today.selected = Some(2));
+        // What an expired toast offered is not offered again.
+        cx.simulate_keystrokes("backspace");
+        cx.executor().advance_clock(crate::compose::UNDO_WINDOW * 2);
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.toast.is_none()));
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(view.read_with(cx, |v, _| v.task_undo.len()), 1);
     }
 
     #[gpui::test]

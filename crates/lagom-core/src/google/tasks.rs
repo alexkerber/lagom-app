@@ -248,6 +248,8 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
             let response = if let Some(id) = task.remote_id.as_ref().filter(|_| !moved) {
                 client.request(Method::PATCH, client.url(&["lists", remote_list, "tasks", id])?, Some(body.clone())).await
             } else { Err(Error::NotFound) };
+            // A deleted task can answer with its tombstone; the edit wins, as for one that is gone.
+            let response = response.and_then(|v| if v["deleted"] == true { Err(Error::NotFound) } else { Ok(v) });
             // shortcut: retry after a lost POST response can duplicate a task, add reconciliation before promising exactly-once inserts.
             let value = match response {
                 // An older build's copy of another account's mail is gone from Google: do not put it back.
