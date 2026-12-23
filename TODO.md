@@ -28,7 +28,6 @@
 - [x] Desktop: a sync that removed the selected message while the palette was open selected the next row, and Enter then moved, deleted or marked that one. The palette now does nothing when the selection changed under it.
 - [ ] Google Tasks: any local change sends the whole task before the pull, so marking a task done can overwrite a note that another device just changed. Send only the changed fields, or use `If-Match`.
 - [ ] Google Tasks: a task edited offline on one device, and deleted and undone on another, comes back as two tasks. Nothing is lost.
-- [ ] Desktop: with messages from several accounts selected, typing "move" in ⌘K closes the palette with a toast. The letters typed after that reach the window as shortcuts. Read from the code, not reproduced.
 - [ ] `contacts::tests::lookup_50k_messages_under_5ms` can fail on a busy macOS CI runner: it times single lookups. It failed once and passed on a rerun.
 - [x] Done on snoozed mail that is already in Archive kept the snooze on desktop. The core now ends the snooze when a move has nothing to do, so desktop and mobile share one rule.
 - [ ] iOS and Android: pull to refresh in Calendar and To-do reloads only the local store. It should fetch from Google, as the Mail pull does.

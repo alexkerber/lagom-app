@@ -750,6 +750,13 @@ impl MainWindow {
                 cx.defer_in(window, |this, window, cx| this.open_popout(window, cx));
             }
             "move" => this.open_palette("move tr", window, cx),
+            // "move" typed with mail from two accounts selected.
+            "move-accounts" => {
+                this.inbox.mail[0].account = "other".into();
+                this.inbox.select_all();
+                this.open_palette("", window, cx);
+                if let Some(palette) = this.palette.clone() { palette.update(cx, |p, cx| p.fill("move ", cx)); }
+            }
             "compose" => this.open_compose(true, window, cx),
             // A reply to the HTML newsletter: the quote open under the editor.
             "compose-quote" => {
@@ -871,7 +878,10 @@ impl MainWindow {
         let palette = cx.new(|cx| CommandPalette::new(query, composing, on_mail, targets, subject, search, window, cx));
         cx.subscribe_in(&palette, window, |this, _, _: &gpui::DismissEvent, window, cx| this.close_palette(window, cx)).detach();
         let (for_reopen, for_move, for_run) = (picked.clone(), picked.clone(), picked);
-        cx.subscribe_in(&palette, window, move |this, _, query: &crate::command_palette::PrepareMove, window, cx| {
+        cx.subscribe_in(&palette, window, move |this, palette, query: &crate::command_palette::PrepareMove, window, cx| {
+            if let Err(e) = this.move_account().and_then(|other| other.map(|a| this.other_targets(&a)).transpose()) {
+                return palette.update(cx, |p, cx| p.refuse_move(e, cx));
+            }
             this.close_palette(window, cx);
             this.open_palette_on(for_reopen.clone(), &query.0, window, cx);
         }).detach();

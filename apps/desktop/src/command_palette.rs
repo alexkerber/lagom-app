@@ -192,6 +192,8 @@ pub struct CommandPalette {
     composing: bool,
     mail: bool,
     moving: bool,
+    /// Why the selected mail cannot move to a folder. Shown in place of the folders.
+    no_move: Option<String>,
     selected: usize,
     folders: Vec<(usize, String)>,
     // Subject of the message a move would take.
@@ -252,9 +254,21 @@ impl CommandPalette {
             TextInputEvent::Enter => this.run(this.matches(cx), cx),
             TextInputEvent::Escape => cx.emit(DismissEvent),
         });
-        let mut this = Self { input, composing, mail, moving: move_query(query).is_some(), selected: 0, folders, subject, search, hits: Vec::new(), scroll: ScrollHandle::new(), _input: sub };
+        let mut this = Self { input, composing, mail, moving: move_query(query).is_some(), no_move: None, selected: 0, folders, subject, search, hits: Vec::new(), scroll: ScrollHandle::new(), _input: sub };
         this.find_hits(cx);
         this
+    }
+
+    /// Replaces the query, as typing it does.
+    pub fn fill(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.set_text(text, cx));
+    }
+
+    /// The answer to `PrepareMove` when there is no folder list to show. The palette stays open: closing
+    /// it would send the rest of the typed word to the window as shortcuts.
+    pub fn refuse_move(&mut self, why: String, cx: &mut Context<Self>) {
+        self.no_move = Some(why);
+        cx.notify();
     }
 
     /// Searches only when no command matches: a typed command never waits on the store.
@@ -273,7 +287,9 @@ impl CommandPalette {
 
     fn matches(&self, cx: &App) -> Vec<Item> {
         let query = self.input.read(cx).text();
-        if self.composing {
+        if self.no_move.is_some() && move_query(query).is_some() {
+            Vec::new()
+        } else if self.composing {
             commands(query).into_iter().filter(|item| item.action == Action::Run(Run::InsertFile)).collect()
         } else {
             matches(query, &self.folders, &self.hits).into_iter().filter(|item| {
@@ -286,8 +302,7 @@ impl CommandPalette {
     fn run(&mut self, matches: Vec<Item>, cx: &mut Context<Self>) {
         match matches.into_iter().nth(self.selected).map(|i| i.action) {
             Some(Action::Fill(text)) => {
-                self.input.update(cx, |input, cx| input.set_text(text, cx));
-                return;
+                return self.fill(text, cx);
             }
             Some(Action::Move(target)) => cx.emit(target),
             Some(Action::Run(run)) => cx.emit(run),
@@ -385,6 +400,10 @@ impl Render for CommandPalette {
                         None => selected.then(|| key_cap(&t, crate::shortcuts::label("enter"), true)),
                     }),
             );
+        }
+
+        if let Some(why) = self.no_move.clone().filter(|_| moving) {
+            list = list.child(div().debug_selector(|| "palette-no-move".into()).px(px(12.)).py(px(10.)).text_size(px(size::BODY)).text_color(t.ink2).child(why));
         }
 
         let input = div()
