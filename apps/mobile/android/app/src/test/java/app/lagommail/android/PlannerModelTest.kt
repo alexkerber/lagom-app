@@ -477,7 +477,7 @@ class OpenInboxTest {
         assertNull(planner.error)
 
         core.onGoogleSync = { throw MailException.Failed("offline") }
-        val expectedError = "Google Calendar and Tasks for ${tasksOnly.email}: offline"
+        val expectedError = listOf(granted, tasksOnly).joinToString("\n") { "Google Calendar and Tasks for ${it.email}: offline" }
         planner.refresh()
         assertEquals(expectedError, planner.error)
         planner.error = null

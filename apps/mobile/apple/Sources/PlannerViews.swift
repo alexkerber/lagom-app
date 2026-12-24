@@ -937,8 +937,11 @@ struct CalendarView: View {
                 }
                 .frame(maxHeight: .infinity)
             } else if !planner.calendarConnected && planner.range.isEmpty && planner.calendarGranted {
-                EmptyState(icon: "calendar", title: "Calendar not synced yet.", detail: "Your calendar shows here after the next sync.")
-                    .frame(maxHeight: .infinity)
+                ScrollView {
+                    EmptyState(icon: "calendar", title: "Calendar not synced yet.", detail: "Your calendar shows here after the next sync.")
+                        .containerRelativeFrame(.vertical)
+                }
+                .refreshable { await planner.refresh() }
             } else if !planner.calendarConnected && planner.range.isEmpty {
                 EmptyState(icon: "calendar", title: "Calendar needs a Google account.",
                            detail: "Add a Google account to see your calendar here.")

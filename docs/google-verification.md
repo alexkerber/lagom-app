@@ -251,7 +251,8 @@ This section is a plan, not a result.
 The restricted scope verification page says: "If you store or transmit restricted scope data on
 servers, then you need to complete a security assessment." lagom has no server. A connected agent
 can send data to its own AI service (section 4). Question for the review team: does lagom need the
-assessment? Not verified: the answer. No Google page that we read settles it.
+assessment? No Google page that we read settles it. On 2026-12-23 Google asked for level AL1 by
+2027-03-22. The question above is sent; the answer is open.
 
 If Google requires it, the assessment is yearly, by an assessor under CASA, at level AL1 or AL2.
 

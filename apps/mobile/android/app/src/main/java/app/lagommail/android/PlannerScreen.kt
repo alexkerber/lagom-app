@@ -791,7 +791,10 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
                 CalendarAccessButtons(planner, model, accounts)
             }
         } else if (!planner.calendarConnected && planner.week.isEmpty() && planner.calendarGranted) {
-            EmptyState(R.drawable.ic_calendar, "Calendar not synced yet.", Modifier.fillMaxSize(), "Your calendar shows here after the next sync.")
+            Refreshable(planner, { planner.refresh() }, Modifier.weight(1f)) {
+                EmptyState(R.drawable.ic_calendar, "Calendar not synced yet.", Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    "Your calendar shows here after the next sync.")
+            }
         } else if (!planner.calendarConnected && planner.week.isEmpty()) {
             EmptyState(R.drawable.ic_calendar, "Calendar needs a Google account.", Modifier.fillMaxSize(),
                 "Add a Google account to see your calendar here.")

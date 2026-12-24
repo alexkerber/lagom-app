@@ -94,15 +94,15 @@ final class PlannerModel {
     func refresh() async {
         if let core, !Storage.demo, device == nil {
             do {
+                // One alert, set after the last account: text that changes under an open alert may not show.
+                var failures: [String] = []
                 for account in try await core.accounts() where account.kind == "Google account" {
                     guard !Task.isCancelled else { return }
                     do { try await core.syncGoogle(accountId: account.id) }
-                    catch {
-                        let reason = "Google Calendar and Tasks for \(account.email): \(error.localizedDescription)"
-                        reportedSyncErrors.insert(reason)
-                        self.error = reason
-                    }
+                    catch { failures.append("Google Calendar and Tasks for \(account.email): \(error.localizedDescription)") }
                 }
+                reportedSyncErrors.formUnion(failures)
+                if !failures.isEmpty { self.error = failures.joined(separator: "\n") }
             } catch { self.error = error.localizedDescription }
         }
         await reload()

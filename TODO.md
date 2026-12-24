@@ -23,14 +23,12 @@
       - Desktop: a second account that waits for its turn, or shows only in the unified Inbox, can show "Nothing left." before its first Inbox sync starts. Loading rows follow only the current account's sync.
       - [ ] On iOS and Android, verify on device that My Tasks appears alongside Work and Private during the first mail import with Google Tasks access granted.
         #337 likely fixes this by refreshing Tasks while mail is still syncing.
-- [ ] Desktop Later count: Undo of a Later move after the snooze ran out counts the message again until the next store read.
 - [x] Desktop unified Inbox, Done, Sent and Later: Move to a folder on another account's row lists that account's folders and keeps the open account, the list and Undo.
 - [x] Desktop: a sync that removed the selected message while the palette was open selected the next row, and Enter then moved, deleted or marked that one. The palette now does nothing when the selection changed under it.
 - [ ] Google Tasks: any local change sends the whole task before the pull, so marking a task done can overwrite a note that another device just changed. Send only the changed fields, or use `If-Match`.
 - [ ] Google Tasks: a task edited offline on one device, and deleted and undone on another, comes back as two tasks. Nothing is lost.
 - [ ] `contacts::tests::lookup_50k_messages_under_5ms` can fail on a busy macOS CI runner: it times single lookups. It failed once and passed on a rerun.
 - [x] Done on snoozed mail that is already in Archive kept the snooze on desktop. The core now ends the snooze when a move has nothing to do, so desktop and mobile share one rule.
-- [ ] iOS and Android: pull to refresh in Calendar and To-do reloads only the local store. It should fetch from Google, as the Mail pull does.
 - [ ] The grouped search of the mobile apps took about 210 ms on 100 000 hits; the budget is 50 ms. The flat search on desktop sorts ids first and stays under it.
 - [ ] Seen while recording the Google verification demo on desktop 0.1.32. Not reproduced on purpose; check each one first.
       - Fixed: search showed the same message more than once.
@@ -40,8 +38,6 @@
       - Fixed: Backspace did not delete the selected task. It now does, with Undo.
 
 - [ ] Builds without Google sign-in list Gmail first under "Other mail" on iOS, Android and desktop. The row opens the shared address form, where a Gmail address uses an app password. Branch `gmail-app-password-row`; closes with its merged PR.
-- [ ] Mobile Calendar and To-do pull to refresh: when several Google accounts fail at once, only one alert shows and the others are lost.
-- [ ] Mobile Calendar: the "Calendar not synced yet." empty state has no pull to refresh.
 
 ## Privacy (audit 2026-11-25, after the T3 Code telemetry case)
 
@@ -85,6 +81,7 @@
 - [x] Google Limited Use and AI agents: checked against the Workspace API User Data and Developer Policy (updated 2026-09-03). A transfer is allowed for a user-facing feature that is visible and prominent, with the user's consent. Agent access is a Settings page, off until the user turns it on, with the disclosure next to the switch. The privacy page now has the Workspace Limited Use statement (branch `docs/limited-use`).
 - [ ] Google verification: Google asked on 2026-12-10 for user-facing justifications and a new demo video that shows each scope and its effect in the Google account. Texts and the video checklist are in `docs/google-verification.md`, section 6. Record the video, then save Data Access with the new link and reply to Google's mail.
 - [ ] Google verification: ask the review team to confirm that a user-connected local agent counts as a user-directed transfer. The policy does not name this case. The question is written in `docs/google-verification.md`, section 4a (and a second one on CASA in section 5); send it with the submission.
+- [ ] Google verification: Google asks for a yearly CASA assessment, level AL1, first due 2027-03-22. Asked on 2026-12-23 whether it applies to an app without a server. If it does, choose an assessor (2 to 6 weeks).
 - [x] Google OAuth: a later sign-in no longer re-requests an older full `auth/calendar` grant. It keeps other held scopes and asks for `calendar.events` and `calendar.calendarlist.readonly` (`keep_held_scopes`, unit test). Not verified: a real reauthentication against Google.
 - [x] `docs/ai-agents.md` no longer overstates three limits: it now says a Triage agent's draft syncs to the Drafts folder without a click, `draft delete` removes the agent's own draft (not to Trash), and a call whose account is removed while it runs leaves no audit row. Docs only; the code is unchanged.
 - [x] Google verification: the policy asks for prompt injection protection on restricted scopes ("Model Armor or other"). lagom's levels, confirmation sheet and untrusted-data rule are documented as that protection in `docs/google-verification.md`, section 4b.
