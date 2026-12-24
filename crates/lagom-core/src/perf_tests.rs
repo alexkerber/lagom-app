@@ -40,7 +40,7 @@ fn search_and_open_100k() {
     let mut db = rusqlite::Connection::open(store.path()).unwrap();
     let tx = db.transaction().unwrap();
     {
-        let mut insert = tx.prepare("INSERT INTO messages(account,folder,uid,message_id,thread_key,from_name,from_address,to_addresses,cc,subject,date,snippet,seen,flagged,has_attachments,size,body_text) VALUES(?1,?2,?3,'','','Alice','alice@example.com','budget@gmail.com','','Status update',?3,'',0,0,0,512,?4)").unwrap();
+        let mut insert = tx.prepare("INSERT INTO messages(account,folder,uid,message_id,thread_key,from_name,from_address,to_addresses,cc,subject,date,snippet,seen,flagged,has_attachments,size,body_text,thread_id) VALUES(?1,?2,?3,'','','Alice','alice@example.com','budget@gmail.com','','Status update',?3,'',0,0,0,512,?4,printf('thread-%d',?3/2))").unwrap();
         for uid in 1..=100_000 {
             let body = format!("sqlite common body unique{uid} {}", "message text ".repeat(30));
             insert.execute(params![a.id, f, uid, body]).unwrap();
@@ -51,6 +51,10 @@ fn search_and_open_100k() {
         assert!(!store.search(&a.id, query, i64::MAX, 50, 0).unwrap().is_empty(), "{query}");
         best(key, || { store.search(&a.id, query, i64::MAX, 50, 0).unwrap(); });
     }
+    // iOS and Android group the hits into conversations. The query as they send it: the last word matches its start.
+    let query = crate::store::fts_query("message sqlite").unwrap();
+    assert_eq!(store.search_conversations(Some(&a.id), &query, i64::MAX, 50, 0).unwrap().len(), 99);
+    best("search.grouped", || { store.search_conversations(Some(&a.id), &query, i64::MAX, 50, 0).unwrap(); });
     // What the reading pane reads when a message opens (main_window/live.rs).
     let id: i64 = db.query_row("SELECT id FROM messages WHERE uid=50000", [], |r| r.get(0)).unwrap();
     best("open.message", || {

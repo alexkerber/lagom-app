@@ -1,6 +1,6 @@
 use crate::{store::{MessageSummary, Store, SUMMARY_COLUMNS, VISIBLE_SUMMARY_COLUMNS, summary_row}, Result};
 use rusqlite::{params, OptionalExtension};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// References kept per message; the newest are the direct parents.
 const MAX_REFS: usize = 64;
@@ -188,18 +188,33 @@ impl Store {
     /// Count and page only matching messages, grouped by account and visible folder like desktop.
     pub fn search_conversations(&self, account: Option<&str>, query: &str, now: i64, limit: u32, offset: u32) -> Result<Vec<MessageSummary>> {
         if query.len() > 4096 { return Err(crate::Error::Invalid("search query too long")); }
-        let mut stmt = self.db.prepare(&format!("WITH hits AS MATERIALIZED (
-            SELECT m.id,m.account,coalesce(m.move_target,m.folder) AS folder,m.thread_id,m.date
-            FROM messages_fts JOIN messages m ON m.id=messages_fts.rowid
+        // The thread sits behind the body in the row, so only ids and dates are read for every hit. Each
+        // conversation then costs one row read and one index lookup, until the page is full.
+        let tx = self.db.unchecked_transaction()?;
+        let mut hits: Vec<(i64, i64)> = tx.prepare("SELECT m.date,m.id FROM messages_fts JOIN messages m ON m.id=messages_fts.rowid
             WHERE messages_fts MATCH ?1 AND (?2 IS NULL OR m.account=?2)
-                AND (m.snoozed_until IS NULL OR m.snoozed_until<=?3)),
-            page AS (SELECT account,folder,thread_id FROM (
-                SELECT *,row_number() OVER (PARTITION BY account,folder,thread_id ORDER BY date DESC,id DESC) AS position FROM hits)
-                WHERE position=1 ORDER BY date DESC,id DESC LIMIT ?4 OFFSET ?5)
-            SELECT {VISIBLE_SUMMARY_COLUMNS} FROM page JOIN hits h USING(account,folder,thread_id)
-            JOIN messages m ON m.id=h.id ORDER BY m.date DESC,m.id DESC"))?;
-        let rows = stmt.query_map(params![query, account, now, limit, offset], summary_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+                AND m.id NOT IN (SELECT id FROM messages INDEXED BY messages_later_date WHERE snoozed_until>?3)")?
+            .query_map(params![query, account, now], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        hits.sort_unstable_by_key(|&hit| std::cmp::Reverse(hit));
+        let mut left: HashSet<i64> = hits.iter().map(|hit| hit.1).collect();
+        let mut key = tx.prepare("SELECT account,thread_id,coalesce(move_target,folder) FROM messages WHERE id=?1")?;
+        let mut members = tx.prepare("SELECT id FROM messages INDEXED BY messages_visible_thread_folder
+            WHERE account=?1 AND thread_id=?2 AND coalesce(move_target,folder)=?3")?;
+        let mut summary = tx.prepare(&format!("SELECT {VISIBLE_SUMMARY_COLUMNS} FROM messages m WHERE m.id=?1"))?;
+        let mut rows = Vec::new();
+        let mut conversations = 0;
+        for (_, id) in hits {
+            if conversations == offset as u64 + limit as u64 { break; }
+            if !left.contains(&id) { continue; }
+            let (account, thread, folder): (String, String, i64) = key.query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            for member in members.query_map(params![account, thread, folder], |r| r.get::<_, i64>(0))? {
+                let member = member?;
+                if left.remove(&member) && conversations >= offset as u64 { rows.push(summary.query_row([member], summary_row)?); }
+            }
+            conversations += 1;
+        }
+        rows.sort_unstable_by_key(|m| std::cmp::Reverse((m.date, m.id)));
+        Ok(rows)
     }
 
     /// Pages conversations, then includes every member in the selected folder/view.
@@ -319,6 +334,42 @@ mod tests {
                         assert_eq!(s.list_conversations(&account, view, now, limit as u32).unwrap(), expected,
                             "folder={view:?}, now={now}, limit={limit}");
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn grouped_search_pages_match_the_flat_search() {
+        let (_dir, s, account, folder) = fixture();
+        let (imap, smtp) = crate::presets::servers("other@fastmail.com").unwrap();
+        let other = Account::new("other@fastmail.com".into(), imap, smtp).unwrap();
+        s.save_account(&other).unwrap();
+        let other_folder = s.save_folder(&other.id, "INBOX", None, FolderRole::Inbox).unwrap();
+        for (account, folder) in [(&account, folder), (&other.id, other_folder)] {
+            let archive = s.save_folder(account, "Archive", None, FolderRole::Archive).unwrap();
+            for uid in 1..=48 {
+                let id = s.save_message(&Message { summary: MessageSummary {
+                    account: account.clone(), folder: if uid % 3 == 0 { archive } else { folder }, uid,
+                    date: (uid * 7 % 13) as i64, message_id: format!("{uid}@test"), thread_refs: format!("thread-{}@test", uid % 8),
+                    subject: if uid % 5 == 0 { "other" } else { "needle" }.into(), ..Default::default()
+                }, ..Default::default() }).unwrap();
+                if uid % 7 == 0 { s.snooze(id, Some(100)).unwrap(); }
+                if uid % 11 == 0 { s.begin_move(id, archive).unwrap(); }
+            }
+        }
+        for scope in [None, Some(account.as_str()), Some(other.id.as_str())] {
+            for now in [0, 100] {
+                let flat = s.search_accounts(scope, "needle", now, 1000, 0).unwrap();
+                let key = |m: &MessageSummary| (m.account.clone(), m.folder, m.thread_id.clone());
+                let mut groups = Vec::new();
+                for m in &flat { if !groups.contains(&key(m)) { groups.push(key(m)); } }
+                assert!(groups.len() > 8 && flat.len() > groups.len());
+                for (limit, offset) in [(1, 0), (3, 0), (3, 3), (5, 6), (100, 0), (3, 100)] {
+                    let page: Vec<_> = groups.iter().skip(offset).take(limit).collect();
+                    let expected: Vec<_> = flat.iter().filter(|m| page.contains(&&key(m))).cloned().collect();
+                    assert_eq!(s.search_conversations(scope, "needle", now, limit as u32, offset as u32).unwrap(), expected,
+                        "scope={scope:?}, now={now}, limit={limit}, offset={offset}");
                 }
             }
         }
