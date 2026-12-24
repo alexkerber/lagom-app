@@ -14,6 +14,7 @@ tolerance = 2.0
 "search.common" = { max = 50, unit = "ms", why = "Local search, 100 000 messages" }
 "search.from" = { max = 50, unit = "ms", why = "Local search, 100 000 messages" }
 "search.subject" = { max = 50, unit = "ms", why = "Local search, 100 000 messages" }
+"search.grouped" = { max = 50, unit = "ms", why = "Local search on iOS and Android, 100 000 messages in conversations of two" }
 "open.message" = { max = 16, unit = "ms", why = "Open a message from the local store: store reads at 100k" }
 "reload.ui_thread_background" = { max = 8, unit = "ms", why = "Key press to updated frame: reload() on the UI thread at 100k; applying the read result is not timed" }
 "reload.ui_thread_jump" = { max = 8, unit = "ms", why = "Open a message from search, a notification or a task: the jump on the UI thread at 100k; applying the read result is not timed" }

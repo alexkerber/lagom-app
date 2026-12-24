@@ -29,7 +29,6 @@
 - [ ] Google Tasks: a task edited offline on one device, and deleted and undone on another, comes back as two tasks. Nothing is lost.
 - [ ] `contacts::tests::lookup_50k_messages_under_5ms` can fail on a busy macOS CI runner: it times single lookups. It failed once and passed on a rerun.
 - [x] Done on snoozed mail that is already in Archive kept the snooze on desktop. The core now ends the snooze when a move has nothing to do, so desktop and mobile share one rule.
-- [ ] The grouped search of the mobile apps took about 210 ms on 100 000 hits; the budget is 50 ms. The flat search on desktop sorts ids first and stays under it.
 - [ ] Seen while recording the Google verification demo on desktop 0.1.32. Not reproduced on purpose; check each one first.
       - Fixed: search showed the same message more than once.
       - Fixed: a completed task could not be marked not done again.
