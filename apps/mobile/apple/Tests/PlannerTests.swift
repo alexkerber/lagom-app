@@ -549,7 +549,7 @@ extension PresentationTests {
         XCTAssertNil(planner.error)
 
         core.rejectGoogleSync = true
-        let expectedError = "Google Calendar and Tasks for \(tasksOnly.email): It is no longer here."
+        let expectedError = [granted, tasksOnly].map { "Google Calendar and Tasks for \($0.email): It is no longer here." }.joined(separator: "\n")
         await planner.refresh()
         XCTAssertEqual(planner.error, expectedError)
         planner.error = nil
