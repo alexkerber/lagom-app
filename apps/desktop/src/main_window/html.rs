@@ -722,6 +722,30 @@ mod tests {
     }
 
     #[gpui::test]
+    fn remote_images_button_does_not_move_the_mail(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "html", window, cx));
+        let id = view.update(cx, |v, _| {
+            let id = v.inbox.single().unwrap();
+            // The web view reports the remote images, and test windows have none. Linux reads them from `rich`.
+            v.web.has_remote = true;
+            let mut rich = crate::rich::Rich::new("");
+            rich.has_remote = true;
+            v.inbox.mail[id].rich = Some(Arc::new(rich));
+            id
+        });
+        for width in [super::super::MIN_WINDOW.0, 800., 900., 1000., 1200., 1440.] {
+            cx.simulate_resize(size(px(width), px(800.)));
+            let mut top = |loaded| {
+                view.update(cx, |v, cx| { v.inbox.mail[id].remote = loaded; cx.notify(); });
+                cx.run_until_parked();
+                cx.debug_bounds("reading-subject").unwrap().top()
+            };
+            assert_eq!(top(true), top(false), "window {width} px wide");
+            assert!(cx.debug_bounds("Load remote images").is_some());
+        }
+    }
+
+    #[gpui::test]
     fn html_reply_keeps_the_quote_under_the_editor(cx: &mut gpui::TestAppContext) {
         let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "compose-quote", window, cx));
         cx.run_until_parked();

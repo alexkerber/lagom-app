@@ -2712,7 +2712,8 @@ impl MainWindow {
                     .child(polish::toolbar_menu(t, self.message_menu == Some(polish::TOOLBAR_MENU), trash, self.inbox.selection_unread(), false,
                         cx.listener(|this, action: &polish::MessageAction, window, cx| this.toolbar_action(*action, window, cx))))
                     .when((web || m.rich.is_some()) && self.web.has_remote && !m.remote, |d| {
-                        d.child(button(t, "Load remote images", None).on_click(cx.listener(move |this, _, _, cx| {
+                        // An icon: the words wrapped the row in a narrow window and pushed the mail down.
+                        d.child(icon_button(t, "Load remote images", "icons/image.svg", "Load remote images").on_click(cx.listener(move |this, _, _, cx| {
                             this.inbox.mail[id].remote = true;
                             cx.notify();
                         })))

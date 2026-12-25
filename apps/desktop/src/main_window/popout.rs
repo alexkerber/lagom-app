@@ -190,7 +190,7 @@ impl Render for MessageWindow {
                     .child(polish::toolbar_menu(&t, self.more, in_trash, unread, false,
                         cx.listener(|this, action: &polish::MessageAction, _, cx| this.more_action(*action, cx))))
                     .when((web || m.rich.is_some()) && self.web.has_remote && !m.remote, |d| {
-                        d.child(button(&t, "Load remote images", None).on_click(cx.listener(move |this, _, _, cx| {
+                        d.child(icon_button(&t, "Load remote images", "icons/image.svg", "Load remote images").on_click(cx.listener(move |this, _, _, cx| {
                             this.main.update(cx, |main, _, cx| {
                                 main.inbox.mail[id].remote = true;
                                 cx.notify();
