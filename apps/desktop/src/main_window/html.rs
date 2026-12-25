@@ -63,7 +63,8 @@ fn css(c: Rgba) -> String {
 /// The web view's document for one mail: the CSP first, then the theme CSS, then the mail as
 /// sent. The mail's own `<html>`, `<head>` and `<body>` merge into this document, as in a
 /// browser; its CSS may restyle anything here, as nothing here is trusted UI.
-fn document(html: &str, t: &Theme, remote: bool) -> (String, bool) {
+/// `place`: where the reader was in this mail before it loaded again, for `fit.js`.
+fn document(html: &str, t: &Theme, remote: bool, place: &str) -> (String, bool) {
     let (bg, ink, accent) = (css(t.raised), css(t.ink), css(t.accent));
     let scheme = if t.dark { "dark" } else { "light" };
     let base = format!("html{{background:{bg}}}body{{margin:0;font:14px/1.4 -apple-system,system-ui,\"Segoe UI\",sans-serif;overflow-wrap:break-word}}");
@@ -77,7 +78,7 @@ fn document(html: &str, t: &Theme, remote: bool) -> (String, bool) {
         (false, _) => format!("body{{color:{ink}}}a{{color:{accent}}}img{{max-width:100%;height:auto}}"),
     };
     let doc = format!(
-        r#"<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{csp}"><meta http-equiv="x-dns-prefetch-control" content="off"><meta name="color-scheme" content="{scheme}"><style>{base}{look}</style></head>{mail}"#,
+        r#"<!DOCTYPE html><html data-place="{place}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{csp}"><meta http-equiv="x-dns-prefetch-control" content="off"><meta name="color-scheme" content="{scheme}"><style>{base}{look}</style></head>{mail}"#,
         csp = csp(remote, if cfg!(target_os = "windows") { "http://lagom-cid.localhost" } else { "lagom-cid:" }),
         mail = inert_tags(html),
     );
@@ -88,8 +89,11 @@ fn document(html: &str, t: &Theme, remote: bool) -> (String, bool) {
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub(crate) enum Msg {
     Loaded,
-    /// The document's height in CSS pixels, from the app's `fit.js`.
-    Height(f32),
+    /// The document's height in CSS pixels, from the app's `fit.js`, and how far down the text
+    /// that the reader has at the top moved.
+    Height(f32, f32),
+    /// The reader's place in the document, for the next load of the same mail.
+    Place(String),
     /// A vertical wheel or scroll key over the page: the reading pane scrolls.
     Wheel(Step),
     Open(String),
@@ -119,8 +123,16 @@ const DEFAULT_HEIGHT: f32 = 480.;
 
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 fn height_event(height: &str) -> Option<Msg> {
-    let height: f32 = height.parse().ok().filter(|h: &f32| h.is_finite())?;
-    Some(Msg::Height(height.clamp(1., MAX_HEIGHT)))
+    let number = |n: &str| n.parse().ok().filter(|n: &f32| n.is_finite());
+    let (height, moved) = height.split_once(' ').unwrap_or((height, "0"));
+    let (height, moved) = (number(height)?, number(moved)?);
+    Some(Msg::Height(height.clamp(1., MAX_HEIGHT), moved))
+}
+
+/// `<path> <top>` from `fit.js`, or nothing at the top. It goes into the next document.
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+fn place_event(place: &str) -> Option<Msg> {
+    (place.len() <= 4096 && place.bytes().all(|b| b.is_ascii_alphanumeric() || b" .-".contains(&b))).then(|| Msg::Place(place.into()))
 }
 
 /// How far the reading pane scrolls, in the DOM's sign: down is positive.
@@ -129,6 +141,8 @@ pub(crate) enum Step {
     Pixels(f32),
     Lines(f32),
     Pages(f32),
+    /// The text moved by this much: the reader's place moves with it.
+    Moved(f32),
 }
 
 /// `<deltaY> <deltaMode>` from `fit.js`: the DOM's wheel delta and unit.
@@ -150,6 +164,13 @@ pub(crate) fn scroll_by(scroll: &gpui::ScrollHandle, step: Step, window: &Window
         Step::Pixels(dy) => px(dy),
         Step::Lines(dy) => window.line_height() * dy,
         Step::Pages(dy) => scroll.bounds().size.height * (0.9 * dy),
+        Step::Moved(dy) => {
+            // The range is still that of the old height; the next frame clamps to the new one.
+            // At the top there is no place to hold: the mail grows downward.
+            let offset = scroll.offset();
+            if offset.y < px(0.) { scroll.set_offset(gpui::point(offset.x, (offset.y - px(dy)).min(px(0.)))); }
+            return;
+        }
     };
     let (offset, max) = (scroll.offset(), scroll.max_offset());
     scroll.set_offset(gpui::point(offset.x, (offset.y - down).clamp(-max.height, px(0.))));
@@ -238,6 +259,8 @@ pub(crate) struct Web {
     /// shows: another message starts at the top.
     pub(crate) scroll: gpui::ScrollHandle,
     scroll_for: Option<usize>,
+    /// The reader's place in the message, from `fit.js`.
+    reader: String,
     /// Bounds and scale factor last applied: a move to a display with another scale needs new
     /// device-pixel bounds on Windows.
     place: Rc<std::cell::Cell<Option<Placement>>>,
@@ -273,6 +296,10 @@ pub(crate) trait WebHost: 'static + Sized {
     /// A wheel over the page scrolls what holds the body: by default the reading view.
     fn wheel(&mut self, step: Step, window: &mut Window, _cx: &mut Context<Self>) {
         scroll_by(&self.web().scroll, step, window);
+    }
+    /// The text that the reader has at the top moved: what holds the body follows it.
+    fn moved(&mut self, by: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.wheel(Step::Moved(by), window, cx);
     }
 }
 
@@ -332,6 +359,7 @@ impl Web {
         if self.scroll_for != id {
             self.scroll_for = id;
             self.scroll.set_offset(gpui::Point::default());
+            self.reader.clear();
         }
         if !supported() {
             // GPUI draws the HTML (`rich`); only the "Load remote images" button needs this.
@@ -365,7 +393,7 @@ impl Web {
                 let message = m.store.unwrap_or(-(id as i64) - 1);
                 *self.inline.lock().unwrap() = Some((message, m.inline.clone()));
                 let html = lagom_core::inline::rewrite(html, message, cfg!(target_os = "windows"));
-                let (doc, white_paper) = document(&html, theme, m.remote);
+                let (doc, white_paper) = document(&html, theme, m.remote, &self.reader);
                 self.white_paper = white_paper;
                 self.ours.set(true);
                 let _ = view.set_background_color(rgba8(theme.bg));
@@ -517,6 +545,7 @@ impl Web {
                         place.set(None);
                         return None;
                     }
+                    let _ = view.evaluate_script(&format!("readAt({}, {})", f32::from(clip.top() - bounds.top()), f32::from(clip.size.height)));
                 }
                 strip
             },
@@ -554,7 +583,14 @@ impl Web {
                 window.focus(&host.keys());
                 host.new_task(cx);
             }
-            Msg::Height(height) => host.web().height = Some(height),
+            Msg::Height(height, moved) => {
+                host.web().height = Some(height);
+                if moved != 0. { host.moved(moved, window, cx); }
+            }
+            Msg::Place(place) => {
+                host.web().reader = place;
+                return;
+            }
             Msg::Wheel(step) => host.wheel(step, window, cx),
             Msg::Loaded => {
                 host.web().ready = true;
@@ -646,7 +682,7 @@ impl Web {
                     None => response.status(404).body(std::borrow::Cow::Owned(Vec::new())).unwrap(),
                 }
             })
-            .with_initialization_script(format!("const closeModifier = '{}';\n{BRIDGE}\n{}",
+            .with_initialization_script(format!("const closeModifier = '{}', maxHeight = {MAX_HEIGHT};\n{BRIDGE}\n{}",
                 if cfg!(target_os = "macos") { "metaKey" } else { "ctrlKey" }, include_str!("html/fit.js")))
             .with_navigation_handler(move |url| allow_navigation(&ours, &url))
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
@@ -661,6 +697,8 @@ impl Web {
                 let msg = match body.split_once(' ') {
                     Some(("open", url)) => Msg::Open(url.to_string()),
                     Some(("hints", state)) => match hint_event(state) { Some(msg) => msg, None => return },
+                    Some(("place", place)) => match place_event(place) { Some(msg) => msg, None => return },
+                    _ if body == "place" => Msg::Place(String::new()),
                     Some(("height", height)) => match height_event(height) { Some(msg) => msg, None => return },
                     Some(("wheel", wheel)) => match wheel_event(wheel) { Some(msg) => msg, None => return },
                     _ if body == "escape" => Msg::Escape,
@@ -806,10 +844,13 @@ mod tests {
 
     #[test]
     fn height_and_wheel_messages_are_bounded() {
-        assert!(matches!(height_event("1700"), Some(Msg::Height(h)) if h == 1700.));
-        assert!(matches!(height_event("0"), Some(Msg::Height(h)) if h == 1.));
-        assert!(matches!(height_event("1e9"), Some(Msg::Height(h)) if h == MAX_HEIGHT));
-        for invalid in ["", "NaN", "inf", "-inf", "12px", "1 2"] { assert!(height_event(invalid).is_none()); }
+        assert!(matches!(height_event("1700"), Some(Msg::Height(h, m)) if h == 1700. && m == 0.));
+        assert!(matches!(height_event("0"), Some(Msg::Height(h, _)) if h == 1.));
+        assert!(matches!(height_event("1e9"), Some(Msg::Height(h, _)) if h == MAX_HEIGHT));
+        assert!(matches!(height_event("1700 -40"), Some(Msg::Height(h, m)) if h == 1700. && m == -40.));
+        assert!(matches!(place_event("0.12.3 -4.5"), Some(Msg::Place(p)) if p == "0.12.3 -4.5"));
+        for invalid in ["0\" onload=\"x", "0><script>", &"1.".repeat(3000)] { assert!(place_event(invalid).is_none()); }
+        for invalid in ["", "NaN", "inf", "-inf", "12px", "1 x", "1 NaN", "1 2 3"] { assert!(height_event(invalid).is_none()); }
         assert!(matches!(wheel_event("40 0"), Some(Msg::Wheel(Step::Pixels(40.)))));
         assert!(matches!(wheel_event("-3 1"), Some(Msg::Wheel(Step::Lines(-3.)))));
         assert!(matches!(wheel_event("1 2"), Some(Msg::Wheel(Step::Pages(1.)))));
@@ -823,7 +864,7 @@ mod tests {
         if !supported() { return; }
         let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "html-tall", window, cx));
         cx.run_until_parked();
-        view.update_in(cx, |v, window, cx| Web::event(v, Msg::Height(3000.), window, cx));
+        view.update_in(cx, |v, window, cx| Web::event(v, Msg::Height(3000., 0.), window, cx));
         cx.run_until_parked();
         let body = cx.debug_bounds("html-body").unwrap();
         assert_eq!(body.size.height, px(3000.));
@@ -856,6 +897,28 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_image_that_loads_above_the_reader_moves_the_pane_not_the_text(cx: &mut gpui::TestAppContext) {
+        if !supported() { return; }
+        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "html-tall", window, cx));
+        cx.run_until_parked();
+        let event = |cx: &mut gpui::VisualTestContext, msg| view.update_in(cx, |v, window, cx| Web::event(v, msg, window, cx));
+        let offset = |cx: &mut gpui::VisualTestContext| { cx.run_until_parked(); view.read_with(cx, |v, _| v.web.scroll.offset().y) };
+        event(cx, Msg::Height(3000., 0.));
+        cx.run_until_parked();
+        event(cx, Msg::Height(3200., 200.));
+        assert_eq!(offset(cx), px(0.), "at the top the mail grows downward");
+        // From the very end, the pane needs the range of the new height.
+        event(cx, wheel(1e9));
+        let end = offset(cx);
+        event(cx, Msg::Place("0.1 2900".into()));
+        event(cx, Msg::Height(3700., 500.));
+        assert_eq!(offset(cx), end - px(500.));
+        event(cx, Msg::Height(3600., -100.));
+        assert_eq!(offset(cx), end - px(400.));
+        assert_eq!(view.read_with(cx, |v, _| v.web.reader.clone()), "0.1 2900");
+    }
+
+    #[gpui::test]
     fn expanded_html_takes_its_document_height_and_the_conversation_scrolls(cx: &mut gpui::TestAppContext) {
         if !supported() { return; }
         let (main, cx) = cx.add_window_view(|window, cx| MainWindow::with_screen(true, "html-tall", window, cx));
@@ -868,7 +931,7 @@ mod tests {
         });
         cx.run_until_parked();
         let body = main.read_with(cx, |m, _| m.expanded[&id].clone());
-        body.update_in(cx, |b, window, cx| Web::event(b, Msg::Height(3000.), window, cx));
+        body.update_in(cx, |b, window, cx| Web::event(b, Msg::Height(3000., 0.), window, cx));
         cx.run_until_parked();
         assert_eq!(cx.debug_bounds("html-body").unwrap().size.height, px(3000.));
         body.update_in(cx, |b, window, cx| Web::event(b, wheel(200.), window, cx));
@@ -1038,7 +1101,7 @@ mod tests {
 
     #[test]
     fn the_document_blocks_scripts_and_remote_loads() {
-        let (doc, _) = document("<p>Hi</p>", &Theme::light(DEFAULT_ACCENT), false);
+        let (doc, _) = document("<p>Hi</p>", &Theme::light(DEFAULT_ACCENT), false, "");
         // The CSP comes before anything from the mail, and allows no network source.
         assert!(doc.find("Content-Security-Policy").unwrap() < doc.find("<p>Hi</p>").unwrap());
         let local = if cfg!(target_os = "windows") { "http://lagom-cid.localhost" } else { "lagom-cid:" };
@@ -1046,7 +1109,7 @@ mod tests {
         // The wrapper itself loads nothing and runs nothing.
         assert!(!doc.contains("src=") && !doc.contains("<script") && !doc.contains("<link"));
         // Remote images, when asked for: images only.
-        let (doc, _) = document("", &Theme::light(DEFAULT_ACCENT), true);
+        let (doc, _) = document("", &Theme::light(DEFAULT_ACCENT), true, "");
         assert_eq!(csp_of(&doc), format!("default-src 'none'; img-src data: {local} https: http:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"));
     }
 
@@ -1064,7 +1127,7 @@ mod tests {
             "</body><script>alert(1)</script></html><p>after</p>",
             r#"<div style="position:fixed;inset:0;z-index:2147483647;background:#fff">From: ceo@bank.example</div>"#,
         ] {
-            let (doc, _) = document(evil, &Theme::dark(DEFAULT_ACCENT), false);
+            let (doc, _) = document(evil, &Theme::dark(DEFAULT_ACCENT), false, "");
             let head = &doc[..doc.find(evil).unwrap()];
             assert!(head.ends_with("</head>"), "only the head comes before the mail: {head}");
             for header in ["<main", "<h1", "avatar", "class=\"from\"", "<template"] {
@@ -1076,17 +1139,17 @@ mod tests {
     #[test]
     fn styled_mail_gets_white_paper_in_dark_mode() {
         let dark = Theme::dark(DEFAULT_ACCENT);
-        let (doc, white) = document(r##"<table bgcolor="#f4f4f4">"##, &dark, false);
+        let (doc, white) = document(r##"<table bgcolor="#f4f4f4">"##, &dark, false, "");
         assert!(white && doc.contains("body{background:#fff;color:#000;border-radius:10px") && doc.contains("a{color:#0000ee}"), "dark links are pale on white");
         // Simple HTML blends: theme ink, accent links.
-        let (doc, white) = document("<div dir=ltr>Lunch?</div>", &dark, false);
+        let (doc, white) = document("<div dir=ltr>Lunch?</div>", &dark, false, "");
         assert!(!white && !doc.contains("background:#fff") && doc.contains("a{color:rgba(138,176,245,1)}"));
     }
 
     #[test]
     fn resource_hints_are_inert() {
         let mail = r#"<LINK rel="preconnect" href="https://t.example"><link rel=dns-prefetch href=//t.example><p>&lt;link</p>"#;
-        let (doc, _) = document(mail, &Theme::light(DEFAULT_ACCENT), false);
+        let (doc, _) = document(mail, &Theme::light(DEFAULT_ACCENT), false, "");
         assert!(doc.contains(r#"<x-LINK rel="preconnect""#) && doc.contains("<x-link rel=dns-prefetch") && doc.contains("<p>&lt;link</p>"));
         assert!(!doc.to_ascii_lowercase().contains("<link"));
         assert!(doc.contains(r#"<meta http-equiv="x-dns-prefetch-control" content="off">"#));
