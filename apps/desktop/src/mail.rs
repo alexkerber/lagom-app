@@ -227,6 +227,8 @@ pub struct Snapshot {
     /// When the next message on Later comes back.
     pub next_due: Option<i64>,
     pub account_unread: std::collections::HashMap<String, [usize; 3]>,
+    /// Accounts whose Inbox has never finished a sync.
+    pub unsynced: std::collections::HashSet<String>,
     pub more: bool,
 }
 
@@ -275,7 +277,7 @@ pub fn load(store: &lagom_core::store::Store, account: &str, view: View, limit: 
         }
     }
     let next_due = store.next_snooze(account, now)?;
-    Ok(Snapshot { inbox, later_unread: store.later_unread(account, now)?, folders, open, next_due, account_unread: Default::default(), more: false })
+    Ok(Snapshot { inbox, later_unread: store.later_unread(account, now)?, folders, open, next_due, account_unread: Default::default(), unsynced: Default::default(), more: false })
 }
 
 /// System mailboxes and Later merge bounded pages; custom folders stay with the current account.
@@ -298,6 +300,7 @@ pub fn load_accounts(store: &lagom_core::store::Store, accounts: &[lagom_core::a
         let unread = [FolderRole::Inbox, FolderRole::Archive, FolderRole::Sent].map(|role|
             folders.iter().filter(|f| f.role == role).map(|f| f.unread as usize).sum());
         result.account_unread.insert(account.id.clone(), unread);
+        if !folders.iter().any(|f| f.role == FolderRole::Inbox && !f.never_synced()) { result.unsynced.insert(account.id.clone()); }
         if account.id == current { continue; }
         let other_view = match role {
             Some(FolderRole::Inbox) => View::Inbox,

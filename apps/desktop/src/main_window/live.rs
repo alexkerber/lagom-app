@@ -940,8 +940,9 @@ impl MainWindow {
         self.event_worker_gone();
         let deletion_unconfirmed = self.delete_worker_gone();
         let Some(live) = &mut self.live else { return };
-        // No worker publishes a finish any more; a sync left "Syncing" would keep loading rows up.
-        for state in live.sync.values_mut() {
+        // No worker publishes a finish any more; a sync left "Syncing" or waiting would keep loading rows up.
+        for account in &live.accounts {
+            let state = live.sync.entry(account.id.clone()).or_insert(SyncState::Syncing);
             if matches!(state, SyncState::Syncing | SyncState::SigningIn) { *state = SyncState::Failed("Mail stopped working".into()); }
         }
         live.pending.borrow_mut().clear();
@@ -1327,18 +1328,20 @@ impl MainWindow {
         }
     }
 
-    /// The list on screen has no landed read yet (startup, another account or folder), or a new
+    /// The list on screen has no landed read yet (startup, another account or folder), or an
     /// account's Inbox is still on its first sync, so its rows are unknown rather than none.
     pub(super) fn list_loading(&self) -> bool {
         self.demo_loading || self.read_key().is_some_and(|k| self.inbox.landed.as_ref() != Some(&k.list()))
             || self.first_inbox_sync()
     }
 
-    /// The Inbox is open while the current account's first sync of it runs.
+    /// The Inbox is open while the first sync of an account it shows runs, or waits for its turn (no state yet).
+    /// Older stored mail keeps its Load more button instead.
     fn first_inbox_sync(&self) -> bool {
         let Some(live) = &self.live else { return false };
-        self.inbox.first_sync && self.inbox.open.is_none()
-            && live.account().is_some_and(|a| matches!(live.sync.get(&a.id), Some(SyncState::Syncing | SyncState::SigningIn)))
+        self.inbox.open.is_none() && !self.has_more() && !live.bridge.stopped() && live.accounts.iter()
+            .filter(|a| self.inbox.account_filter.as_ref().is_none_or(|id| *id == a.id))
+            .any(|a| self.inbox.unsynced.contains(&a.id) && matches!(live.sync.get(&a.id), None | Some(SyncState::Syncing | SyncState::SigningIn)))
     }
 
     /// A sync or sign-in runs now. No state yet is not one: an account waiting for a new sign-in has none.
@@ -1942,6 +1945,56 @@ mod tests {
     }
 
     #[gpui::test]
+    fn loading_rows_wait_for_every_shown_account_s_first_sync(cx: &mut TestAppContext) {
+        use lagom_core::store::FolderRole;
+        let (view, cx, rx) = window(cx);
+        let loading = |cx: &mut VisualTestContext| { cx.run_until_parked(); view.read_with(cx, |v, _| v.list_loading()) };
+        // The first account is synced and empty. The second waits for its turn: no state yet.
+        let (first, second, inbox) = view.update(cx, |v, cx| {
+            let live = v.live.as_mut().unwrap();
+            let first = live.accounts[0].clone();
+            let second = Account::new("second@lagom.test".into(), first.imap.clone(), first.smtp.clone()).unwrap();
+            live.store.save_account(&second).unwrap();
+            let synced = live.store.folders(&first.id, now()).unwrap()[0].id;
+            Store::open(live.store.path()).unwrap().finish_sync(synced, &HashSet::new(), 0, Some(1), None).unwrap();
+            let inbox = live.store.save_folder(&second.id, "INBOX", Some("/"), FolderRole::Inbox).unwrap();
+            live.sync.insert(first.id.clone(), SyncState::Synced(0));
+            live.accounts.push(second.clone());
+            v.inbox = Inbox::live();
+            v.reload(cx);
+            (first.id, second.id, inbox)
+        });
+        assert!(loading(cx), "the unified Inbox waits for the second account");
+        view.update(cx, |v, cx| { v.inbox.account_filter = Some(first.clone()); v.reload(cx); });
+        assert!(!loading(cx), "the first account alone is at inbox zero");
+        view.update(cx, |v, cx| v.switch_account(1, cx));
+        assert!(loading(cx), "the second account alone has not started");
+        for (state, loads) in [(SyncState::Syncing, true), (SyncState::ReauthRequired, false), (SyncState::Failed("offline".into()), false)] {
+            view.update(cx, |v, _| { v.live.as_mut().unwrap().sync.insert(second.clone(), state); });
+            assert_eq!(loading(cx), loads);
+        }
+        // A worker that stops before the second account's turn ends loading.
+        view.update(cx, |v, _| { v.live.as_mut().unwrap().sync.remove(&second); });
+        assert!(loading(cx));
+        view.update(cx, |v, cx| v.worker_gone(cx));
+        assert!(!loading(cx), "a stopped worker never gets to it");
+        // Its Inbox is synced and empty: inbox zero for both.
+        view.update(cx, |v, cx| {
+            let live = v.live.as_mut().unwrap();
+            live.sync.insert(second.clone(), SyncState::Syncing);
+            Store::open(live.store.path()).unwrap().finish_sync(inbox, &HashSet::new(), 0, Some(1), None).unwrap();
+            v.inbox.account_filter = None;
+            v.reload(cx);
+        });
+        assert!(!loading(cx));
+        // An account the stopped worker never removed comes back without a state.
+        view.update(cx, |v, _| { v.live.as_mut().unwrap().sync.remove(&second); v.inbox.unsynced.insert(second.clone()); });
+        assert!(loading(cx));
+        drop(rx);
+        assert!(!loading(cx));
+    }
+
+    #[gpui::test]
     fn loading_rows_stand_in_for_inbox_zero_until_the_first_read_lands(cx: &mut TestAppContext) {
         INLINE_READS.set(false);
         let (view, cx, _rx) = window(cx);
@@ -1951,7 +2004,12 @@ mod tests {
             (cx.debug_bounds("list-loading").is_some(), cx.debug_bounds("empty-mailbox").is_some())
         };
         // Startup: the read runs in the background and nothing is known yet.
-        view.update(cx, |v, cx| { v.inbox = Inbox::live(); v.reload(cx); });
+        view.update(cx, |v, cx| {
+            let live = v.live.as_mut().unwrap();
+            live.sync.insert(live.accounts[0].id.clone(), SyncState::Synced(0));
+            v.inbox = Inbox::live();
+            v.reload(cx);
+        });
         assert!(view.read_with(cx, |v, _| v.list_loading()));
         assert_eq!(drawn(cx), (true, false), "loading, not inbox zero");
         // A read with no rows: now the inbox really is at zero.

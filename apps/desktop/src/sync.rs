@@ -174,6 +174,8 @@ impl Bridge {
     #[cfg(test)]
     pub fn same_worker(&self, other: &Self) -> bool { self.0.same_channel(&other.0) }
 
+    pub fn stopped(&self) -> bool { self.0.is_closed() }
+
     /// False when the worker has stopped (it could not open the store, or it panicked).
     #[must_use]
     pub fn send(&self, cmd: Cmd) -> bool {
@@ -787,7 +789,11 @@ impl Worker {
         self.sync_drafts(only.as_deref()).await;
         let accounts = self.store.accounts().unwrap_or_default();
         for account in accounts.into_iter().filter(|a| only.as_ref().is_none_or(|id| *id == a.id)) {
-            if self.reauth_required.contains(&account.id) { continue; }
+            if self.reauth_required.contains(&account.id) {
+                // A window opened since then does not know why this account never syncs.
+                self.emit(Event::Sync(account.id, SyncState::ReauthRequired));
+                continue;
+            }
             if !inbox_only { self.sync_calendar(&account); }
             if self.reauth_required.contains(&account.id) { continue; }
             self.emit(Event::Sync(account.id.clone(), SyncState::Syncing));
@@ -2021,6 +2027,8 @@ mod tests {
         worker.require_reauth(&account.id);
         assert!(matches!(out.try_recv().unwrap(), Event::ReauthRequired(id) if id == account.id));
         worker.sync(None, false, &mut rx).await;
+        // A window opened after the sign-in was required learns it here.
+        assert!(matches!(out.try_recv().unwrap(), Event::Sync(id, SyncState::ReauthRequired) if id == account.id));
         worker.send(&id).await;
         assert!(out.try_recv().is_err(), "paused accounts must not reach credentials or network");
         worker.quick(Cmd::Reauthenticate(account.id.clone())).await;

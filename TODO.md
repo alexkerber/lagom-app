@@ -20,7 +20,6 @@
 - [ ] First sign-in to a large Gmail inbox (measured with a real account, release 0.1.32 desktop, debug iOS simulator and Android emulator):
       - iOS: the mail list shows placeholders for about 2 minutes (screen recording, consent to first row) while the tab badge already counts unread mail and the header says "500 left · syncing". Show stored messages as they arrive. #337 shows rows as they arrive; not measured on a device.
       - iOS and Android Calendar show "Calendar not synced yet." right after sign-in, although sign-in should refresh the planner first (see the item above). #337 refreshes the planner during sign-in; not measured on a device.
-      - Desktop: a second account that waits for its turn, or shows only in the unified Inbox, can show "Nothing left." before its first Inbox sync starts. Loading rows follow only the current account's sync.
       - [ ] On iOS and Android, verify on device that My Tasks appears alongside Work and Private during the first mail import with Google Tasks access granted.
         #337 likely fixes this by refreshing Tasks while mail is still syncing.
 - [x] Desktop unified Inbox, Done, Sent and Later: Move to a folder on another account's row lists that account's folders and keeps the open account, the list and Undo.
