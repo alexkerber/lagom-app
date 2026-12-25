@@ -9,15 +9,23 @@ let following = 0;
 function fitMail() {
   const body = document.body;
   if (!body) return;
-  // Measure without the previous zoom so growing the pane can restore the original size.
-  body.style.setProperty('zoom', '1', 'important');
   const root = document.documentElement;
-  const scale = fitScale(root.clientWidth, Math.max(root.scrollWidth, body.scrollWidth));
-  body.style.setProperty('zoom', String(scale), 'important');
+  const rootStyle = root.getAttribute('style');
+  // Measure without a page scrollbar. It comes and goes with the view's height and takes width, so
+  // the text wrapped anew, the height changed and the view swung between two heights for ever.
+  root.style.setProperty('overflow', 'hidden', 'important');
+  const fitWidth = () => {
+    // Measure without the previous zoom so growing the pane can restore the original size.
+    body.style.setProperty('zoom', '1', 'important');
+    const scale = fitScale(root.clientWidth, Math.max(root.scrollWidth, body.scrollWidth));
+    body.style.setProperty('zoom', String(scale), 'important');
+  };
+  fitWidth();
+  const width = root.clientWidth;
   // The content's height, not the view's: scrollHeight never drops below the view, and a root
   // or body as tall as the view (`height:100%`, `min-height:100vh`) would report it back.
   const view = innerHeight;
-  const styles = [root, body].map(node => node.getAttribute('style'));
+  const styles = [rootStyle, body.getAttribute('style')];
   for (const node of [root, body]) {
     const style = getComputedStyle(node);
     for (const [key, auto] of [['height', 'auto'], ['min-height', '0']]) {
@@ -26,10 +34,11 @@ function fitMail() {
   }
   const height = Math.ceil(root.getBoundingClientRect().height);
   [root, body].forEach((node, i) => styles[i] === null ? node.removeAttribute('style') : node.setAttribute('style', styles[i]));
+  // A view shorter than the mail keeps its scrollbar: fit the mail beside it.
+  if (root.clientWidth < width) fitWidth();
   // The content changing as only the view's height changes follows the view (`100vh`). Once by
   // chance is an image that loaded meanwhile; again and again would grow without end, so it
   // stops growing and the page scrolls the rest itself. A new width measures afresh.
-  const width = root.clientWidth;
   if (width !== seen.width) following = 0;
   else if (height !== seen.height) following = view !== seen.view ? following + 1 : 0;
   seen = { width, view, height };
@@ -50,7 +59,8 @@ addEventListener('DOMContentLoaded', () => {
   // Inline images arrive late; they, fonts and the zoom change the height without a resize.
   new ResizeObserver(scheduleFit).observe(document.documentElement);
 });
-addEventListener('load', scheduleFit, true);
+// The app shows the document on its load event: the height goes first, or the mail jumps a frame later.
+addEventListener('load', fitMail);
 addEventListener('resize', scheduleFit);
 
 // The view is as tall as the mail, so the reading pane scrolls, not the page. A web view keeps
