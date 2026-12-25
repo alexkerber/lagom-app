@@ -50,6 +50,39 @@ test('wide mail shrinks; narrow, equal and hidden panes never enlarge it', () =>
   assert.equal(fitScale(800, 0), 1);
 });
 
+test('a finished document reports its height without waiting for a frame', () => {
+  const { context, events, messages } = fixture('content');
+  context.requestAnimationFrame = () => {};
+  events.load();
+  assert.deepEqual(messages, ['height 301']);
+});
+
+test('a scrollbar that comes and goes with the view height never changes the reported height', () => {
+  const { context, events, messages, root, body, zooms } = fixture('content');
+  // A classic scrollbar takes 17 px while the view is shorter than the mail; narrower text is taller.
+  const bar = () => root.inline.overflow?.[0] !== 'hidden' && context.innerHeight < 300;
+  Object.defineProperty(root, 'clientWidth', { get: () => bar() ? 383 : 400 });
+  Object.defineProperty(root, 'content', { get: () => bar() ? 330 : 300 });
+  for (const view of [480, 280, 300, 280]) { context.innerHeight = view; events.resize(); }
+  assert.deepEqual(messages, ['height 300']);
+  assert.equal(root.attribute, null, 'the mail keeps its own overflow');
+  assert.deepEqual(zooms.at(-1), ['zoom', String(383 / 800), 'important'], 'a short view fits the mail beside its scrollbar');
+  // Mail that fits is as wide as the root, with or without the scrollbar.
+  for (const node of [root, body]) Object.defineProperty(node, 'scrollWidth', { get: () => root.clientWidth });
+  events.resize();
+  assert.deepEqual(zooms.at(-1), ['zoom', '1', 'important'], 'mail that fits beside the scrollbar keeps its size');
+});
+
+test('mail that always shows its scrollbar is measured beside it', () => {
+  for (const node of ['root', 'body']) {
+    const f = fixture('content');
+    f[node].overflowY = 'scroll';
+    Object.defineProperty(f.root, 'content', { get: () => f.root.inline.overflow?.[0] === 'hidden' ? 300 : 330 });
+    f.events.load();
+    assert.deepEqual(f.messages, ['height 330'], node);
+  }
+});
+
 test('load, late images and resize measure at original zoom and can restore it', () => {
   const { context, events, zooms } = fixture();
   for (const event of ['DOMContentLoaded', 'load', 'resize']) {
