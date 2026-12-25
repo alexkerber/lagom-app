@@ -13,7 +13,10 @@ function fitMail() {
   const rootStyle = root.getAttribute('style');
   // Measure without a page scrollbar. It comes and goes with the view's height and takes width, so
   // the text wrapped anew, the height changed and the view swung between two heights for ever.
-  root.style.setProperty('overflow', 'hidden', 'important');
+  // A bar that the mail always shows stays: its text wraps beside it at every height. The page
+  // takes the body's overflow when the root has none.
+  const page = getComputedStyle(root).overflowY === 'visible' ? body : root;
+  if (getComputedStyle(page).overflowY !== 'scroll') root.style.setProperty('overflow', 'hidden', 'important');
   const fitWidth = () => {
     // Measure without the previous zoom so growing the pane can restore the original size.
     body.style.setProperty('zoom', '1', 'important');

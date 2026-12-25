@@ -73,6 +73,16 @@ test('a scrollbar that comes and goes with the view height never changes the rep
   assert.deepEqual(zooms.at(-1), ['zoom', '1', 'important'], 'mail that fits beside the scrollbar keeps its size');
 });
 
+test('mail that always shows its scrollbar is measured beside it', () => {
+  for (const node of ['root', 'body']) {
+    const f = fixture('content');
+    f[node].overflowY = 'scroll';
+    Object.defineProperty(f.root, 'content', { get: () => f.root.inline.overflow?.[0] === 'hidden' ? 300 : 330 });
+    f.events.load();
+    assert.deepEqual(f.messages, ['height 330'], node);
+  }
+});
+
 test('load, late images and resize measure at original zoom and can restore it', () => {
   const { context, events, zooms } = fixture();
   for (const event of ['DOMContentLoaded', 'load', 'resize']) {
