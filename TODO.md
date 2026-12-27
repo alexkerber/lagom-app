@@ -29,6 +29,7 @@
 - [ ] Google Tasks: a task whose mail belongs to an account that is not set up here can take the mail's Message-ID and subject along when it moves to another Google account. Keep the link's account and send it only there.
 - [ ] Google Tasks: an edit that another device makes between the push and the pull of one sync is skipped, and the cursor moves past it. Read a pushed task again when Google's `updated` is newer than the answer.
 - [ ] Google Tasks: a move to another list deletes the old copy and sends the local one, so a note changed on another device since the last pull is lost. Use `tasks.move` inside one account.
+- [ ] Google Tasks: a task that an older build sent with a link to another account's mail still goes up whole, so its change can overwrite a newer note. Send only the changed fields and remove the link with `If-Match`.
 - [ ] Google Tasks: a reorder makes a task again that another device deleted. Accept the deletion when only the position changed.
 - [ ] Google Tasks: a task edited offline on one device, and deleted and undone on another, comes back as two tasks. Nothing is lost.
 - [ ] `contacts::tests::lookup_50k_messages_under_5ms` can fail on a busy macOS CI runner: it times single lookups. It failed once and passed on a rerun.
