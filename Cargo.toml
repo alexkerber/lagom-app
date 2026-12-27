@@ -20,8 +20,6 @@ strip = "symbols"
 # Linux D-Bus (badge, notifications, portals): a few calls per session, so size over speed.
 [profile.release.package.zbus]
 opt-level = "s"
-[profile.release.package.zvariant]
-opt-level = "s"
 [profile.release.package.ashpd]
 opt-level = "s"
 

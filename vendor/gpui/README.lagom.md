@@ -47,6 +47,10 @@ Local source changes:
   HTML mail showed an empty body. `.github/workflows/windows-start.yml` checks
   on a Windows runner that the demo newsletter is on screen.
 
+- `src/platform/linux/platform.rs` and `Cargo.toml`: `ashpd` 0.14 on zbus 6.
+  Upstream's 0.11 uses zbus 5, which has no fix for RUSTSEC-2026-0724. `ashpd`
+  no longer parses URIs, so `url` turns the file picker's answer into a path.
+
 The `image` and `oo7` changes keep the Linux release binary in its 30 MB budget
 (`docs/performance.md`).
 
