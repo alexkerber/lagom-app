@@ -277,7 +277,9 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
                     });
                     // Google may take the change and the answer still be lost, so these fields are unknown until it comes.
                     base.retain(|key, value| sent.get(key) == Some(value));
-                    store.db.execute("UPDATE tasks SET synced=?2 WHERE id=?1", params![task.id, text(base)])?;
+                    // Edited or moved since it was read: the next sync sends it as it is then.
+                    if store.db.execute("UPDATE tasks SET synced=?2 WHERE id=?1 AND list=?3 AND remote_id=?4 AND revision=?5",
+                        params![task.id, text(base), list.id, id, revision])? == 0 { continue; }
                 }
                 // Reordered only: Google's copy may hold an edit that an earlier pull skipped.
                 if patch.as_object().is_some_and(|p| p.is_empty()) { client.request(Method::GET, url, None).await }
@@ -422,7 +424,7 @@ fn merge_answer(db: &rusqlite::Connection, id: i64, account: &str, answer: &Remo
     if next != now {
         // Not an edit made here: the revision stays, so the caller still sees one made during the request.
         db.execute("UPDATE tasks SET dirty=0 WHERE id=?1", [id])?;
-        db.execute("UPDATE tasks SET title=?2,notes=?3,due=?4,done_at=?5 WHERE id=?1",
+        db.execute("UPDATE tasks SET title=?2,notes=?3,due=CASE WHEN substr(due,1,10) IS ?4 THEN due ELSE ?4 END,done_at=?5 WHERE id=?1",
             params![id, next["title"].as_str(), next["notes"].as_str(), next["due"].as_str(), next["done_at"].as_i64()])?;
     }
     Ok(agreed)
