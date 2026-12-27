@@ -175,8 +175,10 @@ pub struct ImapSync {
     /// Kept to reconnect after a message whose response left the session unusable.
     password: zeroize::Zeroizing<String>,
 }
-/// The desktop cache of original messages.
+/// The desktop cache of original messages. A test run (`LAGOM_DATA_DIR`) keeps its own, because
+/// removing an account clears the whole cache.
 pub fn eml_cache_dir() -> Result<std::path::PathBuf> {
+    if std::env::var_os("LAGOM_DATA_DIR").is_some() { return Ok(Store::data_dir()?.join("cache")); }
     Ok(dirs::cache_dir().ok_or(Error::Invalid("cache directory unavailable"))?.join("lagom"))
 }
 

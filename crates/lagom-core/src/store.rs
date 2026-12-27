@@ -698,6 +698,7 @@ mod tests {
         let dir = temp.path().join("data");
         std::env::set_var("LAGOM_DATA_DIR", &dir);
         let default = Store::default_path().unwrap();
+        assert_eq!(crate::imap_sync::eml_cache_dir().unwrap(), dir.join("cache"));
         std::env::remove_var("LAGOM_DATA_DIR");
         assert_eq!(default, dir.join("lagom.sqlite3"));
         assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
