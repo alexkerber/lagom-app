@@ -2,7 +2,7 @@ use super::{Page, oauth};
 use crate::{account::Account, store::Store, tasks::Task, Error, Result};
 use reqwest::Method;
 use rusqlite::{params, OptionalExtension};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::HashSet, future::Future, time::Duration};
 use url::Url;
@@ -29,24 +29,18 @@ struct RemoteTask {
     updated: Option<String>,
 }
 
-/// The fields Google shares, as both sides last had them (`tasks.synced`).
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-struct Fields {
-    title: String,
-    notes: String,
-    due: Option<String>,
-    done_at: Option<i64>,
-}
+/// The fields Google shares, as both sides last had them (`tasks.synced`). A missing field is unknown and is sent.
+type Fields = serde_json::Map<String, Value>;
 
-impl Fields {
-    fn local(task: &Task) -> Self {
-        Self { title: task.title.clone(), notes: task.notes.clone(), due: task.due.clone(), done_at: task.done_at }
-    }
-    fn remote(task: &RemoteTask, notes: String) -> Self {
-        let done_at = (task.status == "completed").then(|| task.completed.as_deref().and_then(timestamp).unwrap_or(0));
-        Self { title: task.title.clone(), notes, due: task.due.clone(), done_at }
-    }
-    fn json(&self) -> Result<String> { serde_json::to_string(self).map_err(|_| Error::Invalid("invalid task")) }
+fn fields(title: &str, notes: &str, due: Option<&str>, done_at: Option<i64>) -> Fields {
+    // Google keeps only the date, but writes it as a time.
+    let due = due.map(|due| due.get(..10).unwrap_or(due));
+    [("title", json!(title)), ("notes", json!(notes)), ("due", json!(due)), ("done_at", json!(done_at))]
+        .into_iter().map(|(key, value)| (key.to_owned(), value)).collect()
+}
+fn text(fields: &Fields) -> String { Value::Object(fields.clone()).to_string() }
+fn done_at(task: &RemoteTask) -> Option<i64> {
+    (task.status == "completed").then(|| task.completed.as_deref().and_then(timestamp).unwrap_or(0))
 }
 
 /// A task to push: its revision, the Google list it is in, whether its mail is another account's, and `tasks.synced`.
@@ -269,20 +263,21 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
                 store.db.execute("UPDATE tasks SET remote_id=NULL,remote_list_id=NULL,etag=NULL,remote_updated=NULL WHERE id=?1", [task.id])?;
             }
             let body = task_body(&task, foreign)?;
-            let sent = Fields::local(&task);
+            let sent = fields(&task.title, &task.notes, task.due.as_deref(), task.done_at);
             // Only what changed here goes up, so an edit from another device stays. An older build's link to
             // another account's mail leaves Google with the whole task.
-            let base = synced.filter(|_| !foreign && !moved && task.remote_id.is_some());
+            let mut base = synced.filter(|_| !foreign && !moved && task.remote_id.is_some());
             let response = if let Some(id) = task.remote_id.as_ref().filter(|_| !moved) {
                 let url = client.url(&["lists", remote_list, "tasks", id])?;
                 let mut patch = body.clone();
-                if let (Some(base), Some(patch)) = (&base, patch.as_object_mut()) {
-                    patch.retain(|key, _| match key.as_str() {
-                        "title" => sent.title != base.title,
-                        "notes" => sent.notes != base.notes,
-                        "due" => sent.due != base.due,
-                        _ => sent.done_at != base.done_at,
+                if let (Some(base), Some(patch)) = (&mut base, patch.as_object_mut()) {
+                    patch.retain(|key, _| {
+                        let key = if matches!(key.as_str(), "status" | "completed") { "done_at" } else { key };
+                        base.get(key) != sent.get(key)
                     });
+                    // Google may take the change and the answer still be lost, so these fields are unknown until it comes.
+                    base.retain(|key, value| sent.get(key) == Some(value));
+                    store.db.execute("UPDATE tasks SET synced=?2 WHERE id=?1", params![task.id, text(base)])?;
                 }
                 // Reordered only: Google's copy may hold an edit that an earlier pull skipped.
                 if patch.as_object().is_some_and(|p| p.is_empty()) { client.request(Method::GET, url, None).await }
@@ -304,7 +299,7 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
             };
             let saved: RemoteTask = serde_json::from_value(value).map_err(|_| Error::Network("invalid Google task"))?;
             if saved.id.is_empty() { return Err(Error::Network("Google task ID missing")); }
-            let tx = store.db.unchecked_transaction()?;
+            let tx = store.write_transaction()?;
             let current_list: i64 = tx.query_row("SELECT list FROM tasks WHERE id=?1", [task.id], |r| r.get(0))?;
             let other: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE list=?1 AND remote_id=?2 AND id<>?3)", params![list.id, saved.id, task.id], |r| r.get(0))?;
             if current_list == list.id && !other {
@@ -314,7 +309,7 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
                     None => sent,
                 };
                 tx.execute("UPDATE tasks SET remote_id=?2,remote_list_id=?3,etag=?4,remote_updated=?5,dirty=(revision<>?6),synced=?7 WHERE id=?1",
-                    params![task.id, saved.id, remote_list, saved.etag, saved.updated, revision, agreed.json()?])?;
+                    params![task.id, saved.id, remote_list, saved.etag, saved.updated, revision, text(&agreed)])?;
             } else {
                 // The user moved the task while this request was in flight; clean up its old copy.
                 tx.execute("INSERT OR IGNORE INTO tasks(list,remote_id,remote_list_id,title,updated,created,dirty,deleted) VALUES(?1,?2,?3,?4,unixepoch(),unixepoch(),1,1)",
@@ -380,7 +375,7 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
                 }
             }
         }
-        let tx = store.db.unchecked_transaction()?;
+        let tx = store.write_transaction()?;
         let active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM task_lists WHERE id=?1 AND account=?2 AND deleted=0)", params![list.id, account], |r| r.get(0))?;
         if !active { continue; }
         for task in tasks {
@@ -391,15 +386,16 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
             if existing.is_some_and(|(id, skip, _)| skip || pushed_tasks.contains(&id)) { continue; }
             let (notes, mail) = if existing.is_some_and(|(_, _, foreign)| foreign) { (task.notes.clone(), None) } else { split_notes(&task.notes, |_| true) };
-            let fields = Fields::remote(&task, notes);
+            let done = done_at(&task);
+            let synced = text(&fields(&task.title, &notes, task.due.as_deref(), done));
             if let Some((id, _, _)) = existing {
                 tx.execute("UPDATE tasks SET title=?2,notes=?3,due=?4,done_at=?5,deleted=?6,etag=?7,remote_updated=?8,synced=?9 WHERE id=?1 AND dirty=0",
-                    params![id, fields.title, fields.notes, fields.due, fields.done_at, task.deleted, task.etag, task.updated, fields.json()?])?;
+                    params![id, task.title, notes, task.due, done, task.deleted, task.etag, task.updated, synced])?;
                 if !tx.query_row("SELECT dirty FROM tasks WHERE id=?1", [id], |r| r.get(0))? { set_mail(&tx, id, account, mail.as_ref())?; }
             } else if !task.deleted {
                 tx.execute("INSERT INTO tasks(list,remote_id,remote_list_id,title,notes,due,done_at,position,updated,created,etag,remote_updated,mail_account,mail_message_id,mail_subject,synced)
                     VALUES(?1,?2,?3,?4,?5,?6,?7,(SELECT COALESCE(MAX(position),-1)+1 FROM tasks WHERE list=?1),unixepoch(),unixepoch(),?8,?9,?10,?11,?12,?13)",
-                    params![list.id, task.id, remote_id, fields.title, fields.notes, fields.due, fields.done_at, task.etag, task.updated, mail.as_ref().map(|m| &m.0), mail.as_ref().map(|m| &m.1), mail.as_ref().and_then(|m| m.2.as_ref()), fields.json()?])?;
+                    params![list.id, task.id, remote_id, task.title, notes, task.due, done, task.etag, task.updated, mail.as_ref().map(|m| &m.0), mail.as_ref().map(|m| &m.1), mail.as_ref().and_then(|m| m.2.as_ref()), synced])?;
             }
         }
         if let Some(through) = through {
@@ -410,38 +406,24 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
     Ok(())
 }
 
-/// Takes the fields that were not sent from Google's answer, unless they changed here during the request.
+/// `base` holds the fields that were not sent. Takes them from Google's answer, unless they changed here during the request.
 /// Returns what both sides now agree on.
 fn merge_answer(db: &rusqlite::Connection, id: i64, account: &str, answer: &RemoteTask, sent: &Fields, base: &Fields) -> Result<Fields> {
     let (notes, mail) = split_notes(&answer.notes, |_| true);
-    let remote = Fields::remote(answer, notes);
+    let remote = fields(&answer.title, &notes, answer.due.as_deref(), done_at(answer));
     let now = db.query_row("SELECT title,notes,due,done_at FROM tasks WHERE id=?1", [id],
-        |r| Ok(Fields { title: r.get(0)?, notes: r.get(1)?, due: r.get(2)?, done_at: r.get(3)? }))?;
-    let mut agreed = sent.clone();
-    let mut next = now.clone();
-    if sent.title == base.title {
-        if now.title == sent.title { next.title = remote.title.clone(); }
-        agreed.title = remote.title;
+        |r| Ok(fields(&r.get::<_, String>(0)?, &r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?.as_deref(), r.get(3)?)))?;
+    let (mut agreed, mut next) = (sent.clone(), now.clone());
+    for (key, value) in remote.into_iter().filter(|(key, _)| base.contains_key(key)) {
+        if now.get(&key) == sent.get(&key) { next.insert(key.clone(), value.clone()); }
+        agreed.insert(key, value);
     }
-    if sent.notes == base.notes {
-        if now.notes == sent.notes {
-            next.notes = remote.notes.clone();
-            set_mail(db, id, account, mail.as_ref())?;
-        }
-        agreed.notes = remote.notes;
-    }
-    if sent.due == base.due {
-        if now.due == sent.due { next.due = remote.due.clone(); }
-        agreed.due = remote.due;
-    }
-    if sent.done_at == base.done_at {
-        if now.done_at == sent.done_at { next.done_at = remote.done_at; }
-        agreed.done_at = remote.done_at;
-    }
+    if base.contains_key("notes") { set_mail(db, id, account, mail.as_ref())?; }
     if next != now {
         // Not an edit made here: the revision stays, so the caller still sees one made during the request.
         db.execute("UPDATE tasks SET dirty=0 WHERE id=?1", [id])?;
-        db.execute("UPDATE tasks SET title=?2,notes=?3,due=?4,done_at=?5 WHERE id=?1", params![id, next.title, next.notes, next.due, next.done_at])?;
+        db.execute("UPDATE tasks SET title=?2,notes=?3,due=?4,done_at=?5 WHERE id=?1",
+            params![id, next["title"].as_str(), next["notes"].as_str(), next["due"].as_str(), next["done_at"].as_i64()])?;
     }
     Ok(agreed)
 }

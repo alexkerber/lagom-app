@@ -220,7 +220,7 @@ impl Store {
             if !tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name='synced')", [], |r| r.get(0))? {
                 // The fields as Google last had them. A task that waits to be sent has no known copy, so it goes up whole once.
                 tx.execute_batch("ALTER TABLE tasks ADD COLUMN synced TEXT;
-                    UPDATE tasks SET synced=json_object('title',title,'notes',notes,'due',due,'done_at',done_at) WHERE dirty=0 AND remote_id IS NOT NULL;")?;
+                    UPDATE tasks SET synced=json_object('title',title,'notes',notes,'due',substr(due,1,10),'done_at',done_at) WHERE dirty=0 AND remote_id IS NOT NULL;")?;
             }
             tx.pragma_update(None, "user_version", 30)?;
             tx.commit()?;
