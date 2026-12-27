@@ -522,6 +522,17 @@ mod tests {
             let reply = cx.debug_bounds("reply-box").unwrap();
             assert_eq!(reply.left(), card.left());
             assert_eq!(reply.size.width, card.size.width);
+            // The same gutter to the list, the window's right edge and its bottom, at any width.
+            for width in [1000., 1440., 2200.] {
+                cx.simulate_resize(gpui::size(px(width), px(900.)));
+                cx.run_until_parked();
+                let (list, reply) = (cx.debug_bounds("list-pane").unwrap(), cx.debug_bounds("reply-box").unwrap());
+                assert_eq!([reply.left() - list.right(), px(width) - reply.right(), px(900.) - reply.bottom()], [px(24.); 3], "{width}");
+                // The last line of the text keeps its distance to what follows the body.
+                let (text, body) = (cx.debug_bounds("message-paragraph").unwrap(), cx.debug_bounds("message-body").unwrap());
+                assert!(text.right() <= body.right() && text.bottom() <= body.bottom(), "{width}: {text:?} in {body:?}");
+                assert!(body.size.width <= px(672.), "{width}: {body:?}");
+            }
             let label = cx.debug_bounds("Reply to Sender").expect("reply placeholder");
             assert!(label.left() > reply.left() + px(16.) && label.right() <= reply.right());
         }

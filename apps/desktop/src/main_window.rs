@@ -132,6 +132,8 @@ const LIST_CONTROLS_ROW: f32 = 36.;
 const LIST_HEADER_ONE_ROW: f32 = 270.;
 /// The left and right margin of every page: titles, row content and the hint bar start on it.
 pub(crate) const PAGE_GUTTER: f32 = 24.;
+/// The space between a page and the window's right and bottom edges.
+const PANEL_EDGE: f32 = 8.;
 /// The hint bar at the foot of a page.
 const HINT_H: f32 = 32.;
 /// Mail rows pad their content by 10; the list's side inset puts that content on the gutter.
@@ -1645,7 +1647,7 @@ fn away<E: Styled>(row: E, t: Theme, what: Move, p: f32, dx: f32) -> E {
         // The spring overshoots a little past 0 and 1; position follows it, opacity stops at the ends.
         .opacity((1. - p).clamp(0., 1.));
     // Opaque, so the colour of the move shows only where the row has left (see `with_behind`).
-    let row = row.bg(t.bg);
+    let row = row.bg(t.subtle);
     match what {
         Move::Read(_) => row,
         // A move to a folder leaves like Done.
@@ -2329,7 +2331,9 @@ impl MainWindow {
                                 .when(unread, |d| d.font_weight(FontWeight::SEMIBOLD))
                                 .child(m.from.clone()),
                         )
-                        .when(members.len() > 1, |d| d.child(mono(members.len().to_string(), ink2).px(px(5.)).rounded(px(radius::CONTROL)).bg(t.subtle)))
+                        .when(members.len() > 1, |d| d.child(mono(members.len().to_string(), ink2).px(px(5.)).rounded(px(radius::CONTROL))
+                            // White text on the accent needs no chip.
+                            .when(!(on_sel && self.list_focused), |d| d.bg(t.bg))))
                         .child(mono(m.time.clone(), ink2)),
                 )
                 .child(div().pl(px(13.)).one_line().child(m.subject.clone()))
@@ -2438,7 +2442,7 @@ impl MainWindow {
             let spring_back = self.spring.filter(|s| s.0 == id).map(|(_, dx, at)| (dx, Some(at)));
             if let Some((dx, at)) = self.swipe.offset(id).map(|dx| (dx, None)).or(spring_back) {
                 // Opaque, so the action behind shows only where the row has moved away.
-                let el = el.relative().bg(if selected { sel_bg } else { t.bg });
+                let el = el.relative().bg(if selected { sel_bg } else { t.subtle });
                 let p = at.map_or(0., |at| spring(now.saturating_duration_since(at).as_secs_f32() / SPRING.as_secs_f32()));
                 let el = el.left(px(dx * (1. - p)));
                 // The colour of the move the row would make, cross-faded from the last one so a
@@ -2528,7 +2532,8 @@ impl MainWindow {
 
         let two_rows = self.list_header_two_rows();
         let filter = div().debug_selector(|| "list-filter".into())
-            .flex().p(px(2.)).rounded(px(radius::CONTROL)).bg(t.subtle)
+            // Light has no surface darker than the list, so the line colour sets off the white choice.
+            .flex().p(px(2.)).rounded(px(radius::CONTROL)).bg(if t.dark { t.bg } else { t.line })
             .border_1().border_color(t.line).text_size(px(size::SMALL))
             .children([("All", false, "filter-all"), ("Unread", true, "filter-unread")].into_iter().map(|(label, unread, id)| {
                 let control = pressable(div().id(id).group(id), t, false)
@@ -2554,12 +2559,10 @@ impl MainWindow {
             .debug_selector(|| "list-pane".into())
             .relative()
             .w(px(self.list_w))
-            .h_full()
+            .mb(px(PANEL_EDGE))
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .border_r_1()
-            .border_color(t.line)
             .child({
                 let header = page_header(self.header_lead, page_title(self.list_title()).one_line(), Some(div().id("sync-status").flex().items_center().gap(px(6.))
                         // The sync button spins while a sync runs; the cloud shows only when one fails.
@@ -2955,7 +2958,7 @@ fn reading_view(
     }).collect::<Vec<_>>();
     // The text is still being read (the body then holds only `live::LOADING`).
     let loading = m.text.as_ref().is_some_and(|t| t.borrow().is_none());
-    div().id(("reading", id)).flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&web_view.scroll).max_w(px(760.))
+    div().id(("reading", id)).flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&web_view.scroll)
         .flex().flex_col().gap(px(16.)).p(px(24.))
         .child(div().flex_shrink_0().font_family(font::DISPLAY).text_size(px(size::SUBJECT)).font_weight(FontWeight::BOLD)
             .debug_selector(|| "reading-subject".into()).child(m.subject.clone())
@@ -2980,7 +2983,9 @@ fn reading_view(
                 .child(menu)
                 .when(fade && !text, |d| d.child(reading_fade(t.raised))))
             .children(notice)
-            .child(div().flex().flex_col().gap(px(12.)).text_size(px(size::BODY)).line_height(relative(READING_LEADING))
+            // The card and the reply field span the pane; only the text keeps a readable line length.
+            // A width that can shrink, not `max_w`: with that, taffy keeps the height of the unwrapped text.
+            .child(div().flex().child(div().w(px(672.)).min_w(px(0.)).debug_selector(|| "message-body".into()).flex().flex_col().gap(px(12.)).text_size(px(size::BODY)).line_height(relative(READING_LEADING))
                 .when(m.body.is_empty() && text, |d| d.child(div().text_color(t.ink2).child(m.snippet.clone())))
                 // The preview stands in while the text loads; the note shows only for a slow load.
                 .when(text && loading, |d| d
@@ -2993,9 +2998,9 @@ fn reading_view(
                 })
                 .when(text && !loading && !m.oversized, |d| match &m.rich {
                     Some(rich) => d.children(rich.view(m, t)),
-                    None => d.children(m.body.iter().map(|p| div().child(p.clone()))),
+                    None => d.children(m.body.iter().map(|p| div().debug_selector(|| "message-paragraph".into()).child(p.clone()))),
                 })
-                .when(web && !text, |d| d.child(web_view.body(toasts))))
+                .when(web && !text, |d| d.child(web_view.body(toasts)))))
             .children(attachment())
             .when(text, |d| d.child(reading_fade(t.raised).top(px(radius::CARD)).bottom(px(radius::CARD)))))
         .child(div().flex_1())
@@ -3107,9 +3112,11 @@ impl Render for MainWindow {
         self.header_lead_max = if welcome { PAGE_GUTTER } else { rail_lead_max + (classic - rail_lead_max) * toggle_alpha };
         // Add Account has no page header: its Back button starts below the controls when they reach into the page.
         let below_controls = matches!(self.page, Page::AddAccount(_)) && self.header_lead > PAGE_GUTTER;
+        let mail = matches!(self.page, Page::Mail);
+        // The colour that meets the sidebar.
+        let beside = if mail { t.subtle } else { t.bg };
         let panel_top = if welcome { 36. } else if below_controls { rail::TITLE_ROW } else { 8. };
-        let edge = 8.;
-        let list_height = (f32::from(window.viewport_size().height) - panel_top - edge - 2. - self.list_header_height() - HINT_H).max(0.);
+        let list_height = (f32::from(window.viewport_size().height) - panel_top - PANEL_EDGE - 2. - self.list_header_height() - HINT_H).max(0.);
         let title = match &self.page {
             Page::Mail => self.list_title(),
             Page::Drafts => "Drafts".into(),
@@ -3308,22 +3315,24 @@ impl Render for MainWindow {
                         .when(rail_part > 0., |d| d.child(div().absolute().top_0().left_0().h_full().opacity(rail_part).child(rail(cx))))
                 };
                 d.child(div().w(px(drawn)).h_full().flex_shrink_0().flex().flex_col().relative()
-                    .when(inset > 0., |d| d.child(glass::gutter(t.bg, inset, radius)))
-                    // The title row above the rail is the page colour: the page header continues across it to the
+                    .when(inset > 0., |d| d.child(glass::gutter(beside, inset, radius)))
+                    // The title row above the rail has the tone of the page beside it: the page header continues across it to the
                     // window controls. The window itself is transparent.
-                    .when(!cfg!(target_os = "macos"), |d| d.child(div().h(px(rail::TITLE_ROW * rail_part)).flex_shrink_0().bg(t.bg))).child(clip))
+                    .when(!cfg!(target_os = "macos"), |d| d.child(div().h(px(rail::TITLE_ROW * rail_part)).flex_shrink_0().bg(beside))).child(clip))
             })
             .child(
                 // The content meets the sidebar or the rail at a straight edge.
-                div().flex_1().min_w(px(0.)).h_full().flex().bg(t.bg).child(div()
+                div().flex_1().min_w(px(0.)).h_full().relative().flex().bg(t.bg)
+                    // The list is told from the message by its tone, to the window's top and bottom edges. No line.
+                    .when(mail, |d| d.child(div().absolute().top_0().bottom_0().left_0().w(px(self.list_w)).bg(t.subtle)))
+                    .child(div()
                     .flex_1()
                     .min_w(px(0.))
                     .flex()
                     .mt(px(panel_top))
-                    .mb(px(edge))
-                    .mr(px(edge))
+                    // The reading pane reaches the window's edge, so its gutter is the same on every side.
+                    .when(!mail, |d| d.mb(px(PANEL_EDGE)).mr(px(PANEL_EDGE)).bg(t.bg))
                     .when(welcome, |d| d.ml(px(8.)))
-                    .bg(t.bg)
                     .overflow_hidden()
                     .relative()
                     .child(panel)
@@ -5625,6 +5634,9 @@ mod dispatch {
         cx.simulate_resize(gpui::size(px(1120.), px(600.)));
         cx.run_until_parked();
         let (scroll, bg) = view.read_with(cx, |v, _| (v.web.scroll.clone(), v.theme.raised));
+        // The first frame, in a taller window, can cut the demo's scroll short.
+        scroll.set_offset(gpui::point(px(0.), px(-255.)));
+        frame(cx);
         let card = cx.debug_bounds("message-card").unwrap();
         let viewport = scroll.bounds();
         let quad = fade_quad(card, viewport, bg).unwrap();
