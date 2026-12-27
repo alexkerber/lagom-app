@@ -60,7 +60,13 @@ impl Store {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path)?;
+            // Only a new file: closing a file drops every lock this process holds on it (POSIX). Another program
+            // that then reads the store takes the WAL away, and later writes fail.
+            match std::fs::OpenOptions::new().create_new(true).append(true).mode(0o600).open(path) {
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists
+                    && std::fs::metadata(path).is_ok_and(|m| m.is_file() && !m.permissions().readonly()) => {}
+                file => drop(file?),
+            }
         }
         owner_only(path, 0o600)?;
         let db = open_connection(path, OpenFlags::default())?;
@@ -695,6 +701,17 @@ mod tests {
         assert_eq!(mode("old.sqlite3"), 0o600);
         assert_eq!(mode("old.sqlite3-wal"), 0o600);
         assert_eq!(mode("old.sqlite3-shm"), 0o600);
+        // A folder given by mistake is refused and keeps its mode.
+        let folder = temp.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        let before = mode("folder");
+        assert!(Store::open(&folder).is_err());
+        assert_eq!(mode("folder"), before);
+        // So is a read-only copy.
+        std::fs::write(temp.path().join("copy.sqlite3"), "").unwrap();
+        std::fs::set_permissions(temp.path().join("copy.sqlite3"), std::fs::Permissions::from_mode(0o400)).unwrap();
+        assert!(Store::open(temp.path().join("copy.sqlite3")).is_err());
+        assert_eq!(mode("copy.sqlite3"), 0o400);
         let dir = temp.path().join("data");
         std::env::set_var("LAGOM_DATA_DIR", &dir);
         let default = Store::default_path().unwrap();
@@ -702,6 +719,30 @@ mod tests {
         std::env::remove_var("LAGOM_DATA_DIR");
         assert_eq!(default, dir.join("lagom.sqlite3"));
         assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+    /// SQLite's shared lock tells other programs that the store is in use. A second `Store::open` must not
+    /// drop it. Only another process can see the lock, so the test runs itself once more.
+    #[cfg(unix)]
+    #[test]
+    fn a_second_open_keeps_the_lock_other_programs_see() {
+        const PATH: &str = "LAGOM_TEST_LOCK_PATH";
+        if let Some(path) = std::env::var_os(PATH) {
+            use std::os::fd::AsRawFd;
+            let file = File::options().read(true).write(true).open(path).unwrap();
+            // SQLite's SHARED_FIRST and SHARED_SIZE.
+            let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+            (lock.l_type, lock.l_whence, lock.l_start, lock.l_len) = (libc::F_WRLCK as _, libc::SEEK_SET as _, 0x4000_0002, 510);
+            assert_eq!(unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut lock) }, 0);
+            assert_ne!(lock.l_type, libc::F_UNLCK as libc::c_short, "the store looks unused");
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("mail.sqlite3");
+        let _store = Store::open(&path).unwrap();
+        drop(Store::open(&path).unwrap());
+        let name = "store::tests::a_second_open_keeps_the_lock_other_programs_see";
+        let other = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", name]).env(PATH, &path).output().unwrap();
+        assert!(other.status.success() && String::from_utf8_lossy(&other.stdout).contains("1 passed"), "{other:?}");
     }
     #[test]
     fn auth_migrates_existing_rows_and_roundtrips() {
