@@ -60,7 +60,12 @@ impl Store {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path)?;
+            // Only a new file: closing a file drops every lock this process holds on it (POSIX). Another program
+            // that then reads the store takes the WAL away, and later writes fail.
+            match std::fs::OpenOptions::new().create_new(true).append(true).mode(0o600).open(path) {
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                file => drop(file?),
+            }
         }
         owner_only(path, 0o600)?;
         let db = open_connection(path, OpenFlags::default())?;
@@ -702,6 +707,30 @@ mod tests {
         std::env::remove_var("LAGOM_DATA_DIR");
         assert_eq!(default, dir.join("lagom.sqlite3"));
         assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+    /// SQLite's shared lock tells other programs that the store is in use. A second `Store::open` must not
+    /// drop it. Only another process can see the lock, so the test runs itself once more.
+    #[cfg(unix)]
+    #[test]
+    fn a_second_open_keeps_the_lock_other_programs_see() {
+        const PATH: &str = "LAGOM_TEST_LOCK_PATH";
+        if let Some(path) = std::env::var_os(PATH) {
+            use std::os::fd::AsRawFd;
+            let file = File::options().read(true).write(true).open(path).unwrap();
+            // SQLite's SHARED_FIRST and SHARED_SIZE.
+            let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+            (lock.l_type, lock.l_whence, lock.l_start, lock.l_len) = (libc::F_WRLCK as _, libc::SEEK_SET as _, 0x4000_0002, 510);
+            assert_eq!(unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut lock) }, 0);
+            assert_ne!(lock.l_type, libc::F_UNLCK as libc::c_short, "the store looks unused");
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("mail.sqlite3");
+        let _store = Store::open(&path).unwrap();
+        drop(Store::open(&path).unwrap());
+        let name = "store::tests::a_second_open_keeps_the_lock_other_programs_see";
+        let other = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", name]).env(PATH, &path).output().unwrap();
+        assert!(other.status.success() && String::from_utf8_lossy(&other.stdout).contains("1 passed"), "{other:?}");
     }
     #[test]
     fn auth_migrates_existing_rows_and_roundtrips() {
