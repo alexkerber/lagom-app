@@ -25,7 +25,7 @@
 - [x] Desktop unified Inbox, Done, Sent and Later: Move to a folder on another account's row lists that account's folders and keeps the open account, the list and Undo.
 - [x] Desktop: a sync that removed the selected message while the palette was open selected the next row, and Enter then moved, deleted or marked that one. The palette now does nothing when the selection changed under it.
 - [ ] Another program that reads `lagom.sqlite3` while the desktop app runs can break the app: the WAL file disappears, new mail is not saved and calls fail with "disk I/O error" (522) until a restart. `Store::open` opens and closes the file once more, which drops the process's POSIX locks. Reproduced with `scripts/verify-desktop.sh` and SQLite 3.50; Apple's `sqlite3` does not remove the file.
-- [ ] Google Tasks: any local change sends the whole task before the pull, so marking a task done can overwrite a note that another device just changed. Send only the changed fields, or use `If-Match`.
+- [x] Google Tasks: any local change sends the whole task before the pull, so marking a task done can overwrite a note that another device just changed. Only the changed fields go up now, and the rest comes from the answer. A change that waits during the update goes up whole once.
 - [ ] Google Tasks: a task edited offline on one device, and deleted and undone on another, comes back as two tasks. Nothing is lost.
 - [ ] `contacts::tests::lookup_50k_messages_under_5ms` can fail on a busy macOS CI runner: it times single lookups. It failed once and passed on a rerun.
 - [x] Done on snoozed mail that is already in Archive kept the snooze on desktop. The core now ends the snooze when a move has nothing to do, so desktop and mobile share one rule.

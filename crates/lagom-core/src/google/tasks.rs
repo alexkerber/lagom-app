@@ -2,7 +2,7 @@ use super::{Page, oauth};
 use crate::{account::Account, store::Store, tasks::Task, Error, Result};
 use reqwest::Method;
 use rusqlite::{params, OptionalExtension};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::HashSet, future::Future, time::Duration};
 use url::Url;
@@ -28,6 +28,29 @@ struct RemoteTask {
     etag: Option<String>,
     updated: Option<String>,
 }
+
+/// The fields Google shares, as both sides last had them (`tasks.synced`).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Fields {
+    title: String,
+    notes: String,
+    due: Option<String>,
+    done_at: Option<i64>,
+}
+
+impl Fields {
+    fn local(task: &Task) -> Self {
+        Self { title: task.title.clone(), notes: task.notes.clone(), due: task.due.clone(), done_at: task.done_at }
+    }
+    fn remote(task: &RemoteTask, notes: String) -> Self {
+        let done_at = (task.status == "completed").then(|| task.completed.as_deref().and_then(timestamp).unwrap_or(0));
+        Self { title: task.title.clone(), notes, due: task.due.clone(), done_at }
+    }
+    fn json(&self) -> Result<String> { serde_json::to_string(self).map_err(|_| Error::Invalid("invalid task")) }
+}
+
+/// A task to push: its revision, the Google list it is in, whether its mail is another account's, and `tasks.synced`.
+type Pending = (Task, i64, Option<String>, bool, Option<Fields>);
 
 struct List {
     id: i64,
@@ -83,15 +106,16 @@ impl Store {
         Ok(())
     }
 
-    /// The last value is true for mail of another local account. A pulled link names its account by
+    /// The fourth value is true for mail of another local account. A pulled link names its account by
     /// another install's UUID, which is no local account, so those tasks stay the person's own.
     /// A foreign task that already has a remote_id is in this Google list from an older build; its
     /// edits still go up, without the link.
-    fn pending_google_tasks(&self, list: i64, account: &str) -> Result<Vec<(Task, i64, Option<String>, bool)>> {
+    fn pending_google_tasks(&self, list: i64, account: &str) -> Result<Vec<Pending>> {
         let foreign = "coalesce(mail_account<>?2 AND mail_account IN (SELECT id FROM accounts),0)";
-        let mut stmt = self.db.prepare(&format!("SELECT {},revision,remote_list_id,{foreign} FROM tasks WHERE list=?1 AND (deleted=1 OR remote_id IS NOT NULL OR NOT {foreign})
+        let mut stmt = self.db.prepare(&format!("SELECT {},revision,remote_list_id,{foreign},synced FROM tasks WHERE list=?1 AND (deleted=1 OR remote_id IS NOT NULL OR NOT {foreign})
             AND (dirty=1 OR (remote_id IS NULL AND deleted=0)) ORDER BY position,id", crate::tasks::TASK_COLUMNS))?;
-        let rows = stmt.query_map(params![list, account], |r| Ok((crate::tasks::task_row(r)?, r.get(15)?, r.get(16)?, r.get(17)?)))?;
+        let rows = stmt.query_map(params![list, account], |r| Ok((crate::tasks::task_row(r)?, r.get(15)?, r.get(16)?, r.get(17)?,
+            r.get::<_, Option<String>>(18)?.and_then(|s| serde_json::from_str(&s).ok()))))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 }
@@ -231,7 +255,7 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
     // shortcut: ordering and subtasks stay local, add tasks.move when syncing provider ordering.
     for list in store.google_lists(account)?.into_iter().filter(|l| !l.deleted) {
         let Some(remote_list) = &list.remote else { continue };
-        for (task, revision, old_list, foreign) in store.pending_google_tasks(list.id, account)? {
+        for (task, revision, old_list, foreign, synced) in store.pending_google_tasks(list.id, account)? {
             let moved = old_list.as_ref().is_some_and(|old| old != remote_list);
             if task.deleted || moved {
                 if let Some(id) = &task.remote_id {
@@ -245,8 +269,24 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
                 store.db.execute("UPDATE tasks SET remote_id=NULL,remote_list_id=NULL,etag=NULL,remote_updated=NULL WHERE id=?1", [task.id])?;
             }
             let body = task_body(&task, foreign)?;
+            let sent = Fields::local(&task);
+            // Only what changed here goes up, so an edit from another device stays. An older build's link to
+            // another account's mail leaves Google with the whole task.
+            let base = synced.filter(|_| !foreign && !moved && task.remote_id.is_some());
             let response = if let Some(id) = task.remote_id.as_ref().filter(|_| !moved) {
-                client.request(Method::PATCH, client.url(&["lists", remote_list, "tasks", id])?, Some(body.clone())).await
+                let url = client.url(&["lists", remote_list, "tasks", id])?;
+                let mut patch = body.clone();
+                if let (Some(base), Some(patch)) = (&base, patch.as_object_mut()) {
+                    patch.retain(|key, _| match key.as_str() {
+                        "title" => sent.title != base.title,
+                        "notes" => sent.notes != base.notes,
+                        "due" => sent.due != base.due,
+                        _ => sent.done_at != base.done_at,
+                    });
+                }
+                // Reordered only: Google's copy may hold an edit that an earlier pull skipped.
+                if patch.as_object().is_some_and(|p| p.is_empty()) { client.request(Method::GET, url, None).await }
+                else { client.request(Method::PATCH, url, Some(patch)).await }
             } else { Err(Error::NotFound) };
             // A deleted task can answer with its tombstone; the edit wins, as for one that is gone.
             let response = response.and_then(|v| if v["deleted"] == true { Err(Error::NotFound) } else { Ok(v) });
@@ -268,8 +308,13 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
             let current_list: i64 = tx.query_row("SELECT list FROM tasks WHERE id=?1", [task.id], |r| r.get(0))?;
             let other: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE list=?1 AND remote_id=?2 AND id<>?3)", params![list.id, saved.id, task.id], |r| r.get(0))?;
             if current_list == list.id && !other {
-                tx.execute("UPDATE tasks SET remote_id=?2,remote_list_id=?3,etag=?4,remote_updated=?5,dirty=(revision<>?6) WHERE id=?1",
-                    params![task.id, saved.id, remote_list, saved.etag, saved.updated, revision])?;
+                // The pull skips a pushed task, so what was not sent comes from this answer. An answer without a status is not whole.
+                let agreed = match base.filter(|_| !saved.status.is_empty()) {
+                    Some(base) => merge_answer(&tx, task.id, account, &saved, &sent, &base)?,
+                    None => sent,
+                };
+                tx.execute("UPDATE tasks SET remote_id=?2,remote_list_id=?3,etag=?4,remote_updated=?5,dirty=(revision<>?6),synced=?7 WHERE id=?1",
+                    params![task.id, saved.id, remote_list, saved.etag, saved.updated, revision, agreed.json()?])?;
             } else {
                 // The user moved the task while this request was in flight; clean up its old copy.
                 tx.execute("INSERT OR IGNORE INTO tasks(list,remote_id,remote_list_id,title,updated,created,dirty,deleted) VALUES(?1,?2,?3,?4,unixepoch(),unixepoch(),1,1)",
@@ -345,18 +390,16 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
                 FROM tasks WHERE list=?1 AND remote_id=?2", params![list.id, task.id, account],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
             if existing.is_some_and(|(id, skip, _)| skip || pushed_tasks.contains(&id)) { continue; }
-            let (notes, mail) = if existing.is_some_and(|(_, _, foreign)| foreign) { (task.notes, None) } else { split_notes(&task.notes, |_| true) };
-            let done = if task.status == "completed" { Some(task.completed.as_deref().and_then(timestamp).unwrap_or(0)) } else { None };
+            let (notes, mail) = if existing.is_some_and(|(_, _, foreign)| foreign) { (task.notes.clone(), None) } else { split_notes(&task.notes, |_| true) };
+            let fields = Fields::remote(&task, notes);
             if let Some((id, _, _)) = existing {
-                tx.execute("UPDATE tasks SET title=?2,notes=?3,due=?4,done_at=?5,deleted=?6,etag=?7,remote_updated=?8 WHERE id=?1 AND dirty=0",
-                    params![id, task.title, notes, task.due, done, task.deleted, task.etag, task.updated])?;
-                // The push leaves out a link to another account's mail, so its absence here does not remove it.
-                tx.execute("UPDATE tasks SET mail_account=coalesce(?2,mail_account),mail_message_id=?3,mail_subject=?4 WHERE id=?1 AND dirty=0 AND (?2 IS NOT NULL OR (mail_message_id IS NOT NULL AND coalesce(mail_account=?5 OR mail_account NOT IN (SELECT id FROM accounts),0)))",
-                    params![id, mail.as_ref().map(|m| &m.0), mail.as_ref().map(|m| &m.1), mail.as_ref().and_then(|m| m.2.as_ref()), account])?;
+                tx.execute("UPDATE tasks SET title=?2,notes=?3,due=?4,done_at=?5,deleted=?6,etag=?7,remote_updated=?8,synced=?9 WHERE id=?1 AND dirty=0",
+                    params![id, fields.title, fields.notes, fields.due, fields.done_at, task.deleted, task.etag, task.updated, fields.json()?])?;
+                if !tx.query_row("SELECT dirty FROM tasks WHERE id=?1", [id], |r| r.get(0))? { set_mail(&tx, id, account, mail.as_ref())?; }
             } else if !task.deleted {
-                tx.execute("INSERT INTO tasks(list,remote_id,remote_list_id,title,notes,due,done_at,position,updated,created,etag,remote_updated,mail_account,mail_message_id,mail_subject)
-                    VALUES(?1,?2,?3,?4,?5,?6,?7,(SELECT COALESCE(MAX(position),-1)+1 FROM tasks WHERE list=?1),unixepoch(),unixepoch(),?8,?9,?10,?11,?12)",
-                    params![list.id, task.id, remote_id, task.title, notes, task.due, done, task.etag, task.updated, mail.as_ref().map(|m| &m.0), mail.as_ref().map(|m| &m.1), mail.as_ref().and_then(|m| m.2.as_ref())])?;
+                tx.execute("INSERT INTO tasks(list,remote_id,remote_list_id,title,notes,due,done_at,position,updated,created,etag,remote_updated,mail_account,mail_message_id,mail_subject,synced)
+                    VALUES(?1,?2,?3,?4,?5,?6,?7,(SELECT COALESCE(MAX(position),-1)+1 FROM tasks WHERE list=?1),unixepoch(),unixepoch(),?8,?9,?10,?11,?12,?13)",
+                    params![list.id, task.id, remote_id, fields.title, fields.notes, fields.due, fields.done_at, task.etag, task.updated, mail.as_ref().map(|m| &m.0), mail.as_ref().map(|m| &m.1), mail.as_ref().and_then(|m| m.2.as_ref()), fields.json()?])?;
             }
         }
         if let Some(through) = through {
@@ -364,6 +407,49 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
         }
         tx.commit()?;
     }
+    Ok(())
+}
+
+/// Takes the fields that were not sent from Google's answer, unless they changed here during the request.
+/// Returns what both sides now agree on.
+fn merge_answer(db: &rusqlite::Connection, id: i64, account: &str, answer: &RemoteTask, sent: &Fields, base: &Fields) -> Result<Fields> {
+    let (notes, mail) = split_notes(&answer.notes, |_| true);
+    let remote = Fields::remote(answer, notes);
+    let now = db.query_row("SELECT title,notes,due,done_at FROM tasks WHERE id=?1", [id],
+        |r| Ok(Fields { title: r.get(0)?, notes: r.get(1)?, due: r.get(2)?, done_at: r.get(3)? }))?;
+    let mut agreed = sent.clone();
+    let mut next = now.clone();
+    if sent.title == base.title {
+        if now.title == sent.title { next.title = remote.title.clone(); }
+        agreed.title = remote.title;
+    }
+    if sent.notes == base.notes {
+        if now.notes == sent.notes {
+            next.notes = remote.notes.clone();
+            set_mail(db, id, account, mail.as_ref())?;
+        }
+        agreed.notes = remote.notes;
+    }
+    if sent.due == base.due {
+        if now.due == sent.due { next.due = remote.due.clone(); }
+        agreed.due = remote.due;
+    }
+    if sent.done_at == base.done_at {
+        if now.done_at == sent.done_at { next.done_at = remote.done_at; }
+        agreed.done_at = remote.done_at;
+    }
+    if next != now {
+        // Not an edit made here: the revision stays, so the caller still sees one made during the request.
+        db.execute("UPDATE tasks SET dirty=0 WHERE id=?1", [id])?;
+        db.execute("UPDATE tasks SET title=?2,notes=?3,due=?4,done_at=?5 WHERE id=?1", params![id, next.title, next.notes, next.due, next.done_at])?;
+    }
+    Ok(agreed)
+}
+
+/// The push leaves out a link to another account's mail, so its absence here does not remove it.
+fn set_mail(db: &rusqlite::Connection, id: i64, account: &str, mail: Option<&MailLink>) -> Result<()> {
+    db.execute("UPDATE tasks SET mail_account=coalesce(?2,mail_account),mail_message_id=?3,mail_subject=?4 WHERE id=?1 AND (?2 IS NOT NULL OR (mail_message_id IS NOT NULL AND coalesce(mail_account=?5 OR mail_account NOT IN (SELECT id FROM accounts),0)))",
+        params![id, mail.map(|m| &m.0), mail.map(|m| &m.1), mail.and_then(|m| m.2.as_ref()), account])?;
     Ok(())
 }
 
