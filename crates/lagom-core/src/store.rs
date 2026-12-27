@@ -63,7 +63,8 @@ impl Store {
             // Only a new file: closing a file drops every lock this process holds on it (POSIX). Another program
             // that then reads the store takes the WAL away, and later writes fail.
             match std::fs::OpenOptions::new().create_new(true).append(true).mode(0o600).open(path) {
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && path.is_file() => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists
+                    && std::fs::metadata(path).is_ok_and(|m| m.is_file() && !m.permissions().readonly()) => {}
                 file => drop(file?),
             }
         }
@@ -706,6 +707,11 @@ mod tests {
         let before = mode("folder");
         assert!(Store::open(&folder).is_err());
         assert_eq!(mode("folder"), before);
+        // So is a read-only copy.
+        std::fs::write(temp.path().join("copy.sqlite3"), "").unwrap();
+        std::fs::set_permissions(temp.path().join("copy.sqlite3"), std::fs::Permissions::from_mode(0o400)).unwrap();
+        assert!(Store::open(temp.path().join("copy.sqlite3")).is_err());
+        assert_eq!(mode("copy.sqlite3"), 0o400);
         let dir = temp.path().join("data");
         std::env::set_var("LAGOM_DATA_DIR", &dir);
         let default = Store::default_path().unwrap();
