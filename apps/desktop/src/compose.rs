@@ -976,6 +976,8 @@ impl WebHost for Compose {
     fn new_task(&mut self, _: &mut Context<Self>) {}
     fn mail_action(&mut self, _: crate::command_palette::Run, _: &mut Window, _: &mut Context<Self>) {}
     fn hints(&mut self, _: bool, _: bool, _: bool, _: &mut Context<Self>) {}
+    // The quote and the signature scroll inside short boxes: the sheet stays where it is.
+    fn moved(&mut self, _: f32, _: &mut Window, _: &mut Context<Self>) {}
 }
 
 impl Render for Compose {

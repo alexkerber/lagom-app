@@ -22,9 +22,14 @@ function fixture(mode = 'full') {
   const body = element({ scrollWidth: 800, attribute: 'margin:0', onStyle: (key, value, priority) => key === 'zoom' && zooms.push([key, value, priority]) });
   const root = element({ clientWidth: 400, scrollWidth: 800, clientHeight: 480, scrollHeight: 480, content: 300.2, mode });
   const context = {
-    document: { body, documentElement: root },
+    maxHeight: 10000,
+    scrollY: 0,
+    setTimeout: callback => { callback(); },
+    clearTimeout: () => {},
+    document: { body, documentElement: root, readyState: 'complete', addEventListener: (name, callback, capture) => { if (capture) events[`${name} inside`] = callback; } },
     innerHeight: 480,
-    window: { ipc: { postMessage: message => messages.push(message) } },
+    // Every document first says that it has no place; only the tests of the place read that.
+    window: { ipc: { postMessage: message => { if (message !== 'place') messages.push(message); } } },
     addEventListener: (name, callback) => { events[name] = callback; },
     requestAnimationFrame: callback => callback(),
     ResizeObserver: class { constructor(callback) { this.callback = callback; } observe(target) { observed.push([target, this.callback]); } },
@@ -113,6 +118,113 @@ test('the app hears the content height on load and when a late image grows or sh
     events.resize();
     assert.deepEqual(messages, ['height 301', 'height 1700', 'height 900'], `${mode}: one message per change`);
   }
+});
+
+// Mail of `heights` px blocks: null is an image that has not loaded, a number is a paragraph.
+function placeFixture(saved = null, heights = [null, 100, 100]) {
+  const f = fixture('auto');
+  f.context.window.ipc.postMessage = message => f.messages.push(message);
+  const blocks = heights.map(height => {
+    const block = { nodeType: 1, nodeName: height === null ? 'IMG' : 'P', childNodes: height === null ? [] : [{ nodeType: 3, data: 'text' }], height: height ?? 0, parentNode: f.body };
+    for (const text of block.childNodes) text.parentNode = block;
+    block.getBoundingClientRect = () => {
+      const top = blocks.slice(0, blocks.indexOf(block)).reduce((y, b) => y + b.height, 0);
+      return { top, bottom: top + block.height, height: block.height };
+    };
+    return block;
+  });
+  f.body.childNodes = blocks;
+  f.context.document.createRange = () => ({ selectNode(node) { this.block = node.nodeType === 3 ? node.parentNode : node; }, getBoundingClientRect() { return this.block.getBoundingClientRect(); } });
+  Object.defineProperty(f.root, 'content', { configurable: true, get: () => blocks.at(-1).getBoundingClientRect().bottom });
+  f.root.getAttribute = name => name === 'data-place' ? saved : null;
+  f.load = (height, image = 0) => { blocks[image].height = height; f.events.resize(); return f.messages.splice(0); };
+  f.readAt = (y, shown = 150) => { f.context.readAt(y, shown); return f.messages.splice(0); };
+  f.blocks = blocks;
+  return f;
+}
+
+test('the app hears how far an image that loads late moved the text being read', () => {
+  const { load, readAt } = placeFixture();
+  assert.deepEqual(load(0), ['height 200', 'place'], 'a new document clears the place of the last one');
+  assert.deepEqual(load(50), ['height 250'], 'at the top nothing is held');
+  assert.deepEqual(readAt(160), ['place 2.0 150']);
+  assert.deepEqual(readAt(170), [], 'the same text says nothing new');
+  assert.deepEqual(load(350), ['height 550 300', 'place 2.0 450']);
+  assert.deepEqual(load(300), ['height 500 -50', 'place 2.0 400']);
+  assert.deepEqual(readAt(0), ['place']);
+  assert.deepEqual(load(310), ['height 510']);
+});
+
+test('text that moved is reported before a new place is taken', () => {
+  const { load, readAt, blocks } = placeFixture();
+  load(0);
+  readAt(120);
+  blocks[0].height = 200;
+  assert.deepEqual(readAt(130), ['height 400 200', 'place 2.0 300']);
+  assert.deepEqual(readAt(330), []);
+});
+
+test('mail wholly above the pane is held by its end, up to the cap', () => {
+  const { load, readAt } = placeFixture();
+  load(100);
+  assert.deepEqual(readAt(500, 0), ['place end 300']);
+  assert.deepEqual(load(200), ['height 400 100', 'place end 400']);
+  assert.deepEqual(load(9700), ['height 9900 9500', 'place end 9900']);
+  assert.deepEqual(load(10400), ['height 10600 100', 'place end 10000']);
+});
+
+test('an image at the edge is held by the text under it, and by itself when no text shows', () => {
+  const { load, readAt } = placeFixture(null, [null, null, 100]);
+  load(1600);
+  assert.deepEqual(readAt(1550, 100), ['place 2.0 1600']);
+  assert.deepEqual(readAt(300), ['place 0 0']);
+  assert.deepEqual(load(600, 1), ['height 2300'], 'an image under the reader moves nothing');
+});
+
+test('text in the shorter of two columns moves without a new height', () => {
+  const { load, readAt, blocks, events, messages, root } = placeFixture();
+  load(0);
+  Object.defineProperty(root, 'content', { get: () => 2000 });
+  load(0);
+  readAt(120);
+  blocks[0].height = 200;
+  events['load inside']();
+  assert.deepEqual(messages, ['height 2000 200', 'place 2.0 300']);
+});
+
+test('a place that the reader scrolled away from is not held below the pane', () => {
+  const { context, load, readAt } = placeFixture(null, [300, null, 600]);
+  load(0, 1);
+  assert.deepEqual(readAt(310), ['place 2.0 300']);
+  context.setTimeout = () => {};
+  readAt(100);
+  assert.deepEqual(load(250, 1), ['height 1150', 'place 2.0 550'], 'the pane still scrolls');
+});
+
+test('text in the second column is found when the first one starts below the pane', () => {
+  const { load, readAt, blocks } = placeFixture(null, [null, 100, 100]);
+  load(100);
+  blocks[1].getBoundingClientRect = () => ({ top: 900, bottom: 1000, height: 100 });
+  assert.deepEqual(readAt(220), ['place 2.0 200']);
+});
+
+test('content of a box without a height is found', () => {
+  const { load, readAt, blocks, root } = placeFixture();
+  load(50);
+  Object.defineProperty(root, 'content', { get: () => 250 });
+  const own = blocks[2].getBoundingClientRect;
+  blocks[2].childNodes[0].parentNode = { ...blocks[2], getBoundingClientRect: own };
+  blocks[2].getBoundingClientRect = () => ({ top: 0, bottom: 0, height: 0 });
+  assert.match(readAt(160)[0], /^place .* 150$/);
+});
+
+test('the same mail loaded again finds the place of the last document', () => {
+  assert.deepEqual(placeFixture('2.0 100').load(300), ['height 500 300', 'place 2.0 400'], 'images in place at once');
+  assert.deepEqual(placeFixture('end 200').load(300), ['height 500 300', 'place end 500']);
+  for (const lost of ['', '9.0 100', 'x 100']) assert.deepEqual(placeFixture(lost).load(300), ['height 500', 'place'], lost);
+  const { context, load } = placeFixture('2.0 100');
+  context.scrollY = 40;
+  assert.deepEqual(load(300), ['height 500', 'place 2.0 400'], 'mail that scrolls inside the view');
 });
 
 test('a first height of zero is reported', () => {

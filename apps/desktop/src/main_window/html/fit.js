@@ -6,6 +6,71 @@ let sentHeight = -1;
 let seen = { width: 0, view: 0, height: 0 };
 // Measurements in a row where the content changed with the view's height.
 let following = 0;
+
+// The reader's place: the text at the top of what the pane shows, and where it was. `node` is null
+// when the whole mail is above the pane: its end. No place at the top of the mail, and `undefined`
+// before the first measurement.
+let place;
+function box(node) {
+  const range = document.createRange();
+  range.selectNode(node);
+  return range.getBoundingClientRect();
+}
+// The app shows at most `maxHeight` of the mail; the rest scrolls inside the view.
+const topOf = (node, height) => node ? box(node).top : Math.min(height, maxHeight);
+// The first text between `y` and `end`. An image that grows at the edge would push it away, so an
+// image is the place only when no text shows.
+function placeAt(y, end) {
+  let image = null;
+  const find = node => {
+    for (const child of node.childNodes) {
+      const text = child.nodeType === 3 && child.data.trim();
+      if (!text && child.nodeType !== 1) continue;
+      const { height, top, bottom } = text ? box(child) : child.getBoundingClientRect();
+      // A box without a height can still show its content: floats, `display:contents`.
+      if ((height || text) && (bottom <= y || top >= end)) continue;
+      if (text) return child;
+      if (height && child.nodeName === 'IMG') image ??= child;
+      const found = find(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  return find(document.body) ?? image;
+}
+// The app keeps the place for the next load of the same mail, as a path of child numbers from the
+// body. The first message of a document also clears what the last one left.
+function setPlace(next) {
+  place = next;
+  const path = [];
+  for (let node = next?.node; node && node !== document.body; node = node.parentNode) path.unshift([...node.parentNode.childNodes].indexOf(node));
+  window.ipc.postMessage(next ? `place ${path.join('.') || 'end'} ${next.top}` : 'place');
+}
+function savedPlace(saved) {
+  if (!saved) return null;
+  const [path, top] = saved.split(' ');
+  if (path === 'end') return { node: null, top: Number(top) };
+  const node = path.split('.').reduce((node, i) => node?.childNodes[i], document.body);
+  return node ? { node, top: Number(top) } : null;
+}
+// The app calls this as the pane scrolls: it shows `shown` px of the view from `y`. Large mail takes
+// a while to search, so the place waits until the pane rests.
+let resting;
+let paneEnd = Infinity;
+function readAt(y, shown) {
+  paneEnd = y + shown;
+  clearTimeout(resting);
+  resting = setTimeout(() => {
+    if (document.readyState === 'loading') return readAt(y, shown);
+    // Text that moved goes first; the pane follows it and the app calls again.
+    if (fitMail()) return;
+    const height = topOf(null, seen.height);
+    const node = y > 0 && y < height ? placeAt(y, y + shown) : null;
+    const next = node || (y > 0 && y >= height) ? { node, top: topOf(node, seen.height) } : null;
+    if (next?.node !== place?.node || next?.top !== place?.top) setPlace(next);
+  }, 100);
+}
+
 function fitMail() {
   const body = document.body;
   if (!body) return;
@@ -45,10 +110,20 @@ function fitMail() {
   if (width !== seen.width) following = 0;
   else if (height !== seen.height) following = view !== seen.view ? following + 1 : 0;
   seen = { width, view, height };
-  if (height !== sentHeight && (following < 2 || height < sentHeight)) {
-    sentHeight = height;
-    window.ipc.postMessage('height ' + height);
-  }
+  const changed = height !== sentHeight && (following < 2 || height < sentHeight);
+  if (changed) sentHeight = height;
+  // How far the reader's text moved, so that the pane follows it. Mail scrolled inside the view stays,
+  // and so does a place that the reader has just scrolled away from, below the pane.
+  const first = place === undefined;
+  if (first) place = savedPlace(root.getAttribute('data-place'));
+  const top = place ? topOf(place.node, height) : 0;
+  const shift = place ? Math.round(top - place.top) : 0;
+  const moved = scrollY || (place?.node && place.top >= paneEnd) ? 0 : shift;
+  // Until the app calls again, the pane is where this move puts it.
+  paneEnd += moved;
+  if (changed || moved) window.ipc.postMessage(`height ${sentHeight}${moved ? ' ' + moved : ''}`);
+  if (first || shift) setPlace(place && { node: place.node, top });
+  return moved;
 }
 
 let fitPending = false;
@@ -59,9 +134,12 @@ function scheduleFit() {
 }
 addEventListener('DOMContentLoaded', () => {
   scheduleFit();
-  // Inline images arrive late; they, fonts and the zoom change the height without a resize.
-  new ResizeObserver(scheduleFit).observe(document.documentElement);
+  // Inline images arrive late; they, fonts and the zoom change the height without a resize. At once,
+  // not in the next frame: the pane has to follow the text before the reader sees it move.
+  new ResizeObserver(fitMail).observe(document.documentElement);
 });
+// An image in the shorter of two columns moves its text, but not the document's height.
+document.addEventListener('load', fitMail, true);
 // The app shows the document on its load event: the height goes first, or the mail jumps a frame later.
 addEventListener('load', fitMail);
 addEventListener('resize', scheduleFit);
