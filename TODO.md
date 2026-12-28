@@ -128,7 +128,7 @@ Tests cover the logic of these. They still need a recorded check on real hardwar
 ## Release and site
 
 - [ ] Google verification: complete the yearly CASA assessment (level AL1). It applies to local clients too, and the first one is due 2027-03-22 (`docs/google-verification.md`).
-- [ ] Trademark search for "Lagom" in classes 9, 38 and 42: search the official databases by hand (`docs/trademark-check.md`).
+- [ ] Trademark search for "Lagom" in classes 9, 38 and 42: search the official databases by hand.
 - [ ] Bundle the licence texts of the fonts in the Apple packages.
 - [ ] Site: a "macOS · Mac App Store" button beside the .dmg button when the app is live there.
 - [ ] Site: a short Getting started page next to Support, as numbered steps: install, add an account, the four pages, the keyboard shortcuts and where mail is stored.
