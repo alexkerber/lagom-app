@@ -1,5 +1,7 @@
 # Mobile parity
 
+A snapshot from November 2026, with later rows added. Line numbers have moved since then.
+
 Desktop (`apps/desktop`, Rust GPUI) is the reference. iOS (`apps/mobile/apple`) and Android
 (`apps/mobile/android`) share `crates/lagom-ffi`. Checked against the code on 2026-11-14, on
 branch `mobile/parity-round`. Rows marked "round 2" were updated on branch `mobile/parity-round-2`; their line
@@ -63,12 +65,12 @@ Values: **yes**, **partial** (the note says what is missing) or **no**.
    Calendar list. The tablet week grid closed in round 3.
 5. **Create a folder on mobile.** Closed in round 3: "New folder" with desktop's name checks, in the folder
    list and in Move to, on both platforms.
-6. **Calendar without Google on iOS.** Waits for the OAuth clients (Alex, see TODO).
+6. **Calendar without Google on iOS.** Device calendars cover builds without Google sign-in (#291).
 7. **Mark read or unread from the Android list.** Closed in round 2. A long press now starts a selection; its bar holds Mark read or unread and Move, for one row or several.
 8. **Empty Trash on mobile.** Closed in round 2, with desktop's confirm words.
 9. **Bcc from a link or a saved draft.** Mobile dropped it with a notice. Closed in this PR, with the desktop rule.
 10. **Account name editing on mobile.** Closed in round 2.
-11. **iOS background refresh while locked.** A file-protection and Keychain decision (Alex, see TODO).
+11. **iOS background refresh while locked.** A file-protection and Keychain decision (see `TODO.md`).
 
 ## Known limits of this round
 

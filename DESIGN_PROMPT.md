@@ -1,16 +1,16 @@
 # Lagom — brand and UI design prompt
 
-Paste everything below the line into Claude design.
+The brief behind the first brand and UI concept. `scripts/shots.sh --review` uses its rules.
 
 ---
 
-Design the brand identity and first UI concept for **Lagom**, a desktop email client.
+Design the brand identity and first UI concept for **Lagom**, an email client.
 
 ## Product
 
-- A fast, minimal, keyboard-first email client. Rust core. macOS, Windows and Linux first. Mobile later.
+- A fast, minimal, keyboard-first email client. Rust core. macOS, Windows, Linux, iOS and Android.
 - One job: get the user back to an empty inbox with the least effort.
-- No AI features, no team features, no clutter.
+- No built-in AI, no team features, no clutter.
 - Open source. The landing page shows the source link and the licence plainly. No pricing page, no sign-up wall.
 - References for discipline: the original Spark (2015), Linear, Raycast.
 

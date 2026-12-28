@@ -99,7 +99,7 @@ start a new thread with empty recipients. The composer exposes editable To and C
 Forwarding includes cached attachments and fetches missing parts through core before
 opening compose. A fetch failure keeps the sheet closed and shows an error; older
 messages without attachment metadata need a refresh first. Aliases beyond the
-account email and logins are not yet stored. Attachment picking is not included.
+account email and logins are not yet stored.
 
 ## Demo data
 
@@ -123,11 +123,9 @@ serves only that message's cached CID parts through `lagom-cid`; Rust rewrites a
 resolves their URLs with the desktop inline module. Older cached mail fetches missing
 inline parts through core on open. Remote images stay blocked until “Load images”
 is tapped for the open message; switching messages resets that permission. A
-plain-text toggle is available. Attachment metadata is displayed; opening
-attachments and picking new files are outside this slice. Compose text is held in the sheet until Send;
-draft autosave/restoration is not implemented. Push and background fetch are outside both
-mobile slices; Android has no calendar or todos yet. iOS cannot create events or edit task
-titles and due dates after creation yet.
+plain-text toggle is available. Received attachments open in the system viewer, and Compose
+takes files and photos. Compose saves a draft while you type, and Drafts opens it again.
+Mail refreshes in the background when the system allows it; there is no push.
 
 Search in the mail list uses core's full-text index and desktop's quoted-word,
 last-word prefix matching. “All accounts” searches the unified cache; choosing an
@@ -246,10 +244,8 @@ credentials are excluded from backup and device transfer.
 The WebView uses Rust's shared HTML/CSP policy, JavaScript disabled, no file or
 content access, no cookies/storage and blocked network loads and requests.
 Only explicit http/https/mailto taps open externally. Plain text is available.
-Attachments display metadata only. As on iOS, OAuth, background sync, push,
-attachment transfer and durable draft restoration are outside this slice.
-Compose survives activity recreation through the ViewModel, but process death
-discards unsent text. Account passwords are never placed in saved instance state.
+Drafts, attachments, Today, Calendar and To-do work as on iOS. WorkManager refreshes mail
+in the background; there is no push. Account passwords are never placed in saved instance state.
 
 `python3 scripts/test-build-android.py` checks NDK selection, both ABI arguments
 and early failure without invoking Cargo or touching a device.
@@ -264,15 +260,6 @@ Compilation and JVM tests do not establish device acceptance: native JNA loading
 Keystore hardware/provider behavior, WebView privacy, gestures, accessibility,
 foldable layouts and real-provider TLS still need a separately authorized manual
 run. These commands never start, stop, wipe or install on any device or emulator.
-
-## Remaining daily-mail work
-
-Reply/Reply all/Forward, message-scoped CID rendering with opt-in remote images,
-unified search and explicit read/unread actions are implemented. Draft
-autosave/restoration and discard remain separate work while server draft sync
-lands. Sending still saves to the outbox durably; closing an unsent composer still
-loses its text. Native layout, gestures and WKWebView privacy acceptance remain
-manual follow-up; no GUI acceptance is claimed by fixture tests or generic builds.
 
 ## TestFlight
 

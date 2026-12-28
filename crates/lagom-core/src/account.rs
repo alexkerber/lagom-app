@@ -243,18 +243,18 @@ mod tests {
         assert_eq!(short("firstname.lastname@gmail.com"), "first…@gmail.com");
         assert_eq!(short("firstname.lastname@company.se"), "firs…@company.se");
         // A domain that leaves no room for the start keeps the address whole.
-        assert_eq!(short("alex@stardustmeet.com"), "alex@stardustmeet.com");
+        assert_eq!(short("nora@mail.example.com"), "nora@mail.example.com");
         assert_eq!(short("Åsa.Öberg@företag.example.se"), "Åsa.Öberg@företag.example.se");
         assert_eq!(short("Åsa.Öberg@företag.se"), "Åsa.…@företag.se");
         // Two accounts that would share a short label show their full addresses.
-        let (a, b) = (account("alex.kerber@gmail.com"), account("alex.kerber.work@gmail.com"));
+        let (a, b) = (account("nora.berglu@gmail.com"), account("nora.berglu.work@gmail.com"));
         let (a, b) = (Account { id: "a".into(), ..a }, Account { id: "b".into(), ..b });
         let all = [a.clone(), b.clone()];
-        assert_eq!(a.short_label(&all), "alex.kerber@gmail.com");
-        assert_eq!(b.short_label(&all), "alex.kerber.work@gmail.com");
+        assert_eq!(a.short_label(&all), "nora.berglu@gmail.com");
+        assert_eq!(b.short_label(&all), "nora.berglu.work@gmail.com");
         // A nickname that reads as another account's address does not hide that account.
         let mut c = Account { id: "c".into(), ..account("c@x.se") };
-        c.nickname = Some("alex.kerber@gmail.com".into());
+        c.nickname = Some("nora.berglu@gmail.com".into());
         assert_eq!(c.short_label(&[a.clone(), b.clone(), c.clone()]), "c@x.se");
         let mut named = account("A very long account nickname@x.se");
         named.nickname = Some("A very long account nickname".into());

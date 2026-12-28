@@ -1,8 +1,7 @@
 # Lagom desktop
 
-macOS, Linux and Windows. This is the first target.
-
-The UI framework is not chosen yet. See the open item in `TODO.md`.
+The app for macOS, Windows and Linux. It uses GPUI, vendored with small patches in `vendor/`, and
+`lagom-core` for all mail logic.
 
 ## macOS package
 

@@ -57,7 +57,7 @@ branches. Not verified on `main` when this page was written.
 
 ## Release credentials: the `release` environment
 
-Signing and upload secrets live in the GitHub environment `release`, not in the repository secrets.
+Signing and upload secrets belong in the GitHub environment `release`, not in the repository secrets.
 
 - The environment's deployment policy admits only tags that match `v*`. A job with
   `environment: release` on a branch or a pull request stops at the gate and gets no secret.
@@ -372,7 +372,8 @@ Residual risk in `upload`:
 - `brew install xcodegen` runs Homebrew and the XcodeGen bottle, unpinned. XcodeGen runs while the
   key is on disk. Pin it (a release zip with a checksum) to close that.
 - Xcode 27.2 and the `xcode-27` runner image are GitHub's.
-- No OAuth secret: the iOS app has no Google or Microsoft sign-in yet.
+- Sign-in: the workflow passes the Microsoft client ID from a repository variable. It passes no Google
+  client ID, so this build hides Google sign-in.
 
 Local release from a Mac signed in to Xcode with the team:
 

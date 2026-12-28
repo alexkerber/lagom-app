@@ -1,6 +1,6 @@
 # Agent notes
 
-- For any visible change, run `scripts/shots.sh --review <screen>...` for the affected screens. Check each finding in `target/shots/sheets/review.md` against the image, fix the real ones, then attach the sheets to the PR (see README, Before/after sheets).
+- For any visible change, run `scripts/shots.sh --review <screen>...` for the affected screens. Check each finding in `target/shots/sheets/review.md` against the image, fix the real ones, then attach the sheets to the PR (see the header of `scripts/shots.sh`).
 - Before a commit that changes behaviour, follow `.claude/skills/verify/SKILL.md`: it says how to run each app with test data.
 
 ## Reviews

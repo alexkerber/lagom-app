@@ -260,7 +260,7 @@ What exists:
 
 - The source is public. An assessor can read all of it.
 - No server. The assessment covers the apps only.
-- Earlier reviews and fixes are in `TODO.md`, sections "Security review" and "Privacy".
+- Earlier reviews and fixes are in the merged pull requests. Open work is in `TODO.md`.
   `cargo audit` reports zero vulnerabilities there.
 - The agent threat model and its tests are in `docs/ai-agents.md` sections 1 and 15.
 
@@ -270,7 +270,7 @@ What is open:
   issue #107).
 - Measurements on real hardware: Windows WebView2 behaviour, and the iPhone data protection class
   and keychain class (`TODO.md`).
-- Whether WebView2 contacts Microsoft on its own (`TODO.md`, Privacy section).
+- Whether WebView2 contacts Microsoft on its own (`TODO.md`).
 - Release signing from the split jobs is not verified on a real tag run (`TODO.md`).
 - Choose an assessor and ask Google which level applies.
 

@@ -55,7 +55,7 @@ SMTP and acknowledged Sent APPEND are checkpointed separately before refreshing
 the local Sent cache. A lost APPEND acknowledgement or crash before its checkpoint
 can still duplicate a Sent copy; Message-ID stays unchanged. The synchronous CLI
 send API leaves no queued entries on failure. Quit does not wait for network work.
-One desktop worker owns the queue per store. Server-side Drafts sync is not implemented.
+One desktop worker owns the queue per store. Drafts also sync to the server's Drafts folder (`imap_sync/drafts.rs`).
 
 Initial sync stores the newest 500 UIDs per folder by default; subsequent sync
 keeps cached older messages and fetches every UID beyond the saved checkpoint.

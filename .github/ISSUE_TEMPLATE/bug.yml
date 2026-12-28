@@ -1,0 +1,28 @@
+name: Bug report
+description: Something in lagom does not work
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Do not paste private mail, addresses or passwords. For a vulnerability, use the Security tab.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it
+  - type: input
+    id: version
+    attributes:
+      label: lagom version and platform
+      placeholder: 0.1.30, macOS 15
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Mail provider
+      placeholder: Gmail, iCloud, Outlook, Fastmail or another
