@@ -797,6 +797,8 @@ impl Compose {
         if want.is_none() && !self.web_used { return; }
         self.web_used = true;
         let theme = self.theme;
+        // A signature keeps its own colours: its preview shows how it looks to others.
+        self.web.quote = want.as_ref().is_some_and(|(which, _)| which % 2 == 0);
         self.web.frame(want.as_ref().map(|(which, m)| (*which, m)), &theme, false, window, cx);
     }
 
