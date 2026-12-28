@@ -8,7 +8,7 @@ use std::{io::Read, rc::Rc, path::{Path, PathBuf}, time::Duration};
 
 use gpui::{
     div, ease_out_quint, prelude::*, px, relative, Animation, AnimationExt, Context, Div, Entity,
-    ExternalPaths, FocusHandle, Focusable, FontWeight, KeyDownEvent, PathPromptOptions, Rgba, Subscription, Task, Window,
+    ExternalPaths, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, PathPromptOptions, Rgba, Subscription, Task, Window,
 };
 
 use crate::main_window::{button, icon_button, mono, pressable, sheet_layer, sheet_title, SHEET_TOP, html::{Web, WebHost}};
@@ -898,6 +898,11 @@ impl Compose {
                     .py(px(20.))
                     .text_size(px(size::BODY))
                     .line_height(relative(READING_LEADING))
+                    // The margin around the text is part of the field.
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                        this.focus_body(window, cx);
+                        window.prevent_default();
+                    }))
                     .child(self.body.clone()),
             )
             .when(self.quoted.is_some() || self.signature_intact, |d| d.child(self.preview_row(cx)))
@@ -991,7 +996,10 @@ impl Render for Compose {
         let t = self.theme;
         // A light veil, as AppKit sheets barely dim the window behind them.
         let scrim = Rgba { a: 0.12, ..gpui::rgb(0x000000) };
-        let layer = sheet_layer().bg(scrim).child(self.sheet(window, cx));
+        let layer = sheet_layer().bg(scrim)
+            // A click beside the fields leaves the caret where it is.
+            .when(self.is_modal(), |d| d.on_any_mouse_down(|_, window, _| window.prevent_default()))
+            .child(self.sheet(window, cx));
         // The top edge is pinned, so the layer itself rises.
         let out = |d: Div, v: f32| d.opacity(1. - v).top(px(-crate::motion::travel(80.) * v));
         let layer = match self.phase {
@@ -1012,6 +1020,8 @@ impl Render for Compose {
             .absolute()
             .inset_0()
             .track_focus(&self.focus)
+            // The main window's own listener does not see a click on the sheet above it.
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.web.unfocus()))
             .on_key_down(cx.listener(Self::on_key))
             // A focused field takes ⌘Z first. After Send the inbox has focus and routes ⌘Z here.
             .on_action(cx.listener(|this, _: &crate::main_window::Undo, window, cx| {
@@ -1080,6 +1090,20 @@ mod tests {
         for button in ["Send", "Discard draft"] {
             let at = cx.debug_bounds(button).unwrap_or_else(|| panic!("{button} not shown"));
             assert!(at.top() >= px(0.) && at.bottom() <= px(crate::main_window::MIN_WINDOW.1), "{button} outside the window: {at:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_click_beside_the_text_keeps_the_caret(cx: &mut TestAppContext) {
+        let (view, cx) = open_active(cx);
+        view.update(cx, |v, cx| v.set_quote(Some(lagom_core::compose::Quoted { text: "Quoted".into(), html: "<p>Quoted</p>".into() }), cx));
+        cx.run_until_parked();
+        let toggle = cx.debug_bounds("quote-toggle").unwrap();
+        let footer = cx.debug_bounds("Discard draft").unwrap();
+        for at in [gpui::point(toggle.right() + px(200.), toggle.top() - px(10.)), gpui::point(footer.right() + px(200.), footer.center().y)] {
+            cx.simulate_click(at, gpui::Modifiers::default());
+            let field = view.update_in(cx, |v, window, cx| v.focused_field(window, cx));
+            assert_eq!(field, Some(3), "the body keeps the keys after a click at {at:?}");
         }
     }
 

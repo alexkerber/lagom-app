@@ -94,7 +94,14 @@ impl View {
     pub(super) fn set_visible(&self, visible: bool) -> wry::Result<()> {
         #[cfg(target_os = "macos")]
         self.clip.setHidden(!visible);
-        self.web.set_visible(visible)
+        self.web.set_visible(visible)?;
+        // AppKit gives the keys of a hidden view to the window, where typing goes nowhere, and a
+        // click in GPUI does not take them back. Frames hide the view too, so return them here.
+        #[cfg(target_os = "macos")]
+        if !visible && self.clip.window().is_some_and(|w| w.firstResponder().is_some_and(|r| std::ptr::addr_eq(&*r, &*w))) {
+            return self.web.focus_parent();
+        }
+        Ok(())
     }
 
     #[cfg(target_os = "macos")]
