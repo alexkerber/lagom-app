@@ -31,8 +31,6 @@
 - [ ] Google Tasks: a move to another list deletes the old copy and sends the local one, so a note changed on another device since the last pull is lost. Use `tasks.move` inside one account.
 - [ ] Google Tasks: a task that an older build sent with a link to another account's mail still goes up whole, so its change can overwrite a newer note. Send only the changed fields and remove the link with `If-Match`.
 - [ ] Google Tasks: a reorder makes a task again that another device deleted. Accept the deletion when only the position changed.
-||||||| 810a93da
-- [ ] Google Tasks: any local change sends the whole task before the pull, so marking a task done can overwrite a note that another device just changed. Send only the changed fields, or use `If-Match`.
 - [ ] Google Tasks: a task edited offline on one device, and deleted and undone on another, comes back as two tasks. Nothing is lost.
 - [ ] `contacts::tests::lookup_50k_messages_under_5ms` can fail on a busy macOS CI runner: it times single lookups. It failed once and passed on a rerun.
 - [x] Done on snoozed mail that is already in Archive kept the snooze on desktop. The core now ends the snooze when a move has nothing to do, so desktop and mobile share one rule.

@@ -1115,15 +1115,16 @@ async fn a_task_moved_while_another_waits_is_left_alone() {
     let mut calls = 0;
     // Only the first task is sent; the list "Elsewhere" is not this account's.
     store.db.execute("UPDATE task_lists SET account=NULL,detached=1 WHERE id=?1", [elsewhere]).unwrap();
-    let _ = sync_tasks_with(&mut store, &account.id, &url, |_| {
+    sync_tasks_with(&mut store, &account.id, &url, |_| {
         calls += 1;
         if calls == 3 {
             other.rename_task(second.id, "Newer").unwrap();
             other.move_task(second.id, elsewhere, 0).unwrap();
         }
         std::future::ready(Ok(Zeroizing::new("fixture".to_string())))
-    }).await;
-    handle.await.unwrap();
+    }).await.unwrap();
+    let requests = handle.await.unwrap();
+    assert!(requests.iter().all(|r| !r.contains("/tasks/second")));
     let synced: String = store.db.query_row("SELECT synced FROM tasks WHERE id=?1", [second.id], |r| r.get(0)).unwrap();
     assert_eq!(synced, text(&local_fields(&second)));
     assert_eq!(store.tasks(elsewhere, true).unwrap()[0].title, "Newer");
