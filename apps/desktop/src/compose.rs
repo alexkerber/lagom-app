@@ -997,8 +997,13 @@ impl Render for Compose {
         // A light veil, as AppKit sheets barely dim the window behind them.
         let scrim = Rgba { a: 0.12, ..gpui::rgb(0x000000) };
         let layer = sheet_layer().bg(scrim)
-            // A click beside the fields leaves the caret where it is.
-            .when(self.is_modal(), |d| d.on_any_mouse_down(|_, window, _| window.prevent_default()))
+            // A click beside the fields closes the suggestions and leaves the caret where it is.
+            .when(self.is_modal(), |d| d.on_any_mouse_down(cx.listener(|this, _, window, cx| {
+                if window.default_prevented() { return; }
+                window.prevent_default();
+                this.addresses.matches.clear();
+                cx.notify();
+            })))
             .child(self.sheet(window, cx));
         // The top edge is pinned, so the layer itself rises.
         let out = |d: Div, v: f32| d.opacity(1. - v).top(px(-crate::motion::travel(80.) * v));

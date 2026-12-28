@@ -272,6 +272,18 @@ mod tests {
         assert!(view.read_with(cx, |v, _| v.keeps_draft()));
     }
 
+    #[gpui::test]
+    fn a_click_on_the_empty_sheet_closes_the_suggestions_and_keeps_the_caret(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx);
+        cx.simulate_input("e");
+        cx.run_until_parked();
+        let footer = cx.debug_bounds("Discard draft").unwrap();
+        cx.simulate_click(gpui::point(footer.right() + px(200.), footer.center().y), gpui::Modifiers::default());
+        assert!(view.read_with(cx, |v, _| v.addresses.matches.is_empty()));
+        cx.simulate_input("q");
+        assert_eq!(view.read_with(cx, |v, cx| v.to.read(cx).text().to_string()), "eq");
+    }
+
     fn click(cx: &mut VisualTestContext, selector: &'static str) {
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
