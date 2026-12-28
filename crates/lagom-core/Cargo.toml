@@ -15,6 +15,7 @@ tempfile = "3"
 fs2 = "0.4"
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint", "functions", "hooks"] }
 uuid = { version = "1", features = ["v4"] }
+# crypto-rust: without it, passwords cross the Linux session bus in plain text.
 keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 zeroize = { version = "1", features = ["serde"] }
 unicase = "2"
