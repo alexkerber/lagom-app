@@ -312,7 +312,7 @@ fn v10_migration_keeps_local_data_and_marks_lists_for_sync() {
     assert_eq!((task.title.as_str(), task.notes.as_str(), task.updated, task.created), ("Keep", "Notes", 42, 41));
     assert_eq!(store.task_lists().unwrap().len(), 2);
     assert_eq!(store.db.query_row("SELECT count(*) FROM task_lists WHERE dirty=1 AND deleted=0", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
-    assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 29);
+    assert_eq!(store.db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 30);
     assert_eq!(store.db.prepare("PRAGMA foreign_key_check").unwrap().query([]).unwrap().next().unwrap().is_none(), true);
 }
 
@@ -959,4 +959,187 @@ async fn removed_link_from_another_install_stays_removed() {
     let (url, _handle) = server(vec![("200 OK", LIST), ("200 OK", page)]).await;
     sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
     assert!(store.tasks(list, true).unwrap()[0].mail_message_id.is_none());
+}
+
+fn local_fields(task: &Task) -> Fields { fields(&task.title, &task.notes, task.due.as_deref(), task.done_at) }
+/// `linked_task` after a sync: Google and lagom agree on its fields.
+fn synced_task(store: &Store, list: i64) -> Task {
+    let task = linked_task(store, list);
+    store.db.execute("UPDATE tasks SET synced=?2 WHERE id=?1", params![task.id, text(&local_fields(&task))]).unwrap();
+    task
+}
+fn body(request: &str) -> Value { serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap() }
+
+#[tokio::test]
+async fn a_change_sends_only_its_fields_and_takes_the_rest_from_the_answer() {
+    let (_dir, mut store, account, list) = setup(true);
+    let task = synced_task(&store, list);
+    store.set_done(task.id, true).unwrap();
+    let answer = r#"{"id":"task","title":"Local title","notes":"Note from the phone","due":"2026-12-30T00:00:00.000Z","status":"completed","completed":"2026-12-27T09:00:00Z","etag":"t2","updated":"2026-12-27T09:00:00Z"}"#;
+    let renamed = answer.replace("Local title", "Renamed");
+    let (url, handle) = server(vec![("200 OK", LIST), ("200 OK", answer), ("200 OK", EMPTY), ("200 OK", LIST), ("200 OK", &renamed), ("200 OK", EMPTY)]).await;
+    sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
+    let saved = store.tasks(list, true).unwrap().remove(0);
+    assert_eq!((saved.notes.as_str(), saved.due.as_deref()), ("Note from the phone", Some("2026-12-30")));
+    assert!(saved.done_at.is_some() && !saved.dirty);
+    // The answer is what both sides now have, so the next change sends only its own field too.
+    store.rename_task(task.id, "Renamed").unwrap();
+    sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
+    let requests = handle.await.unwrap();
+    let sent = body(&requests[1]);
+    assert_eq!((sent["status"].as_str(), sent.as_object().unwrap().len()), (Some("completed"), 2), "{sent}");
+    assert_eq!(body(&requests[4]), json!({"title": "Renamed"}));
+}
+
+#[tokio::test]
+async fn a_reordered_task_takes_an_edit_from_another_device() {
+    let (_dir, mut store, account, list) = setup(true);
+    let task = synced_task(&store, list);
+    store.move_task(task.id, list, 3).unwrap();
+    let answer = r#"{"id":"task","title":"Local title","notes":"Note from the phone","status":"needsAction","etag":"t2","updated":"2026-12-27T09:00:00Z"}"#;
+    let (url, handle) = server(vec![("200 OK", LIST), ("200 OK", answer), ("200 OK", EMPTY)]).await;
+    sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
+    let saved = store.tasks(list, true).unwrap().remove(0);
+    assert_eq!((saved.notes.as_str(), saved.dirty), ("Note from the phone", false));
+    assert!(handle.await.unwrap()[1].starts_with("GET /lists/work/tasks/task "));
+}
+
+#[tokio::test]
+async fn an_edit_made_during_the_request_stays_and_goes_up_next() {
+    let (dir, mut store, account, list) = setup(true);
+    let task = synced_task(&store, list);
+    store.set_done(task.id, true).unwrap();
+    let answer = r#"{"id":"task","title":"Title from the phone","notes":"Note from the phone","status":"completed","completed":"2026-12-27T09:00:00Z"}"#;
+    let (url, handle) = server(vec![("200 OK", LIST), ("200 OK", answer), ("200 OK", EMPTY), ("200 OK", LIST), ("200 OK", answer), ("200 OK", EMPTY)]).await;
+    let other = Store::open(dir.path().join("fixture.db")).unwrap();
+    let mut calls = 0;
+    sync_tasks_with(&mut store, &account.id, &url, |_| {
+        calls += 1;
+        // The third request is the PATCH, whose body is already made.
+        if calls == 3 { other.update_task(task.id, "Local title", "Typed meanwhile", None).unwrap(); }
+        std::future::ready(Ok(Zeroizing::new("fixture".to_string())))
+    }).await.unwrap();
+    let saved = store.tasks(list, true).unwrap().remove(0);
+    assert_eq!((saved.title.as_str(), saved.notes.as_str(), saved.dirty), ("Title from the phone", "Typed meanwhile", true));
+    sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
+    assert_eq!(body(&handle.await.unwrap()[4]), json!({"notes": "Typed meanwhile"}));
+}
+
+#[tokio::test]
+async fn a_task_gone_from_google_is_made_again_whole_and_a_short_answer_erases_nothing() {
+    for (first, second) in [(("404 Not Found", "{}"), Some(("200 OK", TASK))), (("200 OK", TASK), None)] {
+        let (_dir, mut store, account, list) = setup(true);
+        let task = synced_task(&store, list);
+        store.set_done(task.id, true).unwrap();
+        let (url, handle) = server([("200 OK", LIST), first].into_iter().chain(second).chain([("200 OK", EMPTY)]).collect()).await;
+        sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
+        assert_eq!(store.tasks(list, true).unwrap()[0].notes, "Local notes");
+        let requests = handle.await.unwrap();
+        if second.is_some() { assert_eq!(body(&requests[2])["notes"], "Local notes"); }
+    }
+}
+
+#[test]
+fn v29_migration_trusts_only_the_fields_google_has() {
+    let (dir, store, _account, list) = setup(true);
+    let clean = linked_task(&store, list);
+    let waiting = store.add_task(list, "Waiting", "", None).unwrap();
+    store.db.execute("UPDATE tasks SET remote_id='waiting' WHERE id=?1", [waiting.id]).unwrap();
+    store.db.execute_batch("ALTER TABLE tasks DROP COLUMN synced; PRAGMA user_version=29").unwrap();
+    drop(store);
+    let store = Store::open(dir.path().join("fixture.db")).unwrap();
+    let synced = |id: i64| store.db.query_row("SELECT synced FROM tasks WHERE id=?1", [id], |r| r.get::<_, Option<String>>(0)).unwrap();
+    assert!(serde_json::from_str::<Fields>(&synced(clean.id).unwrap()).unwrap() == local_fields(&clean));
+    assert_eq!(synced(waiting.id), None);
+    assert!(store.tasks(list, true).unwrap().iter().any(|t| t.id == waiting.id && t.dirty));
+}
+
+#[tokio::test]
+async fn a_change_taken_back_after_a_lost_answer_is_sent() {
+    let (_dir, mut store, account, list) = setup(true);
+    let task = synced_task(&store, list);
+    store.set_done(task.id, true).unwrap();
+    let answer = r#"{"id":"task","title":"Local title","notes":"Local notes","status":"needsAction"}"#;
+    let (url, handle) = server(vec![("200 OK", LIST), ("503 Lost", "{}"), ("200 OK", LIST), ("200 OK", answer), ("200 OK", EMPTY)]).await;
+    assert!(sync_tasks_with(&mut store, &account.id, &url, token).await.is_err());
+    store.set_done(task.id, false).unwrap();
+    sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
+    assert!(store.tasks(list, true).unwrap()[0].done_at.is_none());
+    assert_eq!(body(&handle.await.unwrap()[3]), json!({"status": "needsAction", "completed": null}));
+}
+
+#[tokio::test]
+async fn the_same_date_in_another_form_is_not_a_change() {
+    let (_dir, mut store, account, list) = setup(true);
+    let task = synced_task(&store, list);
+    store.db.execute("UPDATE tasks SET due='2026-12-30T00:00:00.000Z',synced=json_set(synced,'$.due','2026-12-30') WHERE id=?1", [task.id]).unwrap();
+    store.edit_task(task.id, Some("Renamed"), true, Some("2026-12-30".into())).unwrap();
+    let answer = r#"{"id":"task","title":"Renamed","notes":"Local notes","due":"2027-01-10T00:00:00.000Z","status":"needsAction"}"#;
+    let (url, handle) = server(vec![("200 OK", LIST), ("200 OK", answer), ("200 OK", EMPTY)]).await;
+    sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
+    assert_eq!(store.tasks(list, true).unwrap()[0].due.as_deref(), Some("2027-01-10"));
+    assert_eq!(body(&handle.await.unwrap()[1]), json!({"title": "Renamed"}));
+}
+
+#[tokio::test]
+async fn a_mail_link_removed_on_google_stays_removed_when_the_note_is_edited_meanwhile() {
+    let (dir, mut store, account, list) = setup(true);
+    let task = synced_task(&store, list);
+    store.db.execute("UPDATE tasks SET mail_account=?2,mail_message_id='<mail@example.com>',mail_subject='Subject' WHERE id=?1", params![task.id, account.id]).unwrap();
+    store.rename_task(task.id, "Renamed").unwrap();
+    let answer = r#"{"id":"task","title":"Renamed","notes":"Local notes","status":"needsAction"}"#;
+    let (url, handle) = server(vec![("200 OK", LIST), ("200 OK", answer), ("200 OK", EMPTY), ("200 OK", LIST), ("200 OK", answer), ("200 OK", EMPTY)]).await;
+    let other = Store::open(dir.path().join("fixture.db")).unwrap();
+    let mut calls = 0;
+    sync_tasks_with(&mut store, &account.id, &url, |_| {
+        calls += 1;
+        if calls == 3 { other.update_task(task.id, "Renamed", "Typed meanwhile", None).unwrap(); }
+        std::future::ready(Ok(Zeroizing::new("fixture".to_string())))
+    }).await.unwrap();
+    sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
+    assert_eq!(body(&handle.await.unwrap()[4]), json!({"notes": "Typed meanwhile"}));
+}
+
+#[tokio::test]
+async fn a_task_moved_while_another_waits_is_left_alone() {
+    let (dir, mut store, account, list) = setup(true);
+    let first = synced_task(&store, list);
+    let second = store.add_task(list, "Second", "", Some("2026-12-30T00:00:00.000Z".into())).unwrap();
+    store.db.execute("UPDATE tasks SET remote_id='second',remote_list_id='work',synced=?2 WHERE id=?1", params![second.id, text(&local_fields(&second))]).unwrap();
+    let elsewhere = store.add_task_list("Elsewhere").unwrap().id;
+    store.rename_task(second.id, "Waiting").unwrap();
+    store.rename_task(first.id, "Renamed").unwrap();
+    let answer = r#"{"id":"task","title":"Renamed","notes":"Local notes","status":"needsAction"}"#;
+    let (url, handle) = server(vec![("200 OK", LIST), ("200 OK", answer), ("200 OK", EMPTY)]).await;
+    let other = Store::open(dir.path().join("fixture.db")).unwrap();
+    let mut calls = 0;
+    // Only the first task is sent; the list "Elsewhere" is not this account's.
+    store.db.execute("UPDATE task_lists SET account=NULL,detached=1 WHERE id=?1", [elsewhere]).unwrap();
+    sync_tasks_with(&mut store, &account.id, &url, |_| {
+        calls += 1;
+        if calls == 3 {
+            other.rename_task(second.id, "Newer").unwrap();
+            other.move_task(second.id, elsewhere, 0).unwrap();
+        }
+        std::future::ready(Ok(Zeroizing::new("fixture".to_string())))
+    }).await.unwrap();
+    let requests = handle.await.unwrap();
+    assert!(requests.iter().all(|r| !r.contains("/tasks/second")));
+    let synced: String = store.db.query_row("SELECT synced FROM tasks WHERE id=?1", [second.id], |r| r.get(0)).unwrap();
+    assert_eq!(synced, text(&local_fields(&second)));
+    assert_eq!(store.tasks(elsewhere, true).unwrap()[0].title, "Newer");
+}
+
+#[tokio::test]
+async fn an_unchanged_date_keeps_its_form() {
+    let (_dir, mut store, account, list) = setup(true);
+    let task = synced_task(&store, list);
+    store.db.execute("UPDATE tasks SET due='2026-12-30T00:00:00.000Z',synced=json_set(synced,'$.due','2026-12-30') WHERE id=?1", [task.id]).unwrap();
+    store.rename_task(task.id, "Renamed").unwrap();
+    let answer = r#"{"id":"task","title":"Renamed","notes":"Note from the phone","due":"2026-12-30T00:00:00.000Z","status":"needsAction"}"#;
+    let (url, handle) = server(vec![("200 OK", LIST), ("200 OK", answer), ("200 OK", EMPTY)]).await;
+    sync_tasks_with(&mut store, &account.id, &url, token).await.unwrap();
+    handle.await.unwrap();
+    let saved = store.tasks(list, true).unwrap().remove(0);
+    assert_eq!((saved.notes.as_str(), saved.due.as_deref()), ("Note from the phone", Some("2026-12-30T00:00:00.000Z")));
 }
