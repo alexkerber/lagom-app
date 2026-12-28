@@ -73,7 +73,6 @@ Folders, open questions. The code has a default for each:
 - [ ] Windows: the Microsoft Store as the easy install path, with an MSIX package that the Store signs.
 - [ ] Windows: check whether WebView2 contacts Microsoft on its own. List any connections on the privacy page.
 - [ ] Windows: `sync.parse_save_1000` took 9.2 s on the CI runner against 1.3 s on Linux. Find out whether it is the runner or lagom, then gate Windows times in `scripts/perf.py`.
-- [ ] Linux: upgrade to zbus 6.9 or later (RUSTSEC-2026-0724). Until then the `RustSec audit` job fails.
 - [ ] Linux: HTML mail draws a safe subset. Columns, colours, backgrounds and fonts are not drawn, and text is not selectable.
 - [ ] Linux: set `LAGOM_DEB_MAINTAINER` for releases. The `.deb` names the issues page as its maintainer now.
 
@@ -97,6 +96,7 @@ Tests cover the logic of these. They still need a recorded check on real hardwar
 - [ ] Desktop: Compose in a 600 pt window. A GPUI test covers it; before and after pictures are missing.
 - [ ] Motion in `docs/motion.md` on macOS, Windows and Linux, also with reduced motion.
 - [ ] HTML mail on macOS and Windows: CID images, remote images blocked until asked, narrow and wide windows, text selection and links.
+- [ ] Linux after the zbus 6 upgrade: notifications, the file picker, opening links and the password store.
 - [ ] HTML mail on Linux, on X11 and Wayland: newsletter layout, images, links and dark mode.
 - [ ] Notifications: permission, delivery and clicks in the macOS bundle, on Windows (toasts reach a running lagom only) and on a Linux notification server. The unread badge on a Windows taskbar and a Linux dock.
 - [ ] Windows: the URL that `NavigateToString` reports in the navigation gate, the `Zone.Identifier` stream on saved attachments, and whether `<iframe srcdoc>` resource hints are inert.
@@ -127,7 +127,7 @@ Tests cover the logic of these. They still need a recorded check on real hardwar
 
 ## Release and site
 
-- [ ] Google verification: finish the review of the consent screen (`docs/google-verification.md`), including whether the yearly CASA assessment applies to an app without a server.
+- [ ] Google verification: complete the yearly CASA assessment (level AL1). It applies to local clients too, and the first one is due 2027-03-22 (`docs/google-verification.md`).
 - [ ] Trademark search for "Lagom" in classes 9, 38 and 42: search the official databases by hand (`docs/trademark-check.md`).
 - [ ] Bundle the licence texts of the fonts in the Apple packages.
 - [ ] Site: a "macOS · Mac App Store" button beside the .dmg button when the app is live there.
