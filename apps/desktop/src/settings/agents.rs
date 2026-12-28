@@ -461,7 +461,7 @@ pub fn view(t: &Theme, lead: f32, a: &Agents, accounts: &[Account], colors: &[Rg
     let options = plate(t).flex_shrink_0().px(px(14.)).py(px(6.))
         .child(stop(t, toggle_row(t, "Confirmation pop-ups", a.confirm))
             .on_click(cx.listener(move |this, _, _, cx| this.agent_change(AgentChange::Toggle(Setting::Confirm, !confirm), cx))))
-        .child(note(t, "Ask before an agent sends mail or changes an event.").pb(px(8.)));
+        .child(note(t, "Ask before an agent sends mail. Calendar changes always ask.").pb(px(8.)));
 
     (header, div()
         .w_full()

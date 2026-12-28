@@ -57,7 +57,7 @@ branches. Not verified on `main` when this page was written.
 
 ## Release credentials: the `release` environment
 
-Signing and upload secrets live in the GitHub environment `release`, not in the repository secrets.
+Signing and upload secrets belong in the GitHub environment `release`, not in the repository secrets.
 
 - The environment's deployment policy admits only tags that match `v*`. A job with
   `environment: release` on a branch or a pull request stops at the gate and gets no secret.
@@ -76,7 +76,8 @@ Signing and upload secrets live in the GitHub environment `release`, not in the 
   `IOS_SIGNING_P12` and `IOS_SIGNING_P12_PASSWORD` (iOS). `LAGOM_ANDROID_KEYSTORE`,
   `LAGOM_ANDROID_KEYSTORE_PASSWORD`, `LAGOM_ANDROID_KEY_ALIAS` and the optional
   `LAGOM_ANDROID_KEY_PASSWORD` (Android).
-- Repository secrets: only build inputs, the OAuth client IDs that ship in the app. `LAGOM_OAUTH_ENV`
+- Not moved yet: the App Store Connect and Android secrets are still repository secrets (see `TODO.md`).
+- The other repository secrets are build inputs, the OAuth client IDs that ship in the app. `LAGOM_OAUTH_ENV`
   (macOS and Linux). `LAGOM_GOOGLE_CLIENT_ID`, `LAGOM_GOOGLE_CLIENT_SECRET` and
   `LAGOM_MICROSOFT_CLIENT_ID` (Windows).
 - Store a secret with `gh secret set <NAME> --env release`. After you move one, delete the
@@ -372,7 +373,8 @@ Residual risk in `upload`:
 - `brew install xcodegen` runs Homebrew and the XcodeGen bottle, unpinned. XcodeGen runs while the
   key is on disk. Pin it (a release zip with a checksum) to close that.
 - Xcode 27.2 and the `xcode-27` runner image are GitHub's.
-- No OAuth secret: the iOS app has no Google or Microsoft sign-in yet.
+- Sign-in: the workflow passes the Microsoft client ID from a repository variable. It passes no Google
+  client ID, so this build hides Google sign-in.
 
 Local release from a Mac signed in to Xcode with the team:
 

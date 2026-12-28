@@ -181,7 +181,7 @@ Measured 2026-11-14 on macOS 27.2.1, Apple M4 Max, release, other builds running
 | `mime.large` (3 MB)            |   0.56 ms |  50 ms |
 | `html.to_text_100kb`           |    2.0 ms |  10 ms |
 | `sync.parse_save_1000`         | 0.8–1.5 s |    2 s |
-| `binary.size`                  |   27.5 MB |  30 MB (32 on Windows, 33 on Linux) |
+| `binary.size`                  |   27.5 MB |  30 MB (32 on Windows, 35 on Linux) |
 
 First CI run (PR #131, 2026-11-14): every time was within 1.3× of the reference Mac, most
 faster. ubuntu-latest: cold start 36 ms, `load_accounts` 35 ms, `sync.parse_save_1000` 1.41 s.
@@ -209,8 +209,9 @@ Findings:
   addresses, not function names; nothing reads them (no crash reporter, no symbol upload).
   `lagom-ffi` keeps its symbols, because uniffi-bindgen reads its metadata from them. macOS went
   from 27.4 to 16.5 MB. Still in the binary: two fontdb, rustybuzz and ttf-parser versions
-  (cosmic-text and resvg), and GPUI's HTTP client (reqwest, hyper). The margin under 30 MB is
-  about 0.1 MB, so new Linux code can break the gate again.
+  (cosmic-text and resvg), and GPUI's HTTP client (reqwest, hyper). The margin under 30 MB was
+  about 0.1 MB. The Linux budget has been raised since; `performance-budgets.toml` has the value and
+  the reason.
 
 - A jump to one message read inline and held the UI thread for 69 ms at 100k
   (`reload.ui_thread_inline`, an earlier run). It now reads on the background executor:

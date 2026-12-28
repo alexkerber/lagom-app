@@ -1,5 +1,8 @@
 # Spec: Calendar and Tasks for Lagom
 
+This is the design from November 2026. Google Calendar and Google Tasks shipped from it, and the notes
+per schema version say what changed. The code is the reference where they differ.
+
 Based on `feat/oauth` at 0309143. Anything I could not check against live docs is marked **not verified**.
 
 ## Three things in the current code that shape the design
