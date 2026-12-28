@@ -18,7 +18,8 @@ Open work only. Finished work is in the Git history and the merged pull requests
 ## Mail and sync
 
 - [ ] First sign-in to a large Gmail inbox: rows and the planner now appear during the import (#337). Measure on a device that rows show early, that Calendar does not say "Calendar not synced yet." and that My Tasks appears beside Work and Private.
-- [ ] Accounts from older builds have no stored provider subject until their next sign-in, which binds by email address. A desktop calendar event created during re-authentication appears locally at the next sync.
+- [ ] Accounts from older builds have no stored provider subject until their next sign-in, which binds by email address. Store the subject at the next token refresh.
+- [ ] A desktop calendar event created during re-authentication appears locally only at the next sync. Show it at once.
 - [ ] A send that is refreshing its token when a Calendar grant replaces the credential records `ReauthRequired`, and the follow-up sync skips the failed row. Requeue the send when the credential changed during the attempt, before SMTP submission.
 - [ ] Threading: cached v7 rows lack complete References and In-Reply-To. The migration uses the stored Message-ID and thread key; a bounded sync refetches missing metadata on later passes. Threads are complete only for locally synced mail.
 - [ ] Threading: prefer Gmail X-GM-THRID when async-imap exposes an accessor.
@@ -47,7 +48,7 @@ Folders, open questions. The code has a default for each:
 
 ## Calendar and to-do
 
-- [ ] Event panel: edit the event in the panel. Show attendees and the description once sync stores them.
+- [ ] Event panel: edit the event in the panel. Show the description once sync stores it.
 - [ ] Device calendar: create and edit events in a writable device calendar. New event still needs a writable Google calendar.
 - [ ] Device calendar: the calendar's own colour on its events, a meeting link, and a reload on the system's calendar-changed notice.
 - [ ] Microsoft calendar in Today, and Microsoft meetings with Teams attached.
@@ -60,7 +61,7 @@ Folders, open questions. The code has a default for each:
 
 - [ ] Layout pass: the same place for page titles, primary actions, close buttons, side panels and keyboard hints on every page. Audit first, then fixes on macOS, Windows and Linux.
 - [ ] A "Run in the background" setting. lagom starts at login and keeps a menu bar icon after the last window closes, so mail keeps syncing and connected AI agents can still reach it. macOS first, then Windows and Linux.
-- [ ] Mac App Store build: try the sandboxed app by hand (keychain, sync, attachments, default mail app).
+- [ ] Mac App Store build: try the sandboxed app by hand (keychain, sync, attachments, default mail app, review demo).
 - [ ] Glass for floating controls on macOS is a spike on branch `spike/glass-controls`. It costs about 0.18 ms of GPU time per frame (M4 Max). It is not merged, because HTML mail draws in a web view above Metal and gets no glass.
 
 ### Windows and Linux
@@ -92,28 +93,32 @@ Tests cover the logic of these. They still need a recorded check on real hardwar
 
 - [ ] macOS: swipe on a trackpad, a Magic Mouse and a mouse drag, including release outside the window and the delete stage. Hover, press, scrolling and swipe against scroll.
 - [ ] macOS: typing with an IME (Japanese, Pinyin) and dead keys, mouse and double-click selection, drag past the edge, scrolling a long body and the Edit menu.
+- [ ] macOS: the caret, the accent selection and the focus ring in text fields. Captures come from an inactive window, where GPUI hides them.
+- [ ] Desktop: Compose in a 600 pt window. A GPUI test covers it; before and after pictures are missing.
 - [ ] Motion in `docs/motion.md` on macOS, Windows and Linux, also with reduced motion.
 - [ ] HTML mail on macOS and Windows: CID images, remote images blocked until asked, narrow and wide windows, text selection and links.
 - [ ] HTML mail on Linux, on X11 and Wayland: newsletter layout, images, links and dark mode.
 - [ ] Notifications: permission, delivery and clicks in the macOS bundle, on Windows (toasts reach a running lagom only) and on a Linux notification server. The unread badge on a Windows taskbar and a Linux dock.
 - [ ] Windows: the URL that `NavigateToString` reports in the navigation gate, the `Zone.Identifier` stream on saved attachments, and whether `<iframe srcdoc>` resource hints are inert.
 - [ ] iPhone: data protection class and backup exclusion of the mail store, the `WhenUnlockedThisDeviceOnly` keychain write, and link previews off.
-- [ ] iPhone and iPad: the message bar on iOS 18, large Dynamic Type, VoiceOver, and layout on regular-size phones and the Duo.
+- [ ] iPhone and iPad: the message bar on iOS 18, large Dynamic Type, VoiceOver, and gestures, WKWebView privacy, and layout on regular-size phones and the iPhone Duo.
 - [ ] Android: Keystore persistence and invalidation, WebView privacy, gestures, TalkBack, tablet and foldable layout, the device calendar and the review demo.
+- [ ] To-do on macOS, Windows and Linux: keyboard, focus and layout.
+- [ ] TLS and STARTTLS against real providers, and the native keychain on each platform.
 - [ ] Google and Microsoft sign-in on a phone, with a real account at each provider.
 - [ ] A pasted HTML signature as Gmail, Outlook and Apple Mail show it after the sanitizer.
 
 ## Security
 
-- [ ] Move the App Store Connect and Android release secrets to the `release` environment.
-- [ ] Protect `main` on GitHub.
+- [ ] HTML to text: a sender can still hide text from the reader that an agent gets (`docs/html-to-text-known-leaks.md`).
 - [ ] Prove Windows signing in CI. It waits for a certificate.
 - [ ] Hardening on mobile: Android `FLAG_SECURE` and an iOS app-switcher cover, Android Keystore `setUnlockedDeviceRequired(true)`, the content of lock-screen notifications, and Android sign-in through App Links instead of a custom scheme.
 - [ ] Hardening in the core: strip bidi and control characters from the sender name and subject at parse, strip URL userinfo and show the host in one-click unsubscribe, and block private addresses as remote images on macOS, iOS and Android.
-- [ ] Two logs print `{error:?}` instead of `error.log()`: `google/change.rs` and `lagom-ffi/src/planner.rs`.
+- [ ] Three logs print the raw error instead of `error.log()`: `google/change.rs`, `lagom-ffi/src/planner.rs` and `apps/desktop/src/sync.rs`.
 
 ## Tests and CI
 
+- [ ] Measure the performance budgets that have no number yet (`docs/performance.md`).
 - [ ] `contacts::tests::lookup_50k_messages_under_5ms` can fail on a busy macOS runner: it times single lookups.
 - [ ] `sync::agent_socket_tests::account_scoped_reads_over_the_socket_are_pure_and_audited` failed once under load with `WouldBlock`. Make the socket read wait for readiness.
 - [ ] Windows FFI tests time out now and then (`done_and_delete_move_through_imap_without_crossing_accounts`, `inline_loading_fetches_legacy_mail_and_reuses_cache`), and once the desktop test `forward_downloads_once_and_read_flags_reach_the_server`. The hang guard is now 30 s. If a run still times out, look for a real hang.

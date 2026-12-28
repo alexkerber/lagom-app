@@ -76,8 +76,7 @@ Signing and upload secrets belong in the GitHub environment `release`, not in th
   `IOS_SIGNING_P12` and `IOS_SIGNING_P12_PASSWORD` (iOS). `LAGOM_ANDROID_KEYSTORE`,
   `LAGOM_ANDROID_KEYSTORE_PASSWORD`, `LAGOM_ANDROID_KEY_ALIAS` and the optional
   `LAGOM_ANDROID_KEY_PASSWORD` (Android).
-- Not moved yet: the App Store Connect and Android secrets are still repository secrets (see `TODO.md`).
-- The other repository secrets are build inputs, the OAuth client IDs that ship in the app. `LAGOM_OAUTH_ENV`
+- Repository secrets: only build inputs, the OAuth client IDs that ship in the app. `LAGOM_OAUTH_ENV`
   (macOS and Linux). `LAGOM_GOOGLE_CLIENT_ID`, `LAGOM_GOOGLE_CLIENT_SECRET` and
   `LAGOM_MICROSOFT_CLIENT_ID` (Windows).
 - Store a secret with `gh secret set <NAME> --env release`. After you move one, delete the
