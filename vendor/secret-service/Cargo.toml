@@ -1,0 +1,9 @@
+[package]
+name = "secret-service"
+version = "4.0.0"
+edition = "2021"
+publish = false
+description = "Stub: keyring's async backend, which lagom does not use"
+
+[features]
+crypto-rust = []

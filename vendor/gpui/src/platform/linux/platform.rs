@@ -334,7 +334,7 @@ impl<P: LinuxClient + 'static> Platform for P {
                         response
                             .uris()
                             .iter()
-                            .filter_map(|uri| uri.to_file_path().ok())
+                            .filter_map(portal_path)
                             .collect::<Vec<_>>(),
                     )),
                     Err(ashpd::Error::Response(_)) => Ok(None),
@@ -396,7 +396,7 @@ impl<P: LinuxClient + 'static> Platform for P {
                         Ok(response) => Ok(response
                             .uris()
                             .first()
-                            .and_then(|uri| uri.to_file_path().ok())),
+                            .and_then(portal_path)),
                         Err(ashpd::Error::Response(_)) => Ok(None),
                         Err(e) => Err(e.into()),
                     };
@@ -540,12 +540,19 @@ impl<P: LinuxClient + 'static> Platform for P {
 }
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
+fn portal_path(uri: &ashpd::Uri) -> Option<PathBuf> {
+    url::Url::parse(uri.as_str()).ok()?.to_file_path().ok()
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
 pub(super) fn open_uri_internal(
     executor: BackgroundExecutor,
     uri: &str,
     activation_token: Option<String>,
 ) {
-    if let Some(uri) = ashpd::url::Url::parse(uri).log_err() {
+    if let Some(uri) = url::Url::parse(uri).log_err()
+        && let Some(uri) = ashpd::Uri::parse(uri.as_str()).log_err()
+    {
         executor
             .spawn(async move {
                 match ashpd::desktop::open_uri::OpenFileRequest::default()

@@ -1,7 +1,6 @@
 [workspace]
-# shortcut: Cargo.lock holds libc at 0.2.189 for GPUI's xattr 0.2.3 on Linux; revisit when GPUI updates xattr.
 resolver = "2"
-exclude = ["vendor/gpui", "vendor/html5ever"]
+exclude = ["vendor/gpui", "vendor/html5ever", "vendor/secret-service", "vendor/xattr"]
 members = ["crates/lagom-core", "crates/lagom-ffi", "crates/lagom-cli", "apps/desktop", "vendor/imap-proto"]
 
 [profile.release]
@@ -19,8 +18,6 @@ strip = "symbols"
 
 # Linux D-Bus (badge, notifications, portals): a few calls per session, so size over speed.
 [profile.release.package.zbus]
-opt-level = "s"
-[profile.release.package.zvariant]
 opt-level = "s"
 [profile.release.package.ashpd]
 opt-level = "s"
@@ -55,3 +52,8 @@ html5ever = { path = "vendor/html5ever" }
 # shortcut: GPUI 0.2.2 filters Dock reopen, cannot observe test quit, has no letter spacing (`tracking`, applied after shaping;
 # the truncation measure ignores it) and draws over child windows on Windows (the mail web view); drop when upstream fixes all four.
 gpui = { path = "vendor/gpui" }
+
+# shortcut: stubs for two crates that lagom never runs; drop secret-service when keyring leaves zbus 4, and xattr when GPUI
+# leaves xattr 0.2.
+secret-service = { path = "vendor/secret-service" }
+xattr = { path = "vendor/xattr" }

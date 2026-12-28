@@ -1,0 +1,6 @@
+[package]
+name = "xattr"
+version = "0.2.3"
+edition = "2021"
+publish = false
+description = "Stub: extended attributes for GPUI's tar reader, which lagom does not use"
