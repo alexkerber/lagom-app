@@ -83,6 +83,8 @@ fn document(html: &str, t: &Theme, remote: bool, place: &str, quote: bool) -> (S
         let line = css(t.line);
         format!("{look}body *{{color:inherit!important;background:none!important;border-color:{line}!important}}body a{{color:{accent}!important}}")
     } else { look };
+    // The quote's frame has no margin of its own.
+    let look = if quote { format!("{look}body{{padding:12px 16px}}") } else { look };
     // An inline `!important` would beat the rule above. The quote is sanitized, so ` style="` is always an attribute.
     let unlocked = recolour.then(|| html.split(" style=\"").enumerate().map(|(i, part)| match part.split_once('"') {
         Some((style, rest)) if i > 0 => {
@@ -1171,7 +1173,8 @@ mod tests {
         assert!(!white && !doc.contains("background:#fff") && doc.contains("body *{color:inherit!important;background:none!important"));
         assert!(doc.contains(r#"<td style="color:#333 ;x:important;display:block!important;display:none">Hi!</td>"#), "{doc}");
         let light = Theme::light(DEFAULT_ACCENT);
-        assert_eq!(document(mail, &light, false, "", true), document(mail, &light, false, "", false), "light mode shows the mail's own colours");
+        let (doc, _) = document(mail, &light, false, "", true);
+        assert!(doc.contains(mail) && !doc.contains("body *{"), "light mode shows the mail's own colours");
     }
 
     #[test]
