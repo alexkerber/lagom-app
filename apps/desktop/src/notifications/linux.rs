@@ -46,9 +46,11 @@ impl Service {
         // zbus lets a later process take the name by default; then the first one's clicks would
         // reach the second. Keep the name with the first lagom.
         let builder = zbus::connection::Builder::session()
-            .and_then(|b| b.name(APP_ID))
-            .and_then(|b| b.allow_name_replacements(false).replace_existing_names(false).serve_at(PATH, Application(events.clone())));
-        let bus = builder.ok().and_then(|b| zbus::block_on(b.build()).ok());
+            .name(APP_ID)
+            .allow_name_replacements(false)
+            .replace_existing_names(false)
+            .serve_at(PATH, Application(events.clone()));
+        let bus = zbus::block_on(builder.build()).ok();
         Self { events, bus, next: AtomicU64::new(0) }
     }
 
