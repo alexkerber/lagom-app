@@ -29,8 +29,6 @@ Compare the app with the server after each action. `target/verify/app.log` must 
 unless you break the network on purpose.
 Stop the script with TERM or Ctrl-C. It removes the app, the container, the store and the keychain entry.
 
-- Do not open the store with `sqlite3` while the app runs. It can break the running app (see `TODO.md`).
-  Copy the files with `cp` and read the copy.
 - The window stays behind other windows and does not repaint there. A capture of it can be old.
 - No server: `docker pause <container>`, act, `docker unpause <container>`. The app must not claim success.
 

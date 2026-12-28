@@ -74,7 +74,7 @@ chmod +x "$out/mail" "$out/server"
 wait_for 'mail server' curl -sS --user "$email:test" "imap://$imap"
 "$out/mail" 'First message'
 
-# First start: the app makes the store. Never open the store with sqlite3 while the app runs.
+# First start: the app makes the store.
 start_app
 wait_for 'store' ls "$data/desktop.lock"
 kill "$app"

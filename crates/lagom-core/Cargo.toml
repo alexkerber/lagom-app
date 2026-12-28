@@ -74,3 +74,6 @@ tokio = { version = "1", features = ["test-util"] }
 # Not on iOS: hickory 0.26 reads Apple DNS settings through SCDynamicStore, which the iOS SDK marks unavailable.
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 hickory-resolver = { version = "0.26", default-features = false, features = ["tokio", "system-config"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
