@@ -85,7 +85,11 @@ fn document(html: &str, t: &Theme, remote: bool, place: &str, quote: bool) -> (S
     } else { look };
     // An inline `!important` would beat the rule above. The quote is sanitized, so ` style="` is always an attribute.
     let unlocked = recolour.then(|| html.split(" style=\"").enumerate().map(|(i, part)| match part.split_once('"') {
-        Some((style, rest)) if i > 0 => format!(" style=\"{}\"{rest}", style.replace('!', ";x:")),
+        Some((style, rest)) if i > 0 => {
+            let colour = |d: &str| ["color", "background", "border"].iter().any(|p| d.trim_start().to_ascii_lowercase().starts_with(p));
+            let style: Vec<_> = style.split(';').map(|d| if colour(d) { d.replace('!', ";x:") } else { d.to_owned() }).collect();
+            format!(" style=\"{}\"{rest}", style.join(";"))
+        }
         _ => part.to_owned(),
     }).collect::<String>());
     let html = unlocked.as_deref().unwrap_or(html);
@@ -1162,10 +1166,10 @@ mod tests {
 
     #[test]
     fn a_styled_quote_takes_the_dark_sheets_colours() {
-        let mail = r##"<table bgcolor="#ffffff"><tr><td style="color:#333 !important;font-size:14px">Hi!</td></tr></table>"##;
+        let mail = r##"<table bgcolor="#ffffff"><tr><td style="color:#333 !important;display:block!important;display:none">Hi!</td></tr></table>"##;
         let (doc, white) = document(mail, &Theme::dark(DEFAULT_ACCENT), false, "", true);
         assert!(!white && !doc.contains("background:#fff") && doc.contains("body *{color:inherit!important;background:none!important"));
-        assert!(doc.contains(r#"<td style="color:#333 ;x:important;font-size:14px">Hi!</td>"#), "{doc}");
+        assert!(doc.contains(r#"<td style="color:#333 ;x:important;display:block!important;display:none">Hi!</td>"#), "{doc}");
         let light = Theme::light(DEFAULT_ACCENT);
         assert_eq!(document(mail, &light, false, "", true), document(mail, &light, false, "", false), "light mode shows the mail's own colours");
     }
