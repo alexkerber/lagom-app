@@ -485,8 +485,8 @@ Detection reads the file system only: a known binary on `PATH` or a known config
 | OpenClaw    | `openclaw`, `~/.openclaw/`             | its skills directory              | none; uses the skill          |
 | Other       | added by hand                          | a directory the person picks      | a snippet to copy             |
 
-Each row shows the agent's mark (sources in `apps/desktop/assets/logos/README.md`) or a
-monogram, its name and one line under it:
+Each row shows the agent's mark (sources in `apps/desktop/assets/logos/README.md`), an icon for its
+kind of app or a monogram, its name and one line under it:
 
 - Not connected: "Installed" and a Connect button.
 - Connected: an Active pill, what it may do on any account under both matrices (for example

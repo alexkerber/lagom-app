@@ -233,16 +233,16 @@ fn note(t: &Theme, text: impl Into<SharedString>) -> Div {
     div().text_size(px(size::SNIPPET)).text_color(t.ink2).line_height(relative(1.4)).child(text.into())
 }
 
-/// The agent's own mark (sources in assets/logos/README.md), or its initial where none is vendored.
+/// The agent's own mark (sources in assets/logos/README.md), an icon for its kind of app, or its initial.
 /// Single-colour marks are drawn as a mask in their colour; the others as their own image.
 fn mark(t: &Theme, kind: &str, name: &str) -> Div {
     let tile = div().size(px(32.)).flex_shrink_0().flex().items_center().justify_center()
         .rounded(px(radius::CONTROL)).bg(t.bg).border_1().border_color(t.line);
     let image = |path: &'static str, s: f32| gpui::img(gpui::ImageSource::Resource(gpui::Resource::Embedded(path.into()))).size(px(s)).flex_shrink_0();
     match kind {
-        // Claude Code's mascot in Claude's brand colour, as code.claude.com shows it.
-        "ClaudeCode" => tile.child(icon("logos/claude-code.svg", gpui::rgb(0xD97757), 22.)),
-        "ClaudeDesktop" => tile.child(image("logos/claude.svg", 22.)),
+        // Anthropic's marks need its approval, so these two rows show what kind of app it is.
+        "ClaudeCode" => tile.child(icon("icons/terminal.svg", t.ink, 18.)),
+        "ClaudeDesktop" => tile.child(icon("icons/app-window.svg", t.ink, 18.)),
         "Hermes" => tile.child(image(if t.dark { "logos/hermes-white.svg" } else { "logos/hermes-black.svg" }, 24.)),
         // Cursor's flat cube is single-colour: black on light, white on dark.
         "Cursor" => tile.child(icon("logos/cursor.svg", t.ink, 20.)),
