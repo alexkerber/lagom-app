@@ -64,19 +64,37 @@ fn css(c: Rgba) -> String {
 /// sent. The mail's own `<html>`, `<head>` and `<body>` merge into this document, as in a
 /// browser; its CSS may restyle anything here, as nothing here is trusted UI.
 /// `place`: where the reader was in this mail before it loaded again, for `fit.js`.
-fn document(html: &str, t: &Theme, remote: bool, place: &str) -> (String, bool) {
+/// `quote`: the quote under a reply, which gives up its own colours in dark mode to match the sheet.
+fn document(html: &str, t: &Theme, remote: bool, place: &str, quote: bool) -> (String, bool) {
     let (bg, ink, accent) = (css(t.raised), css(t.ink), css(t.accent));
     let scheme = if t.dark { "dark" } else { "light" };
     let base = format!("html{{background:{bg}}}body{{margin:0;font:14px/1.4 -apple-system,system-ui,\"Segoe UI\",sans-serif;overflow-wrap:break-word}}");
     // Mail that sets its own colours assumes white paper: in dark mode a rounded white card.
     // Other HTML takes the theme's ink and accent and blends in.
-    let paper = styled(html);
+    let recolour = quote && t.dark && styled(html);
+    let paper = styled(html) && !recolour;
     let look = match (paper, t.dark) {
         // Links as on light paper: the dark scheme's own link colour is pale on white.
         (true, true) => "body{background:#fff;color:#000;border-radius:10px;padding:16px}a{color:#0000ee}".to_string(),
         (true, false) => "body{background:#fff;color:#000}".to_string(),
         (false, _) => format!("body{{color:{ink}}}a{{color:{accent}}}img{{max-width:100%;height:auto}}"),
     };
+    let look = if recolour {
+        let line = css(t.line);
+        format!("{look}body *{{color:inherit!important;background:none!important;border-color:{line}!important}}body a{{color:{accent}!important}}")
+    } else { look };
+    // The quote's frame has no margin of its own.
+    let look = if quote { format!("{look}body{{padding:12px 16px}}") } else { look };
+    // An inline `!important` would beat the rule above. The quote is sanitized, so ` style="` is always an attribute.
+    let unlocked = recolour.then(|| html.split(" style=\"").enumerate().map(|(i, part)| match part.split_once('"') {
+        Some((style, rest)) if i > 0 => {
+            let colour = |d: &str| ["color", "background", "border"].iter().any(|p| d.trim_start().to_ascii_lowercase().starts_with(p));
+            let style: Vec<_> = style.split(';').map(|d| if colour(d) { d.replace('!', ";x:") } else { d.to_owned() }).collect();
+            format!(" style=\"{}\"{rest}", style.join(";"))
+        }
+        _ => part.to_owned(),
+    }).collect::<String>());
+    let html = unlocked.as_deref().unwrap_or(html);
     let doc = format!(
         r#"<!DOCTYPE html><html data-place="{place}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{csp}"><meta http-equiv="x-dns-prefetch-control" content="off"><meta name="color-scheme" content="{scheme}"><style>{base}{look}</style></head>{mail}"#,
         csp = csp(remote, if cfg!(target_os = "windows") { "http://lagom-cid.localhost" } else { "lagom-cid:" }),
@@ -250,6 +268,8 @@ pub(crate) struct Web {
     drawable: Rc<std::cell::Cell<bool>>,
     /// Styled HTML has its own white paper over the raised message card.
     white_paper: bool,
+    /// The document is the quote under a reply.
+    pub(crate) quote: bool,
     /// The shown mail has remote images.
     pub(crate) has_remote: bool,
     /// The last document's measured height; kept across loads, so switching mail does not jump
@@ -393,7 +413,7 @@ impl Web {
                 let message = m.store.unwrap_or(-(id as i64) - 1);
                 *self.inline.lock().unwrap() = Some((message, m.inline.clone()));
                 let html = lagom_core::inline::rewrite(html, message, cfg!(target_os = "windows"));
-                let (doc, white_paper) = document(&html, theme, m.remote, &self.reader);
+                let (doc, white_paper) = document(&html, theme, m.remote, &self.reader, self.quote);
                 self.white_paper = white_paper;
                 self.ours.set(true);
                 let _ = view.set_background_color(rgba8(theme.bg));
@@ -1101,7 +1121,7 @@ mod tests {
 
     #[test]
     fn the_document_blocks_scripts_and_remote_loads() {
-        let (doc, _) = document("<p>Hi</p>", &Theme::light(DEFAULT_ACCENT), false, "");
+        let (doc, _) = document("<p>Hi</p>", &Theme::light(DEFAULT_ACCENT), false, "", false);
         // The CSP comes before anything from the mail, and allows no network source.
         assert!(doc.find("Content-Security-Policy").unwrap() < doc.find("<p>Hi</p>").unwrap());
         let local = if cfg!(target_os = "windows") { "http://lagom-cid.localhost" } else { "lagom-cid:" };
@@ -1109,7 +1129,7 @@ mod tests {
         // The wrapper itself loads nothing and runs nothing.
         assert!(!doc.contains("src=") && !doc.contains("<script") && !doc.contains("<link"));
         // Remote images, when asked for: images only.
-        let (doc, _) = document("", &Theme::light(DEFAULT_ACCENT), true, "");
+        let (doc, _) = document("", &Theme::light(DEFAULT_ACCENT), true, "", false);
         assert_eq!(csp_of(&doc), format!("default-src 'none'; img-src data: {local} https: http:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"));
     }
 
@@ -1127,7 +1147,7 @@ mod tests {
             "</body><script>alert(1)</script></html><p>after</p>",
             r#"<div style="position:fixed;inset:0;z-index:2147483647;background:#fff">From: ceo@bank.example</div>"#,
         ] {
-            let (doc, _) = document(evil, &Theme::dark(DEFAULT_ACCENT), false, "");
+            let (doc, _) = document(evil, &Theme::dark(DEFAULT_ACCENT), false, "", false);
             let head = &doc[..doc.find(evil).unwrap()];
             assert!(head.ends_with("</head>"), "only the head comes before the mail: {head}");
             for header in ["<main", "<h1", "avatar", "class=\"from\"", "<template"] {
@@ -1139,17 +1159,28 @@ mod tests {
     #[test]
     fn styled_mail_gets_white_paper_in_dark_mode() {
         let dark = Theme::dark(DEFAULT_ACCENT);
-        let (doc, white) = document(r##"<table bgcolor="#f4f4f4">"##, &dark, false, "");
+        let (doc, white) = document(r##"<table bgcolor="#f4f4f4">"##, &dark, false, "", false);
         assert!(white && doc.contains("body{background:#fff;color:#000;border-radius:10px") && doc.contains("a{color:#0000ee}"), "dark links are pale on white");
         // Simple HTML blends: theme ink, accent links.
-        let (doc, white) = document("<div dir=ltr>Lunch?</div>", &dark, false, "");
+        let (doc, white) = document("<div dir=ltr>Lunch?</div>", &dark, false, "", false);
         assert!(!white && !doc.contains("background:#fff") && doc.contains("a{color:rgba(138,176,245,1)}"));
+    }
+
+    #[test]
+    fn a_styled_quote_takes_the_dark_sheets_colours() {
+        let mail = r##"<table bgcolor="#ffffff"><tr><td style="color:#333 !important;display:block!important;display:none">Hi!</td></tr></table>"##;
+        let (doc, white) = document(mail, &Theme::dark(DEFAULT_ACCENT), false, "", true);
+        assert!(!white && !doc.contains("background:#fff") && doc.contains("body *{color:inherit!important;background:none!important"));
+        assert!(doc.contains(r#"<td style="color:#333 ;x:important;display:block!important;display:none">Hi!</td>"#), "{doc}");
+        let light = Theme::light(DEFAULT_ACCENT);
+        let (doc, _) = document(mail, &light, false, "", true);
+        assert!(doc.contains(mail) && !doc.contains("body *{"), "light mode shows the mail's own colours");
     }
 
     #[test]
     fn resource_hints_are_inert() {
         let mail = r#"<LINK rel="preconnect" href="https://t.example"><link rel=dns-prefetch href=//t.example><p>&lt;link</p>"#;
-        let (doc, _) = document(mail, &Theme::light(DEFAULT_ACCENT), false, "");
+        let (doc, _) = document(mail, &Theme::light(DEFAULT_ACCENT), false, "", false);
         assert!(doc.contains(r#"<x-LINK rel="preconnect""#) && doc.contains("<x-link rel=dns-prefetch") && doc.contains("<p>&lt;link</p>"));
         assert!(!doc.to_ascii_lowercase().contains("<link"));
         assert!(doc.contains(r#"<meta http-equiv="x-dns-prefetch-control" content="off">"#));
