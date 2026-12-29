@@ -4427,6 +4427,11 @@ mod tests {
         let button = cx.debug_bounds(selector).unwrap();
         cx.simulate_click(button.center(), Default::default());
         assert!(matches!(rx.try_recv().unwrap(), Cmd::CancelSignIn));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tasks-sign-in-error").is_none());
+        view.update_in(cx, |v, window, cx| v.on_events(vec![Event::CalendarSync(id, SyncState::Failed("Wrong account".into()))], window, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tasks-sign-in-error").is_some());
     }
 
     #[gpui::test]

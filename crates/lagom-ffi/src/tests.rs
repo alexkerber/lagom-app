@@ -6,7 +6,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 const HANG: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[path = "../../lagom-core/tests/support/memory_secrets.rs"]
-mod memory_secrets;
+pub(crate) mod memory_secrets;
 fn fixture() -> (tempfile::TempDir, Arc<LagomCore>) {
     memory_secrets::install();
     let dir = tempfile::tempdir().unwrap();

@@ -792,7 +792,10 @@ impl MainWindow {
                                     } else { this.worker_gone(cx); }
                                 }
                                 cx.notify();
-                            })))))
+                            }))))
+                        // A failed sign-in reports to the calendar state: say why the button is back.
+                        .when_some(self.today.calendar_sync.get(&account.id).and_then(|s| match s { crate::sync::SyncState::Failed(e) if !allowed => Some(e.clone()), _ => None }),
+                            |d, error| d.child(mono(error, t.ink2).debug_selector(|| "tasks-sign-in-error".into()))))
                 })))
             .child(groups)
             .child(self.task_hint(window))

@@ -423,6 +423,7 @@ mod tests {
     use super::*;
 
     fn open() -> (tempfile::TempDir, Arc<LagomCore>) {
+        crate::tests::memory_secrets::install();
         let dir = tempfile::tempdir().unwrap();
         let core = LagomCore::open(dir.path().to_string_lossy().into()).unwrap();
         (dir, core)

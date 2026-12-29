@@ -559,7 +559,9 @@ Human steps (once):
 
 - Google: sign-in is for Calendar and Tasks only, and Gmail uses an app password. These scopes are
   sensitive, so a public release needs Google's OAuth app verification, but no CASA security
-  assessment. Until then, Google shows an "unverified app" screen and limits the number of users
+  assessment. The assessment that Google already asked for, and its due date, stand until older
+  accounts no longer use the mail scope and Google confirms that it is closed: see
+  `docs/google-verification.md`. Until the verification, Google shows an "unverified app" screen and limits the number of users
   (100). Do not add `https://mail.google.com/` again: it is restricted and needs a yearly CASA.
 - Microsoft: complete publisher verification in Microsoft Entra so users do not see "unverified".
 

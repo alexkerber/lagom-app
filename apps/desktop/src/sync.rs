@@ -2008,6 +2008,7 @@ mod tests {
 
     #[tokio::test]
     async fn reauthentication_cancellation_failure_and_success_keep_the_same_account() {
+        memory_secrets::install();
         use lagom_core::account::Auth;
         let path = std::env::temp_dir().join(format!("lagom-reauth-{}-{}.db", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         let (me, mut rx) = unbounded_channel();
