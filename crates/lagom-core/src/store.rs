@@ -552,7 +552,14 @@ impl Store {
         // The calendar grant of an app-password account has its own key, which a new grant reuses: a late
         // refresh of an older grant must not replace the newer token.
         let holds = |a: Account| a.credential_key == account.credential_key || a.google_login().credential_key == account.credential_key;
-        if current.is_some_and(holds) && account.password().is_ok_and(|p| p.as_str() == old) { account.set_password(token)?; }
+        if current.is_some_and(holds) {
+            match account.password() {
+                Ok(saved) if saved.as_str() == old => account.set_password(token)?,
+                Ok(_) => {}
+                Err(_) if account.password_missing() => {}
+                Err(error) => return Err(error),
+            }
+        }
         Ok(tx.commit()?)
     }
 

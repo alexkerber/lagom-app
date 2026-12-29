@@ -141,7 +141,7 @@ impl MainWindow {
         let events = self.today.events.len();
         // An empty schedule is said by its count; the list shows only events or the calendar consent row.
         let has_calendar = (self.demo && self.live.is_none()) || self.today.calendar_accounts.iter().any(|(_, allowed)| *allowed);
-        let schedule = events > 0 || !has_calendar;
+        let schedule = events > 0 || (!has_calendar && self.can_connect_calendar());
         div().flex_1().min_w(px(0.)).flex().flex_col().relative()
             .child(page_header(self.header_lead, page_title("Today"), None).children(self.new_task_button(cx)))
             .child(div().id("today-groups").debug_selector(|| "today-groups".into()).flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&self.today.scroll)

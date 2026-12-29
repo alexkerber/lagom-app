@@ -380,7 +380,8 @@ impl MainWindow {
         let hint = hint_bar(&t, &[(&["left", "right"], "navigate"), (&["t"], "today"), (&["n"], "new event")]);
         if !allowed {
             let mut empty = div().flex().flex_1().min_h(px(0.)).gap(px(16.))
-                .child(empty_state(&t, "icons/calendar.svg", "No calendar yet.", Some("Connect a calendar to see your events.")));
+                .child(empty_state(&t, "icons/calendar.svg", "No calendar yet.",
+                    Some(if self.can_connect_calendar() { "Connect a calendar to see your events." } else { "Google sign-in is not available in this build." })));
             if show_panel { empty = empty.child(self.calendar_panel(window, cx)); }
             return page.child(content.child(empty)).child(hint).child(self.new_event_sheet(cx));
         }

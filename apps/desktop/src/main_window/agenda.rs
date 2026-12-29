@@ -33,12 +33,17 @@ impl MainWindow {
         }
     }
 
+    /// False when no account can hold a calendar and this build has no Google client: adding one cannot help.
+    pub(super) fn can_connect_calendar(&self) -> bool {
+        !self.today.calendar_accounts.is_empty() || oauth::available(oauth::Provider::Google)
+    }
+
     pub(super) fn calendar_controls(&self, cx: &mut Context<Self>) -> Div {
         if self.demo && self.live.is_none() { return div(); }
         let t = self.theme;
         let mut controls = div().id("calendar-accounts").flex_shrink_0().max_h(px(140.)).overflow_y_scroll().flex().flex_col().gap(px(8.));
         let accounts = &self.today.calendar_accounts;
-        if accounts.is_empty() && self.today.events.is_empty() {
+        if accounts.is_empty() && self.today.events.is_empty() && self.can_connect_calendar() {
             controls = controls.child(button(&t, "Show your Google Calendar", None).on_click(cx.listener(|this, _, window, cx| this.add_account(window, cx))));
         }
         for (ix, (account, allowed)) in accounts.iter().enumerate() {
@@ -71,7 +76,7 @@ impl MainWindow {
         let has_calendar = (self.demo && self.live.is_none()) || self.today.calendar_accounts.iter().any(|(_, allowed)| *allowed);
         let mut agenda = div().debug_selector(|| "today-agenda".into()).w_full().flex().flex_col().gap(px(12.))
             .child(home::heading(&t, "Schedule"));
-        if !has_calendar {
+        if !has_calendar && self.can_connect_calendar() {
             let account = self.today.calendar_accounts.first().map(|(a, _)| a.id.clone());
             return agenda.child(pressable(div().id("home-calendar-consent"), &t, false)
                 .debug_selector(|| "Show your Google Calendar".into()).flex().items_center().gap(px(8.)).min_h(px(32.)).text_color(t.ink2)
