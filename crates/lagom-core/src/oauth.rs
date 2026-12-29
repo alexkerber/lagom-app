@@ -31,7 +31,7 @@ impl Provider {
             Self::Google => (
                 "https://accounts.google.com/o/oauth2/v2/auth",
                 "https://oauth2.googleapis.com/token",
-                format!("https://mail.google.com/ openid email profile {GOOGLE_CALENDAR_SCOPES}"),
+                format!("openid email profile {GOOGLE_CALENDAR_SCOPES}"),
             ),
             Self::Microsoft => (
                 "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
@@ -120,6 +120,10 @@ fn mobile_redirect(provider: Provider, client_id: &str, app_id: &str) -> Result<
 
 pub const GOOGLE_CALENDAR_SCOPES: &str = "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/tasks";
 
+/// Restricted at Google, so no new sign-in asks for it: Gmail uses an app password. Accounts that
+/// signed in with Google for mail before keep it.
+const GOOGLE_MAIL_SCOPE: &str = "https://mail.google.com/";
+
 pub fn has_scope(scopes: &str, scope: &str) -> bool { scopes.split_whitespace().any(|s| s == scope) }
 
 pub const GOOGLE_TASKS_SCOPE: &str = "https://www.googleapis.com/auth/tasks";
@@ -170,7 +174,13 @@ fn challenge(verifier: &str) -> String {
 /// Cancels when dropped; the listener and HTTP request are owned by this future.
 /// The callback runs on the caller's executor; desktop callers forward the URL to the UI thread.
 pub async fn sign_in(provider: Provider, open_url: impl FnOnce(&str)) -> Result<SignedIn> {
+    mail_sign_in(provider)?;
     sign_in_with(provider, provider.config(), None, open_url).await
+}
+/// Whether a new account can sign in to its mail with this provider.
+pub fn mail_sign_in(provider: Provider) -> Result<()> {
+    if provider == Provider::Google { return Err(Error::Invalid("Gmail needs an app password")); }
+    Ok(())
 }
 /// Replaces credentials only after the provider confirms the existing account's email.
 pub async fn reauthenticate(account: &Account, scopes: &str, calendar_consent: bool, open_url: impl FnOnce(&str)) -> Result<SignedIn> {
@@ -180,8 +190,15 @@ pub async fn reauthenticate(account: &Account, scopes: &str, calendar_consent: b
         _ => return Err(Error::Invalid("not an OAuth account")),
     };
     let mut config = provider.config();
-    if provider == Provider::Google { config.scope = keep_held_scopes(&config.scope, scopes); }
+    if provider == Provider::Google { config.scope = keep_held_scopes(&google_scope(&config, account), scopes); }
     sign_in_with(provider, config, Some(account), open_url).await
+}
+/// Calendar and Tasks, and mail only for an account whose mail already signs in with Google.
+fn google_scope(config: &Config, account: &Account) -> String {
+    match account.auth {
+        Auth::OAuth(_) => format!("{GOOGLE_MAIL_SCOPE} {}", config.scope),
+        Auth::Password => config.scope.clone(),
+    }
 }
 /// Keeps scopes from an older grant, except Calendar ones: the request already names the narrow
 /// Calendar scopes, so an older full `auth/calendar` grant is replaced instead of asked for again.
@@ -300,14 +317,16 @@ pub fn mobile_available(provider: Provider) -> bool {
 }
 /// The authorization URL for the system browser, and the state to keep until its redirect arrives.
 pub fn begin(provider: Provider) -> Result<(String, Pending)> {
+    mail_sign_in(provider)?;
     let (config, redirect) = mobile_config(provider)?;
     begin_with(provider, config, redirect, None)
 }
-/// As desktop's calendar consent: the same Google account signs in again for mail, Calendar and Tasks.
+/// As desktop's calendar consent: the same Google account signs in for Calendar and Tasks.
 /// The pending flow keeps the selected account through the redirect.
 pub fn begin_calendar_access(account: &Account) -> Result<(String, Pending)> {
-    if account.auth != Auth::OAuth(Provider::Google) && !account.google_hosted_password() { return Err(Error::Invalid("Google calendar requires a Google account")); }
-    let (config, redirect) = mobile_config(Provider::Google)?;
+    if !account.google() { return Err(Error::Invalid("Google calendar requires a Google account")); }
+    let (mut config, redirect) = mobile_config(Provider::Google)?;
+    config.scope = google_scope(&config, account);
     begin_with(Provider::Google, config, redirect, Some(account.clone()))
 }
 fn begin_with(provider: Provider, config: Config, redirect: String, existing: Option<Account>) -> Result<(String, Pending)> {
@@ -339,8 +358,13 @@ async fn complete_sign_in(provider: Provider, existing: Option<&Account>, token:
     };
     account.provider_subject = Some(subject);
     account.validate()?;
-    if provider == Provider::Google && token.scope.as_ref().is_some_and(|scopes| !has_scope(scopes, "https://mail.google.com/")) {
-        return Err(Error::Invalid("Mail access is required; saved credentials were not replaced"));
+    if provider == Provider::Google {
+        let scopes = token.scope.as_deref().unwrap_or_default();
+        if account.auth == Auth::Password {
+            if !calendar_allowed(scopes) && !tasks_allowed(scopes) { return Err(Error::CalendarConsent); }
+        } else if token.scope.is_some() && !has_scope(scopes, GOOGLE_MAIL_SCOPE) {
+            return Err(Error::Invalid("Mail access is required; saved credentials were not replaced"));
+        }
     }
     let refresh = token
         .refresh_token
@@ -615,6 +639,10 @@ fn cache(id: &str) -> TokenCache {
         .or_default()
         .clone()
 }
+/// A token still in use, or one being refreshed right now. A refused refresh leaves neither.
+pub(crate) fn token_cached(id: &str) -> bool {
+    cache(id).try_lock().map_or(true, |c| c.as_ref().is_some_and(|c| c.expires > Instant::now()))
+}
 pub(crate) fn forget(id: &str) {
     caches()
         .lock()
@@ -625,6 +653,10 @@ thread_local! { static REFRESH_STORE: std::cell::RefCell<Option<std::path::PathB
 /// Selects the database for token rotations on this worker thread.
 pub fn configure_refresh_store(path: &std::path::Path) {
     REFRESH_STORE.with_borrow_mut(|store| *store = Some(path.to_owned()));
+}
+/// The token for Google Calendar and Tasks.
+pub(crate) async fn google_token(account: &Account, rejected: Option<&str>) -> Result<Zeroizing<String>> {
+    access_token(&account.google_login(), rejected).await
 }
 /// `rejected` is the token refused by the server. Concurrent IMAP/SMTP retries share one refresh.
 pub(crate) async fn access_token(account: &Account, rejected: Option<&str>) -> Result<Zeroizing<String>> {

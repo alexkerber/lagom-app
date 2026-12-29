@@ -460,13 +460,13 @@ impl Store {
     }
 
     pub fn save_browser_sign_in(&self, mut signed: crate::oauth::SignedIn, target: Option<&str>) -> Result<Account> {
-        let Auth::OAuth(provider) = signed.account.auth else { return Err(Error::Invalid("Expected a provider sign-in.")); };
+        let Auth::OAuth(provider) = signed.account.auth else { return self.save_google_grant(signed, target); };
         let subject = signed.account.provider_subject.as_deref().filter(|s| !s.is_empty()).ok_or(Error::Invalid("invalid ID token claims"))?;
         let key = uuid::Uuid::new_v4().to_string();
         let (tx, mut account) = self.reserve_credential(&signed.account.id, &key, || {
             if let Some(id) = target {
                 let current = self.accounts()?.into_iter().find(|a| a.id == id).ok_or(Error::NotFound)?;
-                if current.id != signed.account.id || current.credential_key != signed.account.credential_key {
+                if current.id != signed.account.id || current.credential_key != signed.account.credential_key || current.auth != signed.account.auth {
                     return Err(Error::Invalid("Account changed during sign-in."));
                 }
                 current.with_provider_identity(provider, &signed.email, subject)
@@ -495,6 +495,37 @@ impl Store {
         Ok(account)
     }
 
+    /// Calendar and Tasks for an app-password account: its mail password and servers stay as they are.
+    fn save_google_grant(&self, mut signed: crate::oauth::SignedIn, target: Option<&str>) -> Result<Account> {
+        let subject = signed.account.provider_subject.clone().filter(|s| !s.is_empty()).ok_or(Error::Invalid("invalid ID token claims"))?;
+        let tx = self.write_transaction()?;
+        let current = self.accounts()?.into_iter().find(|a| Some(a.id.as_str()) == target).ok_or(Error::NotFound)?;
+        if current.id != signed.account.id || current.credential_key != signed.account.credential_key || !current.google_hosted_password() {
+            return Err(Error::Invalid("Account changed during sign-in."));
+        }
+        let account = Account { provider_subject: Some(subject.clone()), ..current.with_provider_identity(crate::oauth::Provider::Google, &signed.email, &subject)? };
+        self.db.execute("UPDATE accounts SET provider_subject=?2,scopes=?3 WHERE id=?1", params![account.id, subject, signed.scopes])?;
+        let login = account.google_login();
+        login.set_password(&signed.refresh_token)?;
+        tx.commit()?;
+        signed.cache_access(&login);
+        Ok(account)
+    }
+
+    /// After `ReauthRequired` for an app-password account: the app offers Calendar and Tasks again, and mail
+    /// keeps working. A live token means that a newer grant replaced the refused one, so it stays.
+    /// False when the account's mail signs in with Google too.
+    pub fn drop_google_grant(&self, id: &str) -> Result<bool> {
+        let tx = self.write_transaction()?;
+        let Some(account) = self.accounts()?.into_iter().find(|a| a.id == id && a.google_hosted_password()) else { return Ok(false) };
+        if crate::oauth::token_cached(account.google_login().secret_key()) { return Ok(true); }
+        self.set_account_scopes(id, "")?;
+        // A refused token is worthless; the next grant or the account's removal takes the entry.
+        if let Err(error) = account.delete_secret(account.google_login().credential_key.as_deref()) { eprintln!("lagom: Google grant cleanup: {error}"); }
+        tx.commit()?;
+        Ok(true)
+    }
+
     pub fn save_password_account(&self, account: &Account, password: &str) -> Result<()> {
         let (tx, ()) = self.reserve_credential(&account.id, "", || self.check_new_account(account))?;
         self.save_account(account)?;
@@ -517,9 +548,11 @@ impl Store {
         let db = open_connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let store = Self { db };
         let tx = store.write_transaction()?;
-        let current = tx.query_row("SELECT credential_key FROM accounts WHERE id=?1", [&account.id],
-            |r| r.get::<_, Option<String>>(0)).optional()?;
-        if current == Some(account.credential_key.clone()) { account.set_password(token)?; }
+        let current = store.accounts()?.into_iter().find(|a| a.id == account.id);
+        // The calendar grant of an app-password account has its own key; without scopes it was dropped.
+        let holds = |a: Account| a.credential_key == account.credential_key
+            || (a.google_login().credential_key == account.credential_key && store.account_scopes(&a.id).is_ok_and(|s| !s.is_empty()));
+        if current.is_some_and(holds) { account.set_password(token)?; }
         Ok(tx.commit()?)
     }
 

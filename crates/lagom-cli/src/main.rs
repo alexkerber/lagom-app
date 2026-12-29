@@ -51,13 +51,11 @@ impl From<Transport> for Security {
 }
 #[derive(Clone, Copy, ValueEnum)]
 enum SignInProvider {
-    Google,
     Microsoft,
 }
 impl From<SignInProvider> for Provider {
     fn from(value: SignInProvider) -> Self {
         match value {
-            SignInProvider::Google => Self::Google,
             SignInProvider::Microsoft => Self::Microsoft,
         }
     }
@@ -582,7 +580,7 @@ mod tests {
     fn parser_and_terminal_output() {
         use clap::CommandFactory;
         Args::command().debug_assert();
-        assert!(Args::try_parse_from(["lagom-cli", "sign-in", "google"]).is_ok());
+        assert!(Args::try_parse_from(["lagom-cli", "sign-in", "microsoft"]).is_ok());
         assert!(Args::try_parse_from(["lagom-cli", "sign-in", "microsoft"]).is_ok());
         assert!(Args::try_parse_from(["lagom-cli", "sign-in", "unknown"]).is_err());
         assert!(Args::try_parse_from(["lagom-cli", "discover", "a@example.com"]).is_ok());

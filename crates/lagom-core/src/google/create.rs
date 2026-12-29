@@ -72,7 +72,7 @@ pub async fn create_event(account: &Account, calendar: &str, draft: &NewEvent) -
 pub async fn create_event_checked(account: &Account, calendar: &str, draft: &NewEvent, check: impl Fn() -> Result<()>) -> Result<CreatedEvent> {
     let check = &check;
     create_with("https://www.googleapis.com/calendar/v3/", calendar, draft, |rejected| async move {
-        let access = oauth::access_token(account, rejected.as_deref()).await?;
+        let access = oauth::google_token(account, rejected.as_deref()).await?;
         check()?;
         Ok(access)
     }).await
@@ -105,7 +105,7 @@ fn created(remote: RemoteEvent) -> Result<CreatedEvent> {
 
 pub async fn fetch_created(account: &Account, calendar: &str, id: &str) -> Result<CreatedEvent> {
     fetch_created_with("https://www.googleapis.com/calendar/v3/", calendar, id,
-        |rejected| async move { oauth::access_token(account, rejected.as_deref()).await }).await
+        |rejected| async move { oauth::google_token(account, rejected.as_deref()).await }).await
 }
 
 pub async fn fetch_created_with<F, Fut>(base: &str, calendar: &str, id: &str, mut token: F) -> Result<CreatedEvent>

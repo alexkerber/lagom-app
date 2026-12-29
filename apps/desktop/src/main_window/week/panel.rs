@@ -90,7 +90,7 @@ impl MainWindow {
 
     pub(super) fn can_delete_event(&self, entry: &AgendaEvent) -> bool {
         self.demo || self.live.as_ref().is_some_and(|live| {
-            live.accounts.iter().any(|a| a.id == entry.account && a.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google))
+            live.accounts.iter().any(|a| a.id == entry.account && a.google())
                 && live.store.account_scopes(&entry.account).is_ok_and(|scopes| lagom_core::oauth::calendar_writable(&scopes))
                 && live.store.calendars(&entry.account).is_ok_and(|all| all.iter().any(|c| c.remote_id == entry.calendar_id && c.writable))
         })

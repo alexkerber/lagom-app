@@ -1,8 +1,8 @@
 //! Add an account, as on iOS and Android: Welcome on the first run, then "Choose your mail".
-//! "Continue with Google/Microsoft" runs sign-in in the browser. iCloud, Fastmail, Yahoo and
-//! "Other (IMAP)" ask for the address, as on mobile; so does Gmail in a build without Google
-//! sign-in. The worker looks up the provider, then browser sign-in or the app-password form with
-//! its servers follows.
+//! "Continue with Microsoft" runs sign-in in the browser. Gmail, iCloud, Fastmail, Yahoo and
+//! "Other (IMAP)" ask for the address, as on mobile. The worker looks up the provider, then browser
+//! sign-in or the app-password form with its servers follows. Google sign-in is for Calendar and
+//! Tasks only and starts there.
 //! "Sign in" hands the account to the mail worker, which logs in to IMAP and SMTP before it
 //! saves anything.
 
@@ -66,7 +66,7 @@ impl Provider {
         match self {
             Provider::Outlook => "Sign in with Microsoft.",
             Provider::Other => "Use the password from your mail provider. If they offer app passwords, use one.",
-            Provider::Gmail => "Google wants an app password here, not your normal password. You make one in your Google account.",
+            Provider::Gmail => "Google wants an app password here, not your normal password. You make one in your Google account, with 2-Step Verification on.",
             Provider::ICloud | Provider::Fastmail => "Use an app password, not your normal password. You make one in your account settings.",
         }
     }
@@ -150,8 +150,8 @@ enum Screen {
     Choose,
     /// Yahoo and "Other (IMAP)": the address, for the worker to look up.
     Address,
-    /// Browser sign-in for one provider.
-    Browser(oauth::Provider),
+    /// Microsoft sign-in in the browser.
+    Browser,
     /// Email, app password and servers.
     Form,
 }
@@ -162,7 +162,7 @@ enum State {
     /// Looking up the provider of the typed address.
     Discovering,
     Connecting,
-    /// Google or Microsoft sign-in runs in the browser.
+    /// Microsoft sign-in runs in the browser.
     SigningIn,
     /// Esc was pressed; the worker has not confirmed the cancel yet.
     Cancelling,
@@ -175,12 +175,13 @@ pub struct Connect(pub Box<Account>, pub Zeroizing<String>);
 /// A row of "Choose your mail".
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Choice {
-    SignIn(oauth::Provider),
+    /// Microsoft, in the browser.
+    SignIn,
     /// The address step, as on mobile: the address decides the servers. The name is the row's.
     Lookup(&'static str),
 }
 
-/// Start or cancel Google or Microsoft sign-in in the browser; the worker saves the account.
+/// Start or cancel sign-in in the browser; the worker saves the account.
 pub enum SignIn { Start(oauth::Provider), Cancel }
 
 /// Look up the provider of this address; the worker answers with `Event::Discovered`.
@@ -234,14 +235,9 @@ impl Focusable for AddAccount {
     }
 }
 
-fn oauth_name(p: oauth::Provider) -> &'static str {
-    match p { oauth::Provider::Google => "Google", oauth::Provider::Microsoft => "Microsoft" }
-}
-
-/// The provider's sign-in mark, in its own colours as its brand rules ask.
-fn logo(p: oauth::Provider, s: f32) -> gpui::Img {
-    let path = match p { oauth::Provider::Google => "logos/google.svg", oauth::Provider::Microsoft => "logos/microsoft.svg" };
-    gpui::img(gpui::ImageSource::Resource(gpui::Resource::Embedded(path.into()))).size(px(s)).flex_shrink_0()
+/// Microsoft's sign-in mark, in its own colours as its brand rules ask.
+fn logo(s: f32) -> gpui::Img {
+    gpui::img(gpui::ImageSource::Resource(gpui::Resource::Embedded("logos/microsoft.svg".into()))).size(px(s)).flex_shrink_0()
 }
 
 impl AddAccount {
@@ -321,11 +317,11 @@ impl AddAccount {
     pub fn discovered(&mut self, email: &str, discovery: Discovery, window: &mut Window, cx: &mut Context<Self>) {
         if self.screen != Screen::Address || self.state != State::Discovering || email != self.typed_email(cx) { return; }
         match discovery {
-            Discovery::OAuth(oauth::Provider::Google) if !(self.available)(oauth::Provider::Google) => self.form(Provider::Gmail, window, cx),
-            Discovery::OAuth(p) => self.browser(p, false, window, cx),
+            Discovery::OAuth(oauth::Provider::Google) => self.form(Provider::Gmail, window, cx),
+            Discovery::OAuth(oauth::Provider::Microsoft) => self.browser(false, window, cx),
             Discovery::Password { preset, help_url } => {
                 let p = Provider::ALL.into_iter().find(|p| Servers::for_provider(*p).imap_host.eq_ignore_ascii_case(&preset.imap.host)).unwrap_or(Provider::Other);
-                if p == Provider::Outlook { return self.browser(oauth::Provider::Microsoft, false, window, cx); }
+                if p == Provider::Outlook { return self.browser(false, window, cx); }
                 self.form(p, window, cx);
                 self.advanced = false;
                 for (field, text) in [(&self.imap_host, preset.imap.host.clone()), (&self.imap_port, preset.imap.port.to_string()), (&self.smtp_host, preset.smtp.host.clone()), (&self.smtp_port, preset.smtp.port.to_string())] {
@@ -339,10 +335,10 @@ impl AddAccount {
         }
     }
 
-    /// Browser sign-in for `p`; `start` opens the browser at once, as "Continue with Google" does.
-    fn browser(&mut self, p: oauth::Provider, start: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Microsoft sign-in; `start` opens the browser at once, as "Continue with Microsoft" does.
+    fn browser(&mut self, start: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy() && self.state != State::Discovering { return; }
-        self.screen = Screen::Browser(p);
+        self.screen = Screen::Browser;
         self.state = State::Idle;
         window.focus(&self.focus);
         if start { self.sign_in(window, cx); }
@@ -352,7 +348,7 @@ impl AddAccount {
     /// A row of "Choose your mail". "Continue with" opens the browser at once, as its words say.
     fn choose(&mut self, c: Choice, window: &mut Window, cx: &mut Context<Self>) {
         match c {
-            Choice::SignIn(p) => self.browser(p, true, window, cx),
+            Choice::SignIn => self.browser(true, window, cx),
             Choice::Lookup(_) => {
                 self.screen = Screen::Address;
                 self.state = State::Idle;
@@ -362,13 +358,11 @@ impl AddAccount {
         }
     }
 
-    /// The rows in order: each OAuth client this build has, then the other mail apps. Hidden sign-in
-    /// rows match iOS and Android. Without Google sign-in, Gmail leads the other mail apps: it works
-    /// with an app password. Outlook then goes through "Other (IMAP)".
+    /// The rows in order: Microsoft when this build has its client, then the other mail apps, as on iOS
+    /// and Android. Without Microsoft sign-in, Outlook goes through "Other (IMAP)".
     fn choices(&self) -> Vec<Choice> {
-        let gmail = (!(self.available)(oauth::Provider::Google)).then_some("Gmail");
-        [oauth::Provider::Google, oauth::Provider::Microsoft].into_iter().filter(|p| (self.available)(*p)).map(Choice::SignIn)
-            .chain(gmail.into_iter().chain(["iCloud", "Fastmail", "Yahoo", "Other (IMAP)"]).map(Choice::Lookup))
+        (self.available)(oauth::Provider::Microsoft).then_some(Choice::SignIn).into_iter()
+            .chain(["Gmail", "iCloud", "Fastmail", "Yahoo", "Other (IMAP)"].map(Choice::Lookup))
             .collect()
     }
 
@@ -382,7 +376,7 @@ impl AddAccount {
     /// The app-password form for `p`, with its server presets and the address typed so far.
     fn form(&mut self, p: Provider, window: &mut Window, cx: &mut Context<Self>) {
         if lagom_core::discovery::is_outlook_address(&self.typed_email(cx)) {
-            return self.browser(oauth::Provider::Microsoft, false, window, cx);
+            return self.browser(false, window, cx);
         }
         self.provider = p;
         self.advanced = p == Provider::Other;
@@ -425,7 +419,7 @@ impl AddAccount {
         if self.screen != Screen::Form || self.busy() { return; }
         if is_review_address(&self.typed_email(cx)) { return cx.emit(Review); }
         if lagom_core::discovery::is_outlook_address(&self.typed_email(cx)) {
-            return self.browser(oauth::Provider::Microsoft, false, window, cx);
+            return self.browser(false, window, cx);
         }
         let password = Zeroizing::new(self.password.read(cx).text().to_string());
         match build(self.email.read(cx).text(), &password, &self.servers(cx)) {
@@ -443,12 +437,11 @@ impl AddAccount {
     }
 
     pub fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Screen::Browser(p) = self.screen else { return };
-        if !(self.available)(p) || !matches!(self.state, State::Idle | State::Failed(_)) { return; }
+        if self.screen != Screen::Browser || !(self.available)(oauth::Provider::Microsoft) || !matches!(self.state, State::Idle | State::Failed(_)) { return; }
         // The app-password link hides while waiting; Esc must still reach this view to cancel.
         window.focus(&self.focus);
         self.state = State::SigningIn;
-        cx.emit(SignIn::Start(p));
+        cx.emit(SignIn::Start(oauth::Provider::Microsoft));
         cx.notify();
     }
 
@@ -529,9 +522,9 @@ impl AddAccount {
             "tab" if k.modifiers.shift => window.focus_prev(),
             "tab" => window.focus_next(),
             "escape" => self.back(window, cx),
-            "enter" if crate::shortcuts::submit().matches(k) || (k.modifiers == Default::default() && matches!(self.screen, Screen::Browser(_) | Screen::Welcome)) => match self.screen {
+            "enter" if crate::shortcuts::submit().matches(k) || (k.modifiers == Default::default() && matches!(self.screen, Screen::Browser | Screen::Welcome)) => match self.screen {
                 Screen::Address => self.submit_email(cx),
-                Screen::Browser(_) => self.sign_in(window, cx),
+                Screen::Browser => self.sign_in(window, cx),
                 Screen::Form => self.connect(window, cx),
                 Screen::Welcome => self.welcome_done(window, cx),
                 Screen::Choose => return,
@@ -550,9 +543,8 @@ impl AddAccount {
         match self.screen {
             Screen::Welcome if i == 0 => self.welcome_done(window, cx),
             Screen::Choose => if let Some(c) = self.choices().get(i).copied() { self.choose(c, window, cx) },
-            Screen::Browser(oauth::Provider::Google) if i == 0 => self.form(Provider::Gmail, window, cx),
-            Screen::Browser(oauth::Provider::Microsoft) if i == 0 => self.sign_in(window, cx),
-            Screen::Browser(oauth::Provider::Microsoft) if i == 1 && !self.busy() => self.form(Provider::Other, window, cx),
+            Screen::Browser if i == 0 => self.sign_in(window, cx),
+            Screen::Browser if i == 1 && !self.busy() => self.form(Provider::Other, window, cx),
             _ => {}
         }
     }
@@ -630,9 +622,8 @@ impl AddAccount {
                 if n > 0 { frame = frame.child(div().ml(px(56.)).h(px(1.)).bg(t.line)); }
                 let mark = div().size(px(28.)).flex_shrink_0().flex().items_center().justify_center();
                 let (title, mark) = match c {
-                    // Google asks for its "G" on white, in dark mode too.
-                    Choice::SignIn(p) => (format!("Continue with {}", oauth_name(p)),
-                        mark.rounded_full().bg(gpui::white()).border_1().border_color(t.line).child(logo(p, 14.))),
+                    Choice::SignIn => ("Continue with Microsoft".to_string(),
+                        mark.rounded_full().bg(gpui::white()).border_1().border_color(t.line).child(logo(14.))),
                     Choice::Lookup(name) => (name.to_string(), mark.child(icon("icons/mail.svg", t.ink2, 16.))),
                 };
                 let focused = self.stops[i].is_focused(window);
@@ -656,8 +647,8 @@ impl AddAccount {
             }
             frame
         };
-        let signins: Vec<_> = choices.iter().copied().enumerate().filter(|(_, c)| matches!(c, Choice::SignIn(_))).collect();
-        let others: Vec<_> = choices.iter().copied().enumerate().filter(|(_, c)| !matches!(c, Choice::SignIn(_))).collect();
+        let signins: Vec<_> = choices.iter().copied().enumerate().filter(|(_, c)| matches!(c, Choice::SignIn)).collect();
+        let others: Vec<_> = choices.iter().copied().enumerate().filter(|(_, c)| !matches!(c, Choice::SignIn)).collect();
         div()
             .w_full()
             .flex()
@@ -698,13 +689,8 @@ impl AddAccount {
             .children(self.status(t).map(|d| d.mt(px(8.))))
     }
 
-    fn browser_view(&self, p: oauth::Provider, t: &Theme, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
-        let available = (self.available)(p);
-        let name = oauth_name(p);
-        let (title, action, wait) = match p {
-            oauth::Provider::Google => ("Link your Google account", "Continue in browser", "Waiting for Google…"),
-            oauth::Provider::Microsoft => ("Link your Microsoft account", "Sign in with Microsoft", "Waiting for Microsoft…"),
-        };
+    fn browser_view(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let available = (self.available)(oauth::Provider::Microsoft);
         let waiting = matches!(self.state, State::SigningIn | State::Cancelling);
         div()
             .w_full()
@@ -715,26 +701,23 @@ impl AddAccount {
             .text_center()
             .when(!available, |d| d.child(div().text_color(t.ink2).child("Outlook sign-in is not available in this build.")))
             .when(available, |d| d
-                .child(logo(p, 56.))
+                .child(logo(56.))
                 .child(div().flex().flex_col().items_center().gap(px(8.))
-                    .child(headline(title))
+                    .child(headline("Link your Microsoft account"))
                     .child(div().text_size(px(size::TITLE)).text_color(t.ink2).line_height(relative(1.4))
-                        .child(format!("lagom opens {name} in your browser. Sign in there, then come back here."))))
-                .child(button(t, if waiting { wait } else { action }, Some(t.accent))
-                    .when(!waiting && p == oauth::Provider::Microsoft, |d| self.stop(d.border_1().border_color(gpui::transparent_black()), 0, t, window))
+                        .child("lagom opens Microsoft in your browser. Sign in there, then come back here.")))
+                .child(button(t, if waiting { "Waiting for Microsoft…" } else { "Sign in with Microsoft" }, Some(t.accent))
+                    .when(!waiting, |d| self.stop(d.border_1().border_color(gpui::transparent_black()), 0, t, window))
                     .id("oauth-sign-in")
                     .w_full()
                     .h(px(40.))
                     .justify_center()
                     .on_click(cx.listener(|this, _, window, cx| this.sign_in(window, cx)))))
             .children(self.status(t))
-            .when(!waiting && p == oauth::Provider::Microsoft && !lagom_core::discovery::is_outlook_address(&self.typed_email(cx)), |d| {
+            .when(!waiting && !lagom_core::discovery::is_outlook_address(&self.typed_email(cx)), |d| {
                 let link = Self::link(t, "enter-servers", "Enter servers instead").debug_selector(|| "enter-servers".into());
                 d.child(self.stop(link, 1, t, window).on_click(cx.listener(|this, _, window, cx| this.press(1, window, cx))))
             })
-            .when(!waiting && p == oauth::Provider::Google, |d| d.child(self.stop(Self::link(t, "use-app-password", "Use an app password instead"), 0, t, window).on_click(cx.listener(move |this, _, window, cx| {
-                this.form(Provider::Gmail, window, cx);
-            }))))
     }
 
     fn form_view(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -873,7 +856,7 @@ impl Render for AddAccount {
             Screen::Welcome => self.welcome(&t, window, cx),
             Screen::Choose => self.choose_view(&t, window, cx),
             Screen::Address => self.address_view(&t, cx),
-            Screen::Browser(p) => self.browser_view(p, &t, window, cx),
+            Screen::Browser => self.browser_view(&t, window, cx),
             Screen::Form => self.form_view(&t, cx),
         };
         let nav = match self.screen {
@@ -928,32 +911,32 @@ mod tests {
     }
 
     #[gpui::test]
-    fn continue_with_google_starts_and_esc_cancels_it(cx: &mut gpui::TestAppContext) {
+    fn continue_with_microsoft_starts_and_esc_cancels_it(cx: &mut gpui::TestAppContext) {
         let (view, cx) = cx.add_window_view(|window, cx| AddAccount { available: |_| true, ..AddAccount::new(true, vec![], window, cx) });
-        let sent = events(&view, cx, |e: &SignIn| match e { SignIn::Start(p) => oauth_name(*p).into(), SignIn::Cancel => "cancel".into() });
+        let sent = events(&view, cx, |e: &SignIn| match e { SignIn::Start(p) => format!("{p:?}"), SignIn::Cancel => "cancel".into() });
         view.update_in(cx, |v, window, cx| { v.sign_in(window, cx); v.connect(window, cx); });
         assert!(view.read_with(cx, |v, _| v.screen == Screen::Choose && v.state == State::Idle), "no sign-in or connect from Choose");
-        view.update_in(cx, |v, window, cx| { v.browser(oauth::Provider::Google, true, window, cx); v.sign_in(window, cx); v.connect(window, cx); });
+        view.update_in(cx, |v, window, cx| { v.browser(true, window, cx); v.sign_in(window, cx); v.connect(window, cx); });
         assert!(view.update_in(cx, |v, window, _| v.focus.is_focused(window) && v.state == State::SigningIn));
         view.update_in(cx, |v, window, cx| { v.back(window, cx); v.back(window, cx); v.sign_in(window, cx); v.failed("late".into(), cx); });
         assert!(view.read_with(cx, |v, _| v.state == State::Cancelling), "a new attempt waits for the worker's cancel");
         view.update_in(cx, |v, window, cx| { v.cancelled(cx); window.focus(&v.stops[0]); v.sign_in(window, cx); });
         assert!(view.update_in(cx, |v, window, _| v.focus.is_focused(window)), "waiting moves focus off the hidden link");
-        assert_eq!(*sent.borrow(), ["Google", "cancel", "Google"]);
+        assert_eq!(*sent.borrow(), ["Microsoft", "cancel", "Microsoft"]);
         view.update(cx, |v, cx| v.failed("denied".into(), cx));
         assert!(view.read_with(cx, |v, _| v.state == State::Failed("denied".into())));
         // "Continue with Microsoft" opens the browser at once; a build without its client hides the row.
-        view.update_in(cx, |v, window, cx| { v.back(window, cx); v.choose(Choice::SignIn(oauth::Provider::Microsoft), window, cx); });
-        assert_eq!(view.read_with(cx, |v, _| (v.screen, v.state.clone())), (Screen::Browser(oauth::Provider::Microsoft), State::SigningIn));
+        view.update_in(cx, |v, window, cx| { v.back(window, cx); v.choose(Choice::SignIn, window, cx); });
+        assert_eq!(view.read_with(cx, |v, _| (v.screen, v.state.clone())), (Screen::Browser, State::SigningIn));
         view.update(cx, |v, _| v.available = |p| p == oauth::Provider::Google);
-        assert_eq!(view.read_with(cx, |v, _| v.choices()), [Choice::SignIn(oauth::Provider::Google), Choice::Lookup("iCloud"),
+        assert_eq!(view.read_with(cx, |v, _| v.choices()), [Choice::Lookup("Gmail"), Choice::Lookup("iCloud"),
             Choice::Lookup("Fastmail"), Choice::Lookup("Yahoo"), Choice::Lookup("Other (IMAP)")]);
     }
 
     #[gpui::test]
-    fn gmail_row_without_google_sign_in_opens_the_app_password_form(cx: &mut gpui::TestAppContext) {
-        let (view, cx) = cx.add_window_view(|window, cx| AddAccount { available: |p| p == oauth::Provider::Microsoft, ..AddAccount::new(true, vec![], window, cx) });
-        assert_eq!(view.read_with(cx, |v, _| v.choices()), [Choice::SignIn(oauth::Provider::Microsoft), Choice::Lookup("Gmail"),
+    fn gmail_opens_the_app_password_form_with_or_without_a_google_client(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|window, cx| AddAccount { available: |_| true, ..AddAccount::new(true, vec![], window, cx) });
+        assert_eq!(view.read_with(cx, |v, _| v.choices()), [Choice::SignIn, Choice::Lookup("Gmail"),
             Choice::Lookup("iCloud"), Choice::Lookup("Fastmail"), Choice::Lookup("Yahoo"), Choice::Lookup("Other (IMAP)")]);
         view.update_in(cx, |v, window, cx| { v.press(1, window, cx); v.email.update(cx, |f, cx| f.set_text("me@gmail.com", cx)); });
         view.update(cx, |v, cx| v.submit_email(cx));
@@ -979,7 +962,7 @@ mod tests {
     #[gpui::test]
     fn outlook_address_only_offers_microsoft_sign_in(cx: &mut gpui::TestAppContext) {
         let (view, cx) = cx.add_window_view(|window, cx| AddAccount::new(true, vec![], window, cx));
-        let sent = events(&view, cx, |e: &SignIn| match e { SignIn::Start(p) => oauth_name(*p).into(), SignIn::Cancel => "cancel".into() });
+        let sent = events(&view, cx, |e: &SignIn| match e { SignIn::Start(p) => format!("{p:?}"), SignIn::Cancel => "cancel".into() });
         let email = "me@outlook.com";
         for available in [false, true] {
             view.update_in(cx, |v, window, cx| {
@@ -990,7 +973,7 @@ mod tests {
             view.update(cx, |v, cx| v.submit_email(cx));
             view.update_in(cx, |v, window, cx| {
                 v.discovered(email, Discovery::OAuth(oauth::Provider::Microsoft), window, cx);
-                assert_eq!(v.screen, Screen::Browser(oauth::Provider::Microsoft));
+                assert_eq!(v.screen, Screen::Browser);
             });
             let action = cx.debug_bounds("Sign in with Microsoft");
             assert_eq!(action.is_some(), available);
@@ -1048,7 +1031,7 @@ mod tests {
             v.email.update(cx, |f, cx| f.set_text("anna@live.se", cx));
         });
         view.update_in(cx, |v, window, cx| v.connect(window, cx));
-        assert_eq!(view.read_with(cx, |v, _| v.screen), Screen::Browser(oauth::Provider::Microsoft));
+        assert_eq!(view.read_with(cx, |v, _| v.screen), Screen::Browser);
         assert_eq!(sent.borrow().len(), 1);
     }
 
@@ -1086,12 +1069,12 @@ mod tests {
         typed(" me@example.com ", &view, cx);
         assert!(view.read_with(cx, |v, _| v.state == State::Failed("me@example.com is already in lagom.".into())));
         assert!(asked.borrow().is_empty());
-        // Google with a client: the browser step, without opening the browser yet.
+        // Gmail goes to the app-password form.
         typed("a@gmail.com", &view, cx);
         view.update_in(cx, |v, window, cx| v.discovered("b@gmail.com", Discovery::Manual, window, cx));
         assert_eq!(view.read_with(cx, |v, _| (v.screen, v.state.clone())), (Screen::Address, State::Discovering), "an answer for another address changes nothing");
         view.update_in(cx, |v, window, cx| v.discovered("a@gmail.com", Discovery::OAuth(oauth::Provider::Google), window, cx));
-        assert_eq!(view.read_with(cx, |v, _| (v.screen, v.state.clone())), (Screen::Browser(oauth::Provider::Google), State::Idle));
+        assert_eq!(view.read_with(cx, |v, _| (v.screen, v.state.clone())), (Screen::Form, State::Idle));
         // A preset fills the servers and keeps the provider's help page.
         view.update_in(cx, |v, window, cx| v.back(window, cx));
         other(&view, cx);
@@ -1129,11 +1112,7 @@ mod tests {
         assert!(view.update_in(cx, |v, window, _| v.stops[1].is_focused(window)), "Tab reaches the next row");
         cx.simulate_keystrokes("shift-tab");
         assert!(view.update_in(cx, |v, window, _| v.stops[0].is_focused(window)));
-        // Here Google is the only client: row 0 signs in, and its app-password link opens the Google form.
-        view.update_in(cx, |v, window, cx| v.press(0, window, cx));
-        assert_eq!(view.read_with(cx, |v, _| v.screen), Screen::Browser(oauth::Provider::Google));
-        view.update_in(cx, |v, window, cx| { v.state = State::Idle; v.press(0, window, cx); });
-        assert_eq!(view.read_with(cx, |v, _| (v.screen, v.provider)), (Screen::Form, Provider::Gmail));
+        view.update_in(cx, |v, window, cx| v.form(Provider::Gmail, window, cx));
         // The form refuses a duplicate too, whatever its case.
         view.update_in(cx, |v, window, cx| { v.email.update(cx, |f, cx| f.set_text("ME@example.com", cx)); v.password.update(cx, |f, cx| f.set_text("pw", cx)); v.connect(window, cx); });
         assert!(view.read_with(cx, |v, _| v.state == State::Failed("ME@example.com is already in lagom.".into())));

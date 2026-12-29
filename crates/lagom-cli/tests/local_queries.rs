@@ -70,17 +70,15 @@ fn discovery_and_unconfigured_sign_in() {
         run(&db, &["discover", "invalid"]),
         "Manual configuration required\n"
     );
-    for provider in ["google", "microsoft"] {
+    // Gmail uses an app password, so Google is not a mail sign-in.
+    for (provider, refusal) in [("google", "invalid value 'google'"), ("microsoft", "not available in this version")] {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_lagom-cli"))
             .args(["--database", db.to_str().unwrap(), "sign-in", provider])
-            .env("LAGOM_GOOGLE_CLIENT_ID", "")
             .env("LAGOM_MICROSOFT_CLIENT_ID", "")
             .output()
             .unwrap();
         assert!(!output.status.success());
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("not available in this version")
-        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains(refusal));
     }
     assert!(Store::open(&db).unwrap().accounts().unwrap().is_empty());
 }

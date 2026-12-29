@@ -94,7 +94,7 @@ impl MainWindow {
             let Some(live) = &self.live else { return Ok(vec![]) };
             let mut calendars = Vec::new();
             for account in &live.accounts {
-                if account.auth != lagom_core::account::Auth::OAuth(oauth::Provider::Google)
+                if !account.google()
                     || !oauth::calendar_writable(&live.store.account_scopes(&account.id)?) { continue; }
                 for calendar in live.store.calendars(&account.id)?.into_iter().filter(|c| c.writable) {
                     calendars.push((account.id.clone(), calendar.remote_id, format!("{} · {}", calendar.name, account.email)));

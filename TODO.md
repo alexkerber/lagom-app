@@ -127,7 +127,8 @@ Tests cover the logic of these. They still need a recorded check on real hardwar
 
 ## Release and site
 
-- [ ] Google verification: complete the yearly CASA assessment (level AL1). It applies to local clients too, and the first one is due 2027-03-22 (`docs/google-verification.md`).
+- [ ] Google verification for Calendar and Tasks only (`docs/google-verification.md`): remove the mail scope in the Cloud Console, record a new demo video, submit again and close the CASA request.
+- [ ] Site: `privacy.html` and `support.html` describe Google sign-in for mail. Change them with the release that uses app passwords for Gmail.
 - [ ] Trademark search for "Lagom" in classes 9, 38 and 42: search the official databases by hand.
 - [ ] Bundle the licence texts of the fonts in the Apple packages.
 - [ ] Site: a "macOS · Mac App Store" button beside the .dmg button when the app is live there.

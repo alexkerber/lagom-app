@@ -730,7 +730,7 @@ private const val NEW_LIST = Long.MIN_VALUE
     LaunchedEffect(opening) { if (opening) { delay(2_000); opening = false } }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         accounts.forEach { account ->
-            val title = if (account.googleHostedPassword) "Sign in with Google · ${account.labelWithEmail}"
+            val title = if (account.googleHostedPassword && !tasks) "Sign in with Google · ${account.labelWithEmail}"
                 else if (accounts.size == 1) (if (tasks) "Allow Google Tasks access" else "Show your Google Calendar")
                 else "${if (tasks) "Allow Google Tasks" else "Show calendar"} · ${account.labelWithEmail}"
             HouseButton(if (model.signingIn) "Connecting…" else title, if (tasks) R.drawable.ic_todo else R.drawable.ic_calendar, primary = true,
@@ -777,7 +777,7 @@ private val Gutter: Dp @Composable get() = maxOf(48.dp, timeColumn() + 8.dp)
         if (view == CalendarView.DAY) WeekStrip(week, selected) { show(it) }
         // Without Google sign-in no Google button can work: the device's calendars are offered instead.
         val device = planner.deviceAccess
-        val accounts = if (device == null) planner.calendarAccess + model.accounts.filter { it.googleHostedPassword } else emptyList()
+        val accounts = if (device == null) planner.calendarAccess else emptyList()
         val access = accounts.firstOrNull()
         if (!planner.calendarConnected && planner.week.isEmpty() && device != null) {
             val denied = device == DeviceCalendarAccess.DENIED

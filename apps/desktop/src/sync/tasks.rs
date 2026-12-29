@@ -64,7 +64,7 @@ impl TaskWorker {
 
     fn sync_tasks(&mut self, account: &Account) {
         if self.paused.contains(&account.id)
-            || account.auth != lagom_core::account::Auth::OAuth(Provider::Google)
+            || !account.google()
             { return; }
         if let Some((_, again)) = self.task_jobs.get_mut(&account.id) {
             *again = true;

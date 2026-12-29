@@ -4,7 +4,7 @@ use super::{
 };
 use crate::sync::{Bridge, Cmd};
 use lagom_core::{
-    account::{Account, Auth},
+    account::Account,
     agent::{
         audit::Failure,
         id::{AuditTarget, MessageId, ObjectId, ResolvedMessage},
@@ -306,7 +306,7 @@ pub fn calendar_allowed(store: &Store, account: &Account, calendar: &str) -> Res
         .into_iter()
         .find(|c| c.remote_id == calendar)
         .ok_or(Code::NotFound)?;
-    if account.auth != Auth::OAuth(oauth::Provider::Google) {
+    if !account.google() {
         return Err(Code::Unsupported.into());
     }
     if !c.writable || !oauth::calendar_writable(&store.account_scopes(&account.id).map_err(error)?) {

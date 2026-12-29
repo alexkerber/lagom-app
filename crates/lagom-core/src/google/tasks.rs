@@ -117,7 +117,7 @@ impl Store {
 pub async fn sync_tasks(store: &mut Store, account: &Account) -> Result<()> {
     tokio::time::timeout(Duration::from_secs(90), sync_tasks_with(store, &account.id,
         "https://tasks.googleapis.com/tasks/v1/", |rejected| async move {
-            oauth::access_token(account, rejected.as_deref()).await
+            oauth::google_token(account, rejected.as_deref()).await
         })).await.map_err(|_| Error::Network("Google Tasks sync timed out"))?
 }
 

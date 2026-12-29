@@ -344,7 +344,7 @@ internal class AccountForm(val choosing: Boolean = false, val fromList: Boolean 
                 })
             }
         }) { padding ->
-            val providers = remember { listOf(SignInProvider.GOOGLE to "Google", SignInProvider.MICROSOFT to "Microsoft").filter { signInAvailable(it.first) } }
+            val providers = remember { listOf(SignInProvider.MICROSOFT to "Microsoft").filter { signInAvailable(it.first) } }
             if (choosing) Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 ChooseMailList(model, providers) { model.accountForm = AccountForm(fromList = true) }
             } else Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

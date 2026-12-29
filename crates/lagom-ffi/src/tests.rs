@@ -1981,13 +1981,14 @@ async fn create_folder_checks_the_name_as_desktop_and_creates_it_on_the_server()
 }
 
 #[test]
-fn browser_sign_in_upgrades_password_account() {
+fn browser_sign_in_replaces_the_credential_and_keeps_the_account() {
     let (dir, core) = fixture();
     let mut store = core.stores.local.lock().unwrap();
     let mut old = fixture_account(&store, "work@example.com", 3143);
     old.imap.host = "IMAP.GMAIL.COM".into();
     old.imap.security = Security::Tls;
     old.display_name = "Work".into();
+    old.auth = lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google);
     store.save_account(&old).unwrap();
     store.set_signature(&old.id, "Work signature").unwrap();
     let draft = lagom_core::outbox::Draft { id: "draft".into(), account: old.id.clone(), text: "Unsent".into(), ..Default::default() };
@@ -2049,7 +2050,7 @@ fn browser_sign_in_upgrades_password_account() {
     assert_eq!(store.signature(&a.id).unwrap(), "Work signature");
     assert_eq!(store.draft(&draft.id).unwrap(), draft);
     assert_eq!(store.due_outbox(&a.id, 0).unwrap(), [queued]);
-    assert_eq!(a.imap.host, "imap.gmail.com");
+    assert_eq!(a.imap, old.imap);
     assert_eq!(a.auth, renewed.auth);
     assert_eq!(a.password().unwrap().as_str(), "replacement");
     assert_eq!(store.account_scopes(&a.id).unwrap(), "mail");
@@ -2117,7 +2118,6 @@ async fn calendar_grant_waits_for_planner_but_not_mail_locks() {
     store.save_account(&a).unwrap();
     drop(store);
     let target = a.id.clone();
-    a.auth = lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google);
     a.provider_subject = Some("subject".into());
     let signed = lagom_core::oauth::SignedIn { email: a.email.clone(), display_name: a.display_name.clone(),
         account: a, scopes: lagom_core::oauth::GOOGLE_CALENDAR_SCOPES.into(), refresh_token: Zeroizing::new("new".into()),

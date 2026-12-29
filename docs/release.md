@@ -556,9 +556,10 @@ Human steps (once):
 
 ## OAuth providers (all platforms)
 
-- Google: the scope `https://mail.google.com/` is a restricted scope. A public release needs Google's
-  OAuth app verification and a yearly CASA security assessment. Until then, only test users added in
-  the Google Cloud console can sign in (100 at most). Start this early; it can take weeks.
+- Google: sign-in is for Calendar and Tasks only, and Gmail uses an app password. These scopes are
+  sensitive, so a public release needs Google's OAuth app verification, but no CASA security
+  assessment. Until then, Google shows an "unverified app" screen and limits the number of users
+  (100). Do not add `https://mail.google.com/` again: it is restricted and needs a yearly CASA.
 - Microsoft: complete publisher verification in Microsoft Entra so users do not see "unverified".
 
 ## In-app update check: decision

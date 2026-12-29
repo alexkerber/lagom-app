@@ -242,7 +242,9 @@ impl MainWindow {
             return;
         };
         let result = (|| -> lagom_core::Result<_> {
-            let windows = self.today.calendar_accounts.iter().map(|(account, _)| live.store.calendar_window(&account.id))
+            // A Gmail account that never showed its calendar must not mark every day as not synced.
+            let windows = self.today.calendar_accounts.iter().map(|(account, allowed)| live.store.calendar_window(&account.id).map(|w| (w, *allowed)))
+                .filter_map(|w| w.map(|(w, allowed)| (allowed || w.is_some()).then_some(w)).transpose())
                 .collect::<lagom_core::Result<Vec<_>>>()?;
             let days = (0..self.week.view.days() as i64).map(|i| {
                 let day = self.week.start + chrono::Duration::days(i);

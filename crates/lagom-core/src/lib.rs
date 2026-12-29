@@ -126,6 +126,7 @@ fn plain(detail: &'static str) -> &'static str {
         "unencrypted connections require localhost or a loopback IP" | "unencrypted peer must be loopback" => "the server needs encryption",
         "unknown account authentication" | "unknown transport security" => "lagom could not read this account's settings",
         "invalid account" => "that email address is not valid",
+        "Gmail needs an app password" => "Gmail needs an app password; add the account with one",
         "Mail access is required; saved credentials were not replaced" => "lagom needs access to your mail; your saved sign-in did not change",
         "empty Trash requires UIDPLUS" => "your mail provider does not let lagom empty Trash",
         "server does not support IDLE" => "your mail provider does not report new mail right away",

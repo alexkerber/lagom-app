@@ -104,7 +104,7 @@ fn new_event(form: EventForm) -> lagom_core::Result<NewEvent> {
 /// The account and calendar checks of desktop `Worker::create_event`, before anything reaches Google.
 fn writable(s: &Store, account_id: &str, calendar: &str) -> lagom_core::Result<Account> {
     let a = account(s, account_id)?;
-    if a.auth != lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google) {
+    if !a.google() {
         return Err(lagom_core::Error::Invalid("choose a Google calendar"));
     }
     if !lagom_core::oauth::calendar_writable(&s.account_scopes(account_id)?) { return Err(lagom_core::Error::CalendarConsent); }
@@ -227,7 +227,7 @@ impl LagomCore {
         self.run(|s| {
             let mut needed = Vec::new();
             for a in s.accounts()? {
-                if a.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google)
+                if a.google()
                     && !lagom_core::oauth::calendar_allowed(&s.account_scopes(&a.id)?) { needed.push(a.into()); }
             }
             Ok(needed)
@@ -240,7 +240,7 @@ impl LagomCore {
             let mut needed = Vec::new();
             for a in s.accounts()? {
                 let scopes = s.account_scopes(&a.id)?;
-                if a.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google)
+                if a.google()
                     && lagom_core::oauth::calendar_allowed(&scopes) && !lagom_core::oauth::tasks_allowed(&scopes) { needed.push(a.into()); }
             }
             Ok(needed)
@@ -265,7 +265,7 @@ impl LagomCore {
         self.run(|s| {
             let mut calendars = Vec::new();
             for a in s.accounts()? {
-                if a.auth != lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google)
+                if !a.google()
                     || !lagom_core::oauth::calendar_writable(&s.account_scopes(&a.id)?) { continue; }
                 for c in s.calendars(&a.id)?.into_iter().filter(|c| c.writable) {
                     calendars.push(EventCalendar { label: format!("{} · {}", c.name, a.email), account: a.id.clone(), calendar: c.remote_id });
@@ -529,12 +529,28 @@ mod tests {
         // Settings names how each account signs in, in the Mac's words.
         assert_eq!(password.kind, "Email and password");
         assert!(core.accounts().await.unwrap().iter().any(|a| a.id == google.id && a.kind == "Google account"));
-        assert!(core.begin_calendar_access(password.id).is_err(), "a password account has no Google grant");
+        assert!(core.begin_calendar_access(password.id).is_err(), "not a Google account");
         assert!(core.begin_calendar_access("missing".into()).is_err());
         // Google took the grant back: access is offered again and mail keeps its scope.
         core.stores.local.lock().unwrap().drop_calendar_scopes(&granted.id).unwrap();
         assert_eq!(core.calendar_access_needed().await.unwrap().len(), 2);
         assert!(!core.calendar_granted().await.unwrap());
+        // Gmail with an app password is offered access until its own grant, and the grant opens its calendars.
+        let (imap, smtp) = lagom_core::presets::servers("app@gmail.com").unwrap();
+        let app = Account::new("app@gmail.com".into(), imap, smtp).unwrap();
+        let s = core.stores.local.lock().unwrap();
+        s.save_account(&app).unwrap();
+        assert!(writable(&s, &app.id, "primary").is_err());
+        drop(s);
+        assert!(core.calendar_access_needed().await.unwrap().iter().any(|a| a.id == app.id && a.google_hosted_password));
+        let s = core.stores.local.lock().unwrap();
+        s.set_account_scopes(&app.id, lagom_core::oauth::GOOGLE_CALENDAR_SCOPES).unwrap();
+        s.replace_calendar_window(&app.id, 0, 1, &[(lagom_core::calendar::Calendar { remote_id: "primary".into(),
+            name: "App".into(), color: None, shown: true, writable: true }, vec![])]).unwrap();
+        assert!(writable(&s, &app.id, "primary").is_ok());
+        drop(s);
+        assert!(!core.calendar_access_needed().await.unwrap().iter().any(|a| a.id == app.id));
+        assert_eq!(core.event_calendars().await.unwrap().iter().map(|c| c.account.as_str()).collect::<Vec<_>>(), [app.id.as_str()]);
     }
 
     #[tokio::test]

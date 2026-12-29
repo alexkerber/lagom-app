@@ -158,7 +158,7 @@ extension MailModel {
     func signIn(_ provider: SignInProvider, browser: WebAuthenticationSession, exchanging: () -> Void) async throws -> SignInResult? {
         guard let core else { return nil }
         if Storage.review { throw MailError.Failed(reason: Storage.reviewOnly) }
-        if let mock = Storage.mockSignIn, provider == .google { return try await mockSignIn(mock, exchanging: exchanging) }
+        if let mock = Storage.mockSignIn { return try await mockSignIn(mock, exchanging: exchanging) }
         return try await authenticate(core.beginSignIn(provider: provider), browser: browser, exchanging: exchanging)
     }
 
@@ -176,7 +176,7 @@ extension MailModel {
         exchanging()
         try await Task.sleep(for: .seconds(2))
         if outcome == "cancel" { return nil }
-        if outcome == "error" { throw MailError.Failed(reason: "Google did not accept the sign-in. Try again.") }
+        if outcome == "error" { throw MailError.Failed(reason: "Microsoft did not accept the sign-in. Try again.") }
         try seedDemoWithoutCalendar(dataDir: Storage.directory().path, state: "google")
         await reload()
         guard let account = accounts.first else { throw MailError.Failed(reason: error ?? "Could not load the demo account.") }

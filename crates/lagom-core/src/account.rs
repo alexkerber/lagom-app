@@ -164,6 +164,15 @@ impl Account {
     pub fn google_hosted_password(&self) -> bool {
         self.auth == Auth::Password && self.imap.host.eq_ignore_ascii_case(Provider::Google.imap_host())
     }
+    /// Can hold Google Calendar and Tasks: signed in with Google, or Gmail with an app password.
+    pub fn google(&self) -> bool { self.auth == Auth::OAuth(Provider::Google) || self.google_hosted_password() }
+    fn calendar_key(id: &str) -> String { format!("google-{id}") }
+    /// The credential for Calendar and Tasks. An app-password account keeps that grant in its own
+    /// keychain entry, so it never replaces the mail password.
+    pub(crate) fn google_login(&self) -> Self {
+        if !self.google_hosted_password() { return self.clone(); }
+        Self { auth: Auth::OAuth(Provider::Google), credential_key: Some(Self::calendar_key(&self.id)), ..self.clone() }
+    }
     pub(crate) fn with_provider_identity(&self, provider: Provider, email: &str, subject: &str) -> Result<Self> {
         if provider == Provider::Google && (!self.email.eq_ignore_ascii_case(email) || !self.imap.username.eq_ignore_ascii_case(email)) {
             return Err(Error::GoogleAccountMismatch(email.into()));
@@ -171,14 +180,11 @@ impl Account {
         if self.provider_subject.as_deref().is_some_and(|saved| saved != subject) {
             return Err(Error::Invalid("The provider returned a different account."));
         }
-        let mut account = self.clone();
-        if provider == Provider::Google && self.google_hosted_password() {
-            (account.imap, account.smtp) = provider.servers(email);
-            account.auth = Auth::OAuth(provider);
-        } else if self.auth != Auth::OAuth(provider) || !self.email.eq_ignore_ascii_case(email) {
+        let calendar_only = provider == Provider::Google && self.google_hosted_password();
+        if !calendar_only && (self.auth != Auth::OAuth(provider) || !self.email.eq_ignore_ascii_case(email)) {
             return Err(Error::Invalid("Sign in with the same email address as this account"));
         }
-        Ok(account)
+        Ok(self.clone())
     }
     pub(crate) fn secret_key(&self) -> &str { self.credential_key.as_deref().unwrap_or(&self.id) }
     fn secret_service(key: Option<&str>) -> String {
@@ -216,6 +222,7 @@ impl Account {
     /// Ok when the secret is gone, also when it was never there.
     pub fn delete_password(&self) -> Result<()> {
         if self.credential_key.is_some() { self.delete_secret(None)?; }
+        if self.auth == Auth::Password { self.delete_secret(Some(&Self::calendar_key(&self.id)))?; }
         self.delete_secret(self.credential_key.as_deref())
     }
     pub(crate) fn delete_secret(&self, key: Option<&str>) -> Result<()> {

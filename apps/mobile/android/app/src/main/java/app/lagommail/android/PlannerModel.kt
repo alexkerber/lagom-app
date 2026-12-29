@@ -159,7 +159,7 @@ internal class PlannerModel : ViewModel() {
                 // One alert, set after the last account, as on iOS.
                 val failures = mutableListOf<String>()
                 for (account in core.accounts()) {
-                    if (account.kind != "Google account") continue
+                    if (account.kind != "Google account" && !account.googleHostedPassword) continue
                     try { core.syncGoogle(account.id) }
                     catch (e: CancellationException) { throw e }
                     catch (e: Exception) { failures += "Google Calendar and Tasks for ${account.email}: ${e.mailMessage()}" }
