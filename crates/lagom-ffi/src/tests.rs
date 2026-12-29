@@ -6,7 +6,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 const HANG: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[path = "../../lagom-core/tests/support/memory_secrets.rs"]
-mod memory_secrets;
+pub(crate) mod memory_secrets;
 fn fixture() -> (tempfile::TempDir, Arc<LagomCore>) {
     memory_secrets::install();
     let dir = tempfile::tempdir().unwrap();
@@ -1981,13 +1981,14 @@ async fn create_folder_checks_the_name_as_desktop_and_creates_it_on_the_server()
 }
 
 #[test]
-fn browser_sign_in_upgrades_password_account() {
+fn browser_sign_in_replaces_the_credential_and_keeps_the_account() {
     let (dir, core) = fixture();
     let mut store = core.stores.local.lock().unwrap();
     let mut old = fixture_account(&store, "work@example.com", 3143);
     old.imap.host = "IMAP.GMAIL.COM".into();
     old.imap.security = Security::Tls;
     old.display_name = "Work".into();
+    old.auth = lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google);
     store.save_account(&old).unwrap();
     store.set_signature(&old.id, "Work signature").unwrap();
     let draft = lagom_core::outbox::Draft { id: "draft".into(), account: old.id.clone(), text: "Unsent".into(), ..Default::default() };
@@ -2038,7 +2039,7 @@ fn browser_sign_in_upgrades_password_account() {
     assert!(old.password().is_err());
     assert!(store.save_browser_sign_in(browser(&saved, email, "two"), Some(&saved.id)).is_err());
     let renewed = store.save_browser_sign_in(browser(&saved, email, "one"), Some(&saved.id)).unwrap();
-    Store::persist_rotated_token(store.path(), &saved, "stale").unwrap();
+    Store::persist_rotated_token(store.path(), &saved, "replacement", "stale").unwrap();
     assert!(saved.password().is_err());
     assert_eq!(renewed.provider_subject.as_deref(), Some("one"));
     let accounts = store.accounts().unwrap();
@@ -2049,7 +2050,7 @@ fn browser_sign_in_upgrades_password_account() {
     assert_eq!(store.signature(&a.id).unwrap(), "Work signature");
     assert_eq!(store.draft(&draft.id).unwrap(), draft);
     assert_eq!(store.due_outbox(&a.id, 0).unwrap(), [queued]);
-    assert_eq!(a.imap.host, "imap.gmail.com");
+    assert_eq!(a.imap, old.imap);
     assert_eq!(a.auth, renewed.auth);
     assert_eq!(a.password().unwrap().as_str(), "replacement");
     assert_eq!(store.account_scopes(&a.id).unwrap(), "mail");
@@ -2058,7 +2059,7 @@ fn browser_sign_in_upgrades_password_account() {
     orphan.set_password("leftover").unwrap();
     store.remove_credentials_and_account(&a.id, Account::delete_password).unwrap();
     assert!(matches!(store.save_browser_sign_in(browser(a, email, "one"), Some(&a.id)), Err(lagom_core::Error::NotFound)));
-    Store::persist_rotated_token(store.path(), a, "removed").unwrap();
+    Store::persist_rotated_token(store.path(), a, "replacement", "removed").unwrap();
     assert!(orphan.password().is_err());
     assert!(old.password().is_err());
     assert!(a.password().is_err());
@@ -2080,7 +2081,7 @@ fn rotated_token_waits_for_credential_replacement() {
         let account = &account;
         scope.spawn(move || {
             started.send(()).unwrap();
-            Store::persist_rotated_token(&path, account, "stale").unwrap();
+            Store::persist_rotated_token(&path, account, "fixture", "stale").unwrap();
             finished.send(()).unwrap();
         });
         ready.recv().unwrap();
@@ -2117,7 +2118,6 @@ async fn calendar_grant_waits_for_planner_but_not_mail_locks() {
     store.save_account(&a).unwrap();
     drop(store);
     let target = a.id.clone();
-    a.auth = lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google);
     a.provider_subject = Some("subject".into());
     let signed = lagom_core::oauth::SignedIn { email: a.email.clone(), display_name: a.display_name.clone(),
         account: a, scopes: lagom_core::oauth::GOOGLE_CALENDAR_SCOPES.into(), refresh_token: Zeroizing::new("new".into()),

@@ -21,10 +21,10 @@ Based on `feat/oauth` at 0309143. Anything I could not check against live docs i
 | Scopes | `Calendars.ReadWrite offline_access` | `Tasks.ReadWrite` |
 
 **Google consent**
-- `https://mail.google.com/` is a restricted scope, so production already needs verification plus a CASA assessment.
-- The Calendar and Tasks scopes are only sensitive. They add a justification and a demo video, not another CASA.
+- No new sign-in asks for `https://mail.google.com/`. It is a restricted scope and needs a yearly CASA assessment. Gmail uses an app password instead.
+- The Calendar and Tasks scopes are only sensitive. They need verification with a justification and a demo video, but no CASA.
 - While the app is in Testing mode, refresh tokens expire after 7 days and there is a cap of 100 test users (**not verified** for 2026).
-- New Google accounts request mail, Calendar and Tasks together. Older accounts and partial grants can still lack Calendar access. Offer a quiet "Show your Google Calendar" row in Today, with events above tasks after consent. Google [does not support incremental authorization for installed apps](https://developers.google.com/identity/protocols/oauth2/native-app) (checked 2026-11-09). Run a new loopback consent with the full mail/identity/calendar/tasks scope set and `login_hint=<email>`; preserve already granted scopes on later sign-ins. Reject the result if the ID-token email does not match the account.
+- A Gmail account with an app password gets Calendar and Tasks from its own Google sign-in. That grant has its own keychain entry, so it never replaces the mail password. If Google refuses the grant, mail keeps working and the app offers the sign-in again. Accounts that signed in with Google for mail keep the mail scope. Offer a quiet "Show your Google Calendar" row in Today, with events above tasks after consent. Google [does not support incremental authorization for installed apps](https://developers.google.com/identity/protocols/oauth2/native-app) (checked 2026-11-09). Run a new loopback consent with the full identity/calendar/tasks scope set (and mail for an account that already has it) and `login_hint=<email>`; preserve already granted scopes on later sign-ins. Reject the result if the ID-token email does not match the account.
 - Google shows granular consent checkboxes, so read the `scope` field in the token response and store what was actually granted.
 
 **Microsoft:** these are delegated scopes a user can consent to alone. Some tenants block user consent (**not verified** per tenant).

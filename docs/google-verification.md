@@ -1,7 +1,8 @@
 # Google OAuth verification: answers
 
-These are lagom's answers for Google's OAuth app verification of restricted and sensitive scopes.
-A person copies them into the verification form. Paths are relative to the repository root.
+These are lagom's answers for Google's OAuth app verification. New sign-ins ask for
+sensitive scopes only: Calendar and Tasks. Section 2 has the one exception. A person copies the
+answers into the verification form. Paths are relative to the repository root.
 
 Sources for the requirements:
 
@@ -26,11 +27,11 @@ lagom is an open-source email client written in Rust. It runs on macOS, Windows 
 `crates/lagom-ffi`). People use it to read and send their own mail, and to see and change their own
 calendar and tasks.
 
-lagom is an IMAP and SMTP client. A Google account that signs in with Google opens OAuth in the
-system browser (`crates/lagom-core/src/oauth.rs`). lagom then connects to `imap.gmail.com` and
-`smtp.gmail.com` with SASL XOAUTH2 (`crates/lagom-core/src/oauth.rs:59-85`,
-`crates/lagom-core/src/imap_sync.rs:136-146`). A Google account can also use an app password
-instead of OAuth (`apps/desktop/src/accounts.rs:721`). That path requests no OAuth scope.
+lagom is an IMAP and SMTP client. A Gmail account uses an app password for mail
+(`apps/desktop/src/accounts.rs`). That path requests no OAuth scope. The person can then sign in with
+Google for Calendar and Tasks. That sign-in opens in the system browser
+(`crates/lagom-core/src/oauth.rs`), and its token has its own entry in the system's secure storage
+(`google_login` in `crates/lagom-core/src/account.rs`).
 
 lagom has no server. Google data goes between the device and Google. Two features contact other
 parties when the person chooses them: "Load remote images" and a confirmed unsubscribe
@@ -39,26 +40,16 @@ AI agent that the person connects.
 
 ## 2. Scopes
 
-"Describe how you will use the restricted scopes in your app and why more limited scopes aren't
-sufficient."
+Sign-in asks for all scopes in one consent (`Provider::config` in `crates/lagom-core/src/oauth.rs`).
+The person can deny Calendar or Tasks on Google's consent screen. The denied feature then stays off.
+Mail does not depend on this sign-in.
 
-Sign-in asks for all scopes in one consent (`crates/lagom-core/src/oauth.rs:30-35`). The person
-can deny Calendar and Tasks on Google's consent screen. Mail stays required: when Google's answer
-lists the granted scopes and the mail scope is missing, sign-in fails
-(`crates/lagom-core/src/oauth.rs:337`). Without the Calendar or Tasks scopes, mail works and those
-features stay off (`crates/lagom-core/src/oauth.rs:127-140`,
-`crates/lagom-core/src/calendar.rs:90-95`).
+### `https://mail.google.com/` (restricted): not requested
 
-### `https://mail.google.com/` (restricted)
-
-- Feature: read, search, archive, move, flag and delete mail. Send mail. Sync drafts with the
-  Drafts folder.
-- Why no narrower scope: lagom uses IMAP and SMTP, not the Gmail API. Google's XOAUTH2 page
-  (developers.google.com/workspace/gmail/imap/xoauth2-protocol) says: "The scope for IMAP, POP,
-  and SMTP access is `https://mail.google.com/`." The Gmail API scopes (`gmail.readonly`,
-  `gmail.modify`, `gmail.send`) do not work over IMAP or SMTP.
-- Code: `crates/lagom-core/src/oauth.rs:34`, `crates/lagom-core/src/imap_sync.rs:136-146`,
-  `crates/lagom-core/src/imap_sync/drafts.rs`, `crates/lagom-core/src/smtp.rs`.
+No new sign-in asks for this scope. An account that signed in with Google for mail in an earlier
+version keeps the scope: its mail token needs it at the next sign-in (`google_scope` in
+`crates/lagom-core/src/oauth.rs`). Not verified: what Google shows these accounts
+after the scope leaves the Cloud Console.
 
 ### `https://www.googleapis.com/auth/calendar.events`
 
@@ -84,9 +75,9 @@ features stay off (`crates/lagom-core/src/oauth.rs:127-140`,
 
 ### `openid`, `email`, `profile`
 
-- Feature: know which Google account signed in, its address and its display name. The address is
-  the IMAP and SMTP user name.
-- Code: `crates/lagom-core/src/oauth.rs:320-335`.
+- Feature: know which Google account signed in. lagom refuses the grant when the address is not the
+  address of the mail account.
+- Code: `complete_sign_in` in `crates/lagom-core/src/oauth.rs`.
 
 ### The full Calendar scope
 
@@ -94,7 +85,7 @@ No sign-in requests `https://www.googleapis.com/auth/calendar`. On desktop, a la
 the other scopes the account holds, but drops every older Calendar scope and asks for the two narrow
 ones above (`keep_held_scopes` in `crates/lagom-core/src/oauth.rs`). Mobile asks for the default scopes only. An account that holds the full
 Calendar scope from an older grant keeps working until that later sign-in:
-`calendar_allowed` still accepts it (`crates/lagom-core/src/oauth.rs:129-135`).
+`calendar_allowed` still accepts it (`crates/lagom-core/src/oauth.rs`).
 
 Not verified: whether Google classes the Calendar and Tasks scopes above as sensitive. The
 restricted scope list (support.google.com/cloud/answer/13464325) names Gmail scopes but not these.
@@ -110,7 +101,7 @@ restricted scope list (support.google.com/cloud/answer/13464325) names Gmail sco
 - Passwords and OAuth refresh tokens go in the system's secure storage through the `keyring`
   crate (`crates/lagom-core/Cargo.toml:18`, `crates/lagom-core/src/account.rs:160-201`): Keychain on
   macOS and iOS, Credential Manager on Windows, Secret Service on Linux. Access tokens stay in
-  process memory only (`crates/lagom-core/src/oauth.rs:591-620`). On iOS the keychain item is
+  process memory only (`caches` in `crates/lagom-core/src/oauth.rs`). On iOS the keychain item is
   `WhenUnlockedThisDeviceOnly` (`crates/lagom-core/src/account/ios_keychain.rs`). On Android a key in
   the Android Keystore protects the secret
   (`apps/mobile/android/app/src/main/java/app/lagommail/android/SecretStorage.kt:40-42`).
@@ -244,39 +235,27 @@ Limits that stay (`docs/ai-agents.md` section 1):
 - Text extraction can keep text that the HTML hid from the reader
   (`docs/html-to-text-known-leaks.md`). This is an open item in `TODO.md`.
 
-## 5. Security assessment (CASA): readiness plan
+## 5. Security assessment (CASA): avoided
 
-This section is a plan, not a result.
+Google asks for a yearly security assessment when an app uses restricted scopes. On 2026-12-23 Google
+asked for level AL1 by 2027-03-22, and on 2026-12-28 it answered that a local client has no exemption.
+New sign-ins therefore no longer ask for the only restricted scope, `https://mail.google.com/`.
 
-The restricted scope verification page says: "If you store or transmit restricted scope data on
-servers, then you need to complete a security assessment." lagom has no server. A connected agent
-can send data to its own AI service (section 4). Question for the review team: does lagom need the
-assessment? No Google page that we read settles it. On 2026-12-23 Google asked for level AL1 by
-2027-03-22. The question above is sent; the answer is open.
+What is left to do in Google's systems:
 
-If Google requires it, the assessment is yearly, by an assessor under CASA, at level AL1 or AL2.
+1. Move the accounts that still sign in with Google for mail to an app password, and remove
+   `google_scope` from the code. Until then the app can still ask for the restricted scope, so
+   the statement in step 4 is not true.
+2. Remove `https://mail.google.com/` from Data Access in the Cloud Console.
+3. Submit the sensitive scopes with the texts and the video in section 6.
+4. Tell the review team that lagom no longer uses the restricted scope, and ask them to confirm that
+   the assessment request is closed. Until they confirm, the date 2027-03-22 stands.
 
-What exists:
+Not verified: how Google handles an open assessment request after the scope is removed.
 
-- The source is public. An assessor can read all of it.
-- No server. The assessment covers the apps only.
-- Earlier reviews and fixes are in the merged pull requests. Open work is in `TODO.md`.
-  `cargo audit` reports zero vulnerabilities there.
-- The agent threat model and its tests are in `docs/ai-agents.md` sections 1 and 15.
+## 6. Texts for the submission
 
-What is open:
-
-- HTML to text: a sender can still hide text from the reader that the agent gets (`TODO.md`,
-  issue #107).
-- Measurements on real hardware: Windows WebView2 behaviour, and the iPhone data protection class
-  and keychain class (`TODO.md`).
-- Whether WebView2 contacts Microsoft on its own (`TODO.md`).
-- Release signing from the split jobs is not verified on a real tag run (`TODO.md`).
-- Choose an assessor and ask Google which level applies.
-
-## 6. Reply to the review of 2026-12-10
-
-Google asked for three things: a justification that describes the user-facing features, scopes that match the Cloud Console, and a new demo video. The Cloud Console lists the same seven scopes the code requests (`crates/lagom-core/src/oauth.rs`, `Provider::config`): `https://mail.google.com/`, `openid`, `email`, `profile`, `calendar.events`, `calendar.calendarlist.readonly` and `tasks`.
+Google asks for three things: a justification that describes the user-facing features, scopes that match the Cloud Console, and a demo video. The Cloud Console must list the same six scopes that a new sign-in requests (`crates/lagom-core/src/oauth.rs`, `Provider::config`): `openid`, `email`, `profile`, `calendar.events`, `calendar.calendarlist.readonly` and `tasks`.
 
 The texts below go into Data Access together with the new video link. Saving Data Access updates the verification request at once, so save only when the video is ready.
 
@@ -289,38 +268,19 @@ calendar.events: in the Calendar and Today views the user sees their Google Cale
 
 tasks: in the To-do view the user sees their Google Tasks lists, creates tasks (also from an email), edits titles and due dates, marks tasks done, deletes tasks, and creates, renames and deletes lists. Each change appears in Google Tasks. tasks.readonly would allow none of these actions.
 
-The user can decline both scopes on the consent screen; mail still works.
-```
-
-### Justification: Gmail (restricted)
-
-```text
-lagom is a full email client (macOS, Windows, Linux, iPhone, iPad, Android). It connects to Gmail over IMAP and SMTP with OAuth (XOAUTH2) and has no server of its own: mail is stored only on the user's device.
-
-What the user does with their Gmail: reads Inbox and labels, searches their mail, marks read or unread, archives (Done), moves to labels, moves to Trash, empties Trash permanently, writes, replies and forwards (forwarding keeps the attachments), and keeps drafts in sync with Gmail Drafts. Every action appears in the user's Gmail.
-
-Why https://mail.google.com/: Google's XOAUTH2 documentation states it is the only scope for IMAP and SMTP. gmail.readonly, gmail.modify, gmail.send and gmail.compose work only with the Gmail REST API; imap.gmail.com and smtp.gmail.com reject them. A client that reads, sends, moves and permanently deletes mail over IMAP and SMTP therefore needs this scope.
+Mail does not use this sign-in: Gmail connects with an app password. The user can decline either scope and keep the other.
 ```
 
 ### Demo video checklist
 
 Google's rules: the consent screen shows every scope, expanded with "Show all services". The unverified app screen appears and stays in the video. Every write or delete in lagom is then shown in the Google account in a browser. The video covers all three OAuth clients: desktop, iOS and Android. Use a test account with harmless mail.
 
-1. Desktop sign-in: Add account > Gmail > Continue with Google. Show the address bar with `client_id`, the unverified app screen, and the consent screen with all scopes expanded.
-2. Gmail, each step followed by the same message in Gmail on the web:
-   - Read a message and mark it unread, then read.
-   - Search for a word.
-   - Done (archive): the message leaves the Gmail Inbox and stays in All Mail.
-   - Move to a label: the label shows in Gmail.
-   - Move to Trash, then empty Trash: the message is gone from the Gmail Trash.
-   - Write a new message and send it: it shows in Gmail Sent.
-   - Reply, and forward a message with attachments: both show in Gmail Sent, the forward with its attachments.
-   - Start a draft and close it: it shows in Gmail Drafts.
-3. Calendar, each step followed by Google Calendar on the web:
+1. Desktop: add a Gmail account with an app password. Then Calendar > Sign in with Google. Show the address bar with `client_id`, the unverified app screen, and the consent screen with all scopes expanded. Do not show the app password.
+2. Calendar, each step followed by Google Calendar on the web:
    - Create an event with a place and a guest.
    - Delete it.
-4. Tasks, each step followed by Google Tasks on the web:
+3. Tasks, each step followed by Google Tasks on the web:
    - Create a list, rename it.
    - Create a task from an email, change its title and due date, mark it done, delete it.
    - Delete the list.
-5. iOS and Android: sign-in with the unverified app screen and the consent screen, then Inbox, Calendar and To-do.
+4. iOS and Android: the same sign-in from Calendar with the unverified app screen and the consent screen, then Calendar and To-do.

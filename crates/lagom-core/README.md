@@ -96,7 +96,7 @@ idle CPU budgets remain unmeasured by this work.
 ## CLI
 
 ```sh
-cargo run -p lagom-cli -- sign-in google       # or microsoft
+cargo run -p lagom-cli -- sign-in microsoft
 cargo run -p lagom-cli -- discover you@example.com
 cargo run -p lagom-cli -- add-account you@icloud.com
 cargo run -p lagom-cli -- accounts
@@ -168,11 +168,11 @@ the OS keychain, under the account UUID; access tokens are cached only in memory
 Dropping `oauth::sign_in` cancels it. Never log the authorization URL or tokens.
 
 For Google, create a Google Cloud project, configure the OAuth consent screen,
-and create an OAuth client of type **Desktop app**. Request the restricted Gmail
-scope `https://mail.google.com/` plus `openid email profile`. In **Testing** mode,
-add each tester under test users; Gmail refresh tokens in testing can expire
-after seven days. Production distribution needs Google's verification for the
-restricted scope (and any applicable security assessment). The desktop client
+and create an OAuth client of type **Desktop app**. Request the Calendar and Tasks
+scopes in `GOOGLE_CALENDAR_SCOPES` plus `openid email profile`. Gmail itself uses an
+app password. In **Testing** mode, add each tester under test users; refresh tokens
+in testing can expire after seven days. Production distribution needs Google's
+verification for these sensitive scopes. The desktop client
 secret is non-confidential; Lagom sends it when configured. See
 [Google's installed-app guide](https://developers.google.com/identity/protocols/oauth2/native-app).
 

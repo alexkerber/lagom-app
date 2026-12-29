@@ -241,7 +241,7 @@ internal class MailModel(
     /** The Add account form a provider sign-in started from; its redirect closes that form only, not one opened since. */
     var signInForm: AccountForm? = null
     private var redirects = 0
-    /** The browser's redirect after "Continue with Google" or Microsoft. The core refuses all but the pending sign-in. */
+    /** The browser's redirect after a Microsoft sign-in or a Google Calendar grant. The core refuses all but the pending sign-in. */
     fun finishSignIn(redirect: String, planner: PlannerModel) = perform {
         val form = signInForm
         form?.connecting = true

@@ -57,7 +57,7 @@ Never use, boot, reset, erase or install on somebody else's simulator.
 
 Add an account with email and password, or expand Advanced for separate IMAP
 and SMTP hosts, ports, usernames and TLS/STARTTLS. Gmail/iCloud need an
-app-specific password for password login. Outlook, Hotmail, Live and MSN use
+app-specific password. Google sign-in is for Calendar and To-do only. Outlook, Hotmail, Live and MSN use
 Microsoft browser sign-in when the build has a Microsoft client ID.
 
 The app has the desktop's four pages: Today, Mail, Calendar and Todo. Compact

@@ -4427,6 +4427,29 @@ mod tests {
         let button = cx.debug_bounds(selector).unwrap();
         cx.simulate_click(button.center(), Default::default());
         assert!(matches!(rx.try_recv().unwrap(), Cmd::CancelSignIn));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tasks-sign-in-error").is_none());
+        view.update_in(cx, |v, window, cx| v.on_events(vec![Event::CalendarSync(id, SyncState::Failed("Wrong account".into()))], window, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tasks-sign-in-error").is_some());
+    }
+
+    #[gpui::test]
+    fn an_app_password_gmail_account_has_calendar_only_with_a_grant_or_a_google_client(cx: &mut TestAppContext) {
+        let (view, cx, _rx) = window(cx);
+        view.update_in(cx, |v, _, cx| {
+            let store = v.live.as_ref().unwrap().store.clone();
+            let mut account = store.accounts().unwrap().remove(0);
+            account.auth = lagom_core::account::Auth::Password;
+            (account.imap, account.smtp) = lagom_core::presets::servers("fixture@gmail.com").unwrap();
+            store.save_account(&account).unwrap();
+            v.reload(cx);
+            let offered = lagom_core::oauth::available(lagom_core::oauth::Provider::Google);
+            assert_eq!(v.today.calendar_accounts.iter().any(|(a, _)| a.id == account.id), offered);
+            store.set_account_scopes(&account.id, lagom_core::oauth::GOOGLE_CALENDAR_SCOPES).unwrap();
+            v.reload(cx);
+            assert!(v.today.calendar_accounts.iter().any(|(a, allowed)| a.id == account.id && *allowed));
+        });
     }
 
     #[gpui::test]

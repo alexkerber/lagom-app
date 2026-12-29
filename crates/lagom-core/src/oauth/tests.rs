@@ -174,6 +174,12 @@ async fn reauthentication_preserves_account_and_rejects_another_identity_before_
     }
 }
 
+/// The scopes of an account whose mail signs in with the provider.
+fn mail_scope(provider: Provider) -> String {
+    let scope = provider.config().scope;
+    if provider == Provider::Google { format!("{GOOGLE_MAIL_SCOPE} {scope}") } else { scope }
+}
+
 async fn request(
     socket: tokio::net::TcpStream,
 ) -> (BufReader<tokio::net::TcpStream>, String, String) {
@@ -220,7 +226,7 @@ async fn browser_loopback_exchange_refresh_rotation_and_revocation() {
             ),
             auth: format!("{endpoint}/authorize"),
             token: format!("{endpoint}/token"),
-            scope: provider.config().scope,
+            scope: mail_scope(provider),
         };
         let server = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
@@ -360,7 +366,7 @@ async fn sign_in_after_a_stray_request(provider: Provider, host: &'static str, e
     memory();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let config = Config { id: "test-id".into(), secret: Zeroizing::new("test-secret".into()), auth: format!("{endpoint}/authorize"), token: format!("{endpoint}/token"), scope: provider.config().scope };
+    let config = Config { id: "test-id".into(), secret: Zeroizing::new("test-secret".into()), auth: format!("{endpoint}/authorize"), token: format!("{endpoint}/token"), scope: mail_scope(provider) };
     let server = tokio::spawn(async move {
         let (socket, _) = listener.accept().await.unwrap();
         let (mut socket, first, _) = request(socket).await;
@@ -456,6 +462,8 @@ async fn calendar_consent_requests_full_scopes_and_existing_identity_hint() {
     let mut account = Account::new("fixture@example.com".into(), imap, smtp).unwrap();
     account.auth = Auth::OAuth(Provider::Google);
     let mut config = Provider::Google.config();
+    assert!(!has_scope(&config.scope, GOOGLE_MAIL_SCOPE), "no new sign-in asks for the restricted mail scope");
+    config.scope = google_scope(&config, &account);
     config.id = "fixture-id".into();
     let mut observed = None;
     let mut flow = Box::pin(sign_in_with(Provider::Google, config, Some(&account), |url| { observed = Some(url.to_string()); }));
@@ -560,13 +568,13 @@ async fn mobile_sign_in_exchanges_the_code_with_its_verifier_and_no_secret() {
     let redirect = "com.googleusercontent.apps.123-abc:/oauth2redirect";
     let (url, pending) = begin_with(
         Provider::Google,
-        mobile_config(&format!("http://{}", listener.local_addr().unwrap())),
+        Config { scope: mail_scope(Provider::Google), ..mobile_config(&format!("http://{}", listener.local_addr().unwrap())) },
         redirect.into(),
         None,
     )
     .unwrap();
     let params: HashMap<_, _> = Url::parse(&url).unwrap().query_pairs().into_owned().collect();
-    let expected_scopes = format!("https://mail.google.com/ openid email profile {GOOGLE_CALENDAR_SCOPES}");
+    let expected_scopes = mail_scope(Provider::Google);
     assert_eq!(params["scope"], expected_scopes);
     let callback = format!("{redirect}?state={}&code=mobile-code", params["state"]);
     let server = tokio::spawn(async move {
@@ -597,7 +605,7 @@ async fn mobile_calendar_grant_needs_google_hints_the_account_and_keeps_its_iden
     memory();
     let (imap, smtp) = Provider::Google.servers("grant@example.com");
     let account = Account::new("grant@example.com".into(), imap, smtp).unwrap();
-    account.set_password("mail-only-refresh").unwrap();
+    account.set_password("app-password").unwrap();
     let redirect = "com.googleusercontent.apps.123-abc:/oauth2redirect";
     for (email, ok) in [("other@example.com", false), ("grant@example.com", true)] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -606,7 +614,7 @@ async fn mobile_calendar_grant_needs_google_hints_the_account_and_keeps_its_iden
         assert_eq!(pending.account().map(|a| a.id.as_str()), Some(account.id.as_str()));
         let params: HashMap<_, _> = Url::parse(&url).unwrap().query_pairs().into_owned().collect();
         assert_eq!(params["login_hint"], "grant@example.com");
-        assert!(calendar_allowed(&params["scope"]) && has_scope(&params["scope"], "https://mail.google.com/"));
+        assert!(calendar_allowed(&params["scope"]) && !has_scope(&params["scope"], GOOGLE_MAIL_SCOPE));
         let callback = format!("{redirect}?state={}&code=grant-code", params["state"]);
         let id_token = jwt(&format!(r#"{{"sub":"fixture-sub","email":"{email}"}}"#));
         let server = tokio::spawn(async move {
@@ -622,11 +630,75 @@ async fn mobile_calendar_grant_needs_google_hints_the_account_and_keeps_its_iden
             assert_eq!(signed.account.id, account.id);
             assert!(calendar_allowed(&signed.scopes));
             let saved = save(signed, Some(&account));
-            assert_eq!(saved.auth, Auth::OAuth(Provider::Google));
-            assert_eq!(&*saved.password().unwrap(), "grant-refresh");
+            assert_eq!((&saved.auth, &saved.imap, &saved.smtp), (&Auth::Password, &account.imap, &account.smtp));
+            assert_eq!(&*saved.google_login().password().unwrap(), "grant-refresh");
+            assert_eq!(&*access_token_with(&saved.google_login(), None, &mobile_config("http://127.0.0.1:1")).await.unwrap(), "grant-access");
         } else {
-            assert_eq!(&*account.password().unwrap(), "mail-only-refresh", "another account never replaces the secret");
+            assert!(account.google_login().password().is_err(), "another account's grant is never kept");
         }
+        assert_eq!(&*account.password().unwrap(), "app-password", "the grant leaves the mail password alone");
     }
     account.delete_password().unwrap();
+}
+
+#[test]
+fn a_new_gmail_account_needs_an_app_password() {
+    assert!(matches!(begin(Provider::Google), Err(Error::Invalid("Gmail needs an app password"))));
+    assert!(mail_sign_in(Provider::Microsoft).is_ok());
+}
+
+#[tokio::test]
+async fn an_app_password_accounts_grant_can_be_replaced_dropped_and_removed() {
+    memory();
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::store::Store::open(dir.path().join("mail.db")).unwrap();
+    let (imap, smtp) = Provider::Google.servers("app@example.com");
+    let account = Account::new("app@example.com".into(), imap, smtp).unwrap();
+    store.save_password_account(&account, "app-password").unwrap();
+    let token = |subject: &str, refresh: &str, scope: &str| Token {
+        access_token: format!("{refresh}-access"), expires_in: 3600, token_type: "Bearer".into(), refresh_token: Some(refresh.into()),
+        id_token: Some(jwt(&serde_json::json!({"sub": subject, "email": "app@example.com"}).to_string())), scope: Some(scope.into()),
+    };
+    let grant = |account: Account, mut token: Token| async move { complete_sign_in(Provider::Google, Some(&account), &mut token).await };
+    assert!(matches!(grant(account.clone(), token("one", "none", "openid email")).await, Err(Error::CalendarConsent)));
+    let signed = grant(account.clone(), token("one", "first", GOOGLE_CALENDAR_SCOPES)).await.unwrap();
+    let mut moved = account.clone();
+    moved.imap.host = "imap.example.com".into();
+    store.save_account(&moved).unwrap();
+    assert!(store.save_browser_sign_in(signed, Some(&account.id)).is_err(), "the account left Gmail during the sign-in");
+    store.save_account(&account).unwrap();
+    let saved = store.save_browser_sign_in(grant(account.clone(), token("one", "first", GOOGLE_CALENDAR_SCOPES)).await.unwrap(), Some(&account.id)).unwrap();
+    assert_eq!(store.accounts().unwrap(), [saved.clone()]);
+    assert_eq!(store.account_scopes(&account.id).unwrap(), GOOGLE_CALENDAR_SCOPES);
+    assert!(grant(saved.clone(), token("two", "swapped", GOOGLE_CALENDAR_SCOPES)).await.is_err(), "another Google account");
+    let login = saved.google_login();
+    let rotate = |old, refresh| crate::store::Store::persist_rotated_token(store.path(), &login, old, refresh).unwrap();
+    rotate("first", "rotated");
+    rotate("first", "late");
+    assert_eq!(&*login.password().unwrap(), "rotated");
+
+    // A late refusal of an older grant leaves a new one alone. A refused refresh empties the cache, and a
+    // refreshed token that Google refuses too is no reason to keep the grant.
+    assert!(store.drop_google_grant(&account.id).unwrap());
+    assert_eq!(store.account_scopes(&account.id).unwrap(), GOOGLE_CALENDAR_SCOPES);
+    cache(login.secret_key()).lock().await.as_mut().unwrap().signed_in = false;
+    assert!(store.drop_google_grant(&account.id).unwrap());
+    assert_eq!(store.account_scopes(&account.id).unwrap(), "");
+    rotate("rotated", "late");
+    assert!(login.password().is_err(), "a late refresh does not bring the dropped grant back");
+    assert_eq!(&*saved.password().unwrap(), "app-password");
+
+    store.save_browser_sign_in(grant(saved.clone(), token("one", "again", GOOGLE_TASKS_SCOPE)).await.unwrap(), Some(&account.id)).unwrap();
+    assert_eq!(&*login.password().unwrap(), "again");
+    assert!(!login.password_missing());
+    login.delete_secret(login.credential_key.as_deref()).unwrap();
+    assert!(login.password_missing(), "a lost secret asks for a new grant");
+    login.set_password("again").unwrap();
+    store.remove_credentials_and_account(&account.id, Account::delete_password).unwrap();
+    assert!(login.password().is_err() && saved.password().is_err(), "removal deletes both secrets");
+
+    let mut google = account.clone();
+    google.auth = Auth::OAuth(Provider::Google);
+    store.save_account(&google).unwrap();
+    assert!(!store.drop_google_grant(&google.id).unwrap(), "its mail needs Google too");
 }

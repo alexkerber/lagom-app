@@ -246,7 +246,7 @@ struct Stores { path: std::path::PathBuf, local: Mutex<Store>,
 
 impl LagomCore {
     async fn install_sign_in(&self, signed: lagom_core::oauth::SignedIn, grant: Option<String>) -> Result<SignInResult> {
-        let calendar_grant = signed.account.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google)
+        let calendar_grant = signed.account.google()
             && (lagom_core::oauth::calendar_allowed(&signed.scopes) || lagom_core::oauth::tasks_allowed(&signed.scopes));
         let account = if let Some(target) = grant {
             self.run_stores(move |stores| {
@@ -450,7 +450,7 @@ fn sync_account(stores: &Stores, a: &Account, progress: Option<&dyn SyncProgress
 /// Send queued mail first, then refresh the planner before the potentially long IMAP backfill.
 fn sync_with_google(stores: &Stores, a: &Account, progress: Option<&dyn SyncProgress>) -> lagom_core::Result<()> {
     sync_account(stores, a, progress, || {
-        if a.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google) { sync_google(stores, &a.id) }
+        if a.google() { sync_google(stores, &a.id) }
         else { Ok(()) }
     })
 }
@@ -460,7 +460,7 @@ fn sync_google(stores: &Stores, id: &str) -> lagom_core::Result<()> {
     let mut store = Store::open(&stores.path)?;
     // Mail may have started before the grant replaced the credential.
     let a = account(&store, id)?;
-    if a.auth != lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google) { return Ok(()); }
+    if !a.google() { return Ok(()); }
     let scopes = store.account_scopes(id)?;
     planner::cache_unsaved(stores, &store, id);
     let calendar = lagom_core::oauth::calendar_allowed(&scopes).then(||
@@ -469,6 +469,7 @@ fn sync_google(stores: &Stores, id: &str) -> lagom_core::Result<()> {
     let tasks = lagom_core::oauth::tasks_allowed(&scopes).then(||
         network(lagom_core::google::sync_tasks(&mut store, &a))
             .inspect_err(|e| eprintln!("lagom: Google Tasks sync failed: {}", e.log())));
+    if [&calendar, &tasks].into_iter().flatten().any(|r| matches!(r, Err(lagom_core::Error::ReauthRequired))) { store.drop_google_grant(id)?; }
     match (calendar, tasks) {
         (Some(calendar), Some(tasks)) => calendar.and(tasks),
         (Some(result), None) | (None, Some(result)) => result,

@@ -183,7 +183,7 @@ struct CalendarAccessButtons: View {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(accounts, id: \.id) { account in
                     CalendarAccessButton(planner: planner, model: model, account: account,
-                                         title: account.googleHostedPassword ? "Sign in with Google · \(account.labelWithEmail)" : accounts.count == 1 ? (tasks ? "Allow Google Tasks access" : "Show your Google Calendar")
+                                         title: account.googleHostedPassword && !tasks ? "Sign in with Google · \(account.labelWithEmail)" : accounts.count == 1 ? (tasks ? "Allow Google Tasks access" : "Show your Google Calendar")
                                             : "\(tasks ? "Allow Google Tasks" : "Show calendar") · \(account.labelWithEmail)")
                 }
             }
@@ -922,7 +922,7 @@ struct CalendarView: View {
             header
             if planner.span == .day { strip }
             // Without Google sign-in no Google button can work: the device's calendars are offered instead.
-            let access = planner.deviceAccess == nil ? planner.calendarAccess + model.accounts.filter(\.googleHostedPassword) : []
+            let access = planner.deviceAccess == nil ? planner.calendarAccess : []
             if !planner.calendarConnected && planner.range.isEmpty, let device = planner.deviceAccess {
                 EmptyState(icon: "calendar", title: device == .denied ? "Calendar access is off." : "Calendar is not connected.",
                            detail: device == .denied ? "Allow calendar access in Settings to see your events here."

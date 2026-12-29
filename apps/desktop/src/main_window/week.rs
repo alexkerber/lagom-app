@@ -242,7 +242,9 @@ impl MainWindow {
             return;
         };
         let result = (|| -> lagom_core::Result<_> {
-            let windows = self.today.calendar_accounts.iter().map(|(account, _)| live.store.calendar_window(&account.id))
+            // A Gmail account that never showed its calendar must not mark every day as not synced.
+            let windows = self.today.calendar_accounts.iter().map(|(account, allowed)| live.store.calendar_window(&account.id).map(|w| (w, *allowed)))
+                .filter_map(|w| w.map(|(w, allowed)| (allowed || w.is_some()).then_some(w)).transpose())
                 .collect::<lagom_core::Result<Vec<_>>>()?;
             let days = (0..self.week.view.days() as i64).map(|i| {
                 let day = self.week.start + chrono::Duration::days(i);
@@ -378,7 +380,8 @@ impl MainWindow {
         let hint = hint_bar(&t, &[(&["left", "right"], "navigate"), (&["t"], "today"), (&["n"], "new event")]);
         if !allowed {
             let mut empty = div().flex().flex_1().min_h(px(0.)).gap(px(16.))
-                .child(empty_state(&t, "icons/calendar.svg", "No calendar yet.", Some("Connect a calendar to see your events.")));
+                .child(empty_state(&t, "icons/calendar.svg", "No calendar yet.",
+                    Some(if self.can_connect_calendar() { "Connect a calendar to see your events." } else { "Google sign-in is not available in this build." })));
             if show_panel { empty = empty.child(self.calendar_panel(window, cx)); }
             return page.child(content.child(empty)).child(hint).child(self.new_event_sheet(cx));
         }

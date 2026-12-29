@@ -450,7 +450,7 @@ impl Worker {
                 self.calendar_consent = calendar_consent;
                 match self.account(&id) {
                     Ok(account) => {
-                        if calendar_consent && account.auth != lagom_core::account::Auth::OAuth(Provider::Google) && !account.google_hosted_password() {
+                        if calendar_consent && !account.google() {
                             self.signed_in(Err(Error::Invalid("Google calendar requires a Google account")));
                             return;
                         }
@@ -577,6 +577,16 @@ impl Worker {
 
     fn require_reauth(&mut self, id: &str) {
         self.cancel_calendar(id);
+        // An app-password account loses only its Calendar and Tasks; mail keeps its own sign-in.
+        match self.store.drop_google_grant(id) {
+            Ok(false) => {}
+            Ok(true) => {
+                if let Some(tasks) = &self.task_sync { let _ = tasks.send(TaskCmd::Resume(id.into())); }
+                self.emit(Event::Changed);
+                return;
+            }
+            Err(error) => { self.emit(Event::CalendarSync(id.into(), SyncState::Failed(shown(&error)))); return; }
+        }
         if let Some(tasks) = &self.task_sync { let _ = tasks.send(TaskCmd::Pause(id.into())); }
         self.reauth_required.insert(id.into());
         self.sessions.remove(id);
@@ -817,7 +827,7 @@ impl Worker {
 
     fn writable_calendar(&self, id: &str, calendar: &str) -> lagom_core::Result<Account> {
         let account = self.account(id)?;
-        if account.auth != lagom_core::account::Auth::OAuth(Provider::Google) {
+        if !account.google() {
             return Err(Error::Invalid("choose a Google calendar"));
         }
         if !oauth::calendar_writable(&self.store.account_scopes(id)?) { return Err(Error::CalendarConsent); }
@@ -940,7 +950,7 @@ impl Worker {
 
     fn sync_calendar(&mut self, account: &Account) {
         if self.pending_events.iter().any(|p| p.account.id == account.id && !p.cached) { return; }
-        if self.reauth.as_deref() == Some(&account.id) || account.auth != lagom_core::account::Auth::OAuth(Provider::Google) { return; }
+        if self.reauth.as_deref() == Some(&account.id) || !account.google() { return; }
         match self.store.account_scopes(&account.id) {
             Ok(scopes) if oauth::calendar_allowed(&scopes) => {}
             Ok(_) => return,
@@ -1998,6 +2008,7 @@ mod tests {
 
     #[tokio::test]
     async fn reauthentication_cancellation_failure_and_success_keep_the_same_account() {
+        memory_secrets::install();
         use lagom_core::account::Auth;
         let path = std::env::temp_dir().join(format!("lagom-reauth-{}-{}.db", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         let (me, mut rx) = unbounded_channel();
@@ -2024,6 +2035,18 @@ mod tests {
         let id = worker.store.enqueue(&account, &mail, 0).unwrap();
         worker.store.claim_send(&id, 0).unwrap();
         worker.store.send_failed(&id, &Error::ReauthRequired, 0).unwrap();
+        // Gmail with an app password: a refused Google grant offers Calendar again and never pauses mail.
+        let mut app = account.clone();
+        (app.id, app.email, app.auth) = ("app-password".into(), "app@gmail.com".into(), lagom_core::account::Auth::Password);
+        app.imap.username = app.email.clone();
+        app.smtp.username = app.email.clone();
+        worker.store.save_account(&app).unwrap();
+        worker.store.set_account_scopes(&app.id, oauth::GOOGLE_CALENDAR_SCOPES).unwrap();
+        worker.calendar_synced(&app, Err(Error::ReauthRequired));
+        assert_eq!(worker.store.account_scopes(&app.id).unwrap(), "");
+        assert!(!worker.reauth_required.contains(&app.id));
+        while let Ok(event) = out.try_recv() { assert!(!matches!(event, Event::ReauthRequired(_)), "mail keeps its own sign-in"); }
+        worker.store.remove_credentials_and_account(&app.id, |_| Ok(())).unwrap();
         worker.require_reauth(&account.id);
         assert!(matches!(out.try_recv().unwrap(), Event::ReauthRequired(id) if id == account.id));
         worker.sync(None, false, &mut rx).await;

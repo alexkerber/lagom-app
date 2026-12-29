@@ -68,8 +68,8 @@ internal val SplashIcon = 160.dp
     var choosing by rememberSaveable { mutableStateOf(false) }
     // Welcome's icon settles once; Back to Welcome does not replay the splash hand-over.
     var settled by rememberSaveable { mutableStateOf(false) }
-    // Demo lists both providers so the step can be captured; a tap there only shows the core's refusal.
-    val providers = remember { listOf(SignInProvider.GOOGLE to "Google", SignInProvider.MICROSOFT to "Microsoft").filter { demo || signInAvailable(it.first) } }
+    // Demo lists the provider so the step can be captured; a tap there only shows the core's refusal.
+    val providers = remember { listOf(SignInProvider.MICROSOFT to "Microsoft").filter { demo || signInAvailable(it.first) } }
     val form = model.accountForm
     val step = when {
         askNotifications -> Step.NOTIFICATIONS
@@ -209,21 +209,19 @@ internal fun MailModel.startSignIn(context: Context, provider: SignInProvider) {
     }
 }
 
-/** Choose your mail: Google and Microsoft sign in on their own pages; every other kind opens the address form.
+/** Choose your mail: Microsoft signs in on its own page; every other kind opens the address form.
  *  The intro's Choose step and Add account show the same list. */
 @Composable internal fun ChooseMailList(model: MailModel, providers: List<Pair<SignInProvider, String>>, other: () -> Unit) {
     val context = LocalContext.current
     Column {
         if (providers.isNotEmpty()) {
-            // Hidden until this build has the provider's client ID. Google asks for its full button text
-            // and its "G" on white.
+            // Hidden until this build has the provider's client ID.
             Rows(Modifier.padding(top = 24.dp)) {
                 providers.forEachIndexed { index, (provider, name) ->
                     if (index > 0) Hairline()
-                    val logo = if (provider == SignInProvider.GOOGLE) R.drawable.logo_google else R.drawable.logo_microsoft
                     Choice("Continue with $name", {
                         Box(Modifier.size(32.dp).clip(CircleShape).background(Color.White).border(1.dp, lagom.line, CircleShape), contentAlignment = Alignment.Center) {
-                            Image(painterResource(logo), null, Modifier.size(16.dp))
+                            Image(painterResource(R.drawable.logo_microsoft), null, Modifier.size(16.dp))
                         }
                     }, enabled = !model.signingIn) {
                         model.startSignIn(context, provider)
@@ -234,8 +232,8 @@ internal fun MailModel.startSignIn(context: Context, provider: SignInProvider) {
         MonoLabel("Other mail", Modifier.padding(top = 32.dp, bottom = 8.dp))
         // The address decides the servers, so every mail app opens the same form.
         Rows {
-            // Without Google sign-in, Gmail works with an app password in the same form.
-            listOfNotNull("Gmail".takeIf { providers.none { it.first == SignInProvider.GOOGLE } }, "iCloud", "Fastmail", "Yahoo", "Other (IMAP)")
+            // Gmail uses an app password; Google sign-in is for Calendar and Tasks.
+            listOf("Gmail", "iCloud", "Fastmail", "Yahoo", "Other (IMAP)")
                 .forEachIndexed { index, name ->
                     if (index > 0) Hairline(16)
                     Choice(name, enabled = !model.signingIn) { other() }

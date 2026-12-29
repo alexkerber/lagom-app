@@ -164,7 +164,7 @@ struct OnboardingView: View {
 
 }
 
-/// Choose your mail: Google and Microsoft sign in on their own pages; every other kind opens the address form.
+/// Choose your mail: Microsoft signs in on its own page; every other kind opens the address form.
 /// The intro's Choose step and the Add account sheet show the same list.
 struct ChooseMail: View {
     @Environment(PlannerModel.self) private var planner
@@ -178,12 +178,11 @@ struct ChooseMail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            let providers = [(SignInProvider.google, "Google", "GoogleLogo"), (.microsoft, "Microsoft", "MicrosoftLogo")]
-                .filter { signInAvailable(provider: $0.0) || (Storage.mockSignIn != nil && $0.0 == .google) }
+            let providers = [(SignInProvider.microsoft, "Microsoft", "MicrosoftLogo")]
+                .filter { signInAvailable(provider: $0.0) || Storage.mockSignIn != nil }
             Group {
                 if !providers.isEmpty {
-                    // Hidden until this build has the provider's client ID. Google asks for its full
-                    // button text and its "G" on white.
+                    // Hidden until this build has the provider's client ID.
                     rows {
                         ForEach(Array(providers.enumerated()), id: \.offset) { index, item in
                             if index > 0 { hairline(inset: 64) }
@@ -196,8 +195,8 @@ struct ChooseMail: View {
                 }
                 MonoLabel(text: "Other mail").padding(.top, 32).padding(.bottom, 8)
                 // The address decides the servers, so every mail app opens the same form.
-                // Without Google sign-in, Gmail works with an app password in the same form.
-                let others = (providers.contains { $0.0 == .google } ? [] : ["Gmail"]) + ["iCloud", "Fastmail", "Yahoo", "Other (IMAP)"]
+                // Gmail uses an app password; Google sign-in is for Calendar and Tasks.
+                let others = ["Gmail", "iCloud", "Fastmail", "Yahoo", "Other (IMAP)"]
                 rows {
                     // Names only: the same envelope four times said nothing.
                     ForEach(Array(others.enumerated()), id: \.offset) { index, name in

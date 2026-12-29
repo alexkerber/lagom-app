@@ -91,7 +91,7 @@ impl Revision {
 
 pub async fn fetch_event(account: &Account, calendar: &str, id: &str) -> Result<EventSnapshot> {
     fetch_event_with(BASE, calendar, id,
-        |rejected| async move { oauth::access_token(account, rejected.as_deref()).await }).await
+        |rejected| async move { oauth::google_token(account, rejected.as_deref()).await }).await
 }
 
 pub async fn fetch_event_with<F, Fut>(base: &str, calendar: &str, id: &str, mut token: F) -> Result<EventSnapshot>
@@ -141,7 +141,7 @@ pub async fn change_event_checked(store: &Store, account: &Account, calendar: &s
     draft: Option<&NewEvent>, check: impl Fn() -> Result<()>) -> Result<()> {
     let check = &check;
     change_with(store, &account.id, BASE, calendar, id, etag, draft, |rejected| async move {
-        let access = oauth::access_token(account, rejected.as_deref()).await?;
+        let access = oauth::google_token(account, rejected.as_deref()).await?;
         check()?;
         Ok(access)
     }).await
@@ -187,7 +187,7 @@ where F: FnMut(Option<String>) -> Fut, Fut: Future<Output = Result<Zeroizing<Str
 pub async fn delete_remote_event(account: &Account, calendar: &str, id: &str, etag: &str) -> Result<()> {
     check_write_etag(etag)?;
     change_remote(event_url(BASE, calendar, id)?, id, etag, None, &mut |rejected: Option<String>| async move {
-        oauth::access_token(account, rejected.as_deref()).await
+        oauth::google_token(account, rejected.as_deref()).await
     }).await.map(|_| ())
 }
 

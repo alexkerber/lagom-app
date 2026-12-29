@@ -1,6 +1,6 @@
 use super::*;
 use crate::sync::{Cmd, SyncState};
-use lagom_core::{account::Auth, oauth::{self, Provider}};
+use lagom_core::{account::Account, oauth};
 
 impl MainWindow {
     pub(super) fn reload_agenda(&mut self, cx: &mut Context<Self>) {
@@ -16,32 +16,37 @@ impl MainWindow {
         let result = (|| -> lagom_core::Result<_> {
             let day = chrono::Local::now().date_naive();
             let events = live.store.today_events(&day.to_string(), day_start(day, &chrono::Local), day_start(day.succ_opt().unwrap(), &chrono::Local))?;
-            let accounts = live.store.accounts()?.into_iter().filter(|a| a.auth == Auth::OAuth(Provider::Google))
+            let accounts = live.store.accounts()?.into_iter().filter(Account::google)
                 .map(|account| live.store.account_scopes(&account.id).map(|scopes| (account, oauth::calendar_allowed(&scopes))))
+                // A build without Google sign-in must not offer it to Gmail with an app password.
+                .filter(|row| !matches!(row, Ok((account, false)) if account.google_hosted_password() && !oauth::available(oauth::Provider::Google)))
                 .collect::<lagom_core::Result<Vec<_>>>()?;
             Ok((events, accounts))
         })();
         match result {
             Ok((events, accounts)) => {
                 self.today.events = events;
-                self.today.calendar_sync.retain(|id, _| accounts.iter().any(|(a, _)| a.id == *id) || live.accounts.iter().any(|a| a.google_hosted_password() && a.id == *id));
+                self.today.calendar_sync.retain(|id, _| accounts.iter().any(|(a, _)| a.id == *id));
                 self.today.calendar_accounts = accounts;
             }
             Err(e) => self.notify(format!("Could not read calendar: {e}"), cx),
         }
     }
 
+    /// False when no account can hold a calendar and this build has no Google client: adding one cannot help.
+    pub(super) fn can_connect_calendar(&self) -> bool {
+        !self.today.calendar_accounts.is_empty() || oauth::available(oauth::Provider::Google)
+    }
+
     pub(super) fn calendar_controls(&self, cx: &mut Context<Self>) -> Div {
         if self.demo && self.live.is_none() { return div(); }
         let t = self.theme;
         let mut controls = div().id("calendar-accounts").flex_shrink_0().max_h(px(140.)).overflow_y_scroll().flex().flex_col().gap(px(8.));
-        let upgrades = self.live.iter().flat_map(|live| live.accounts.iter())
-            .filter(|a| a.google_hosted_password()).map(|a| (a, false));
-        let mut accounts = self.today.calendar_accounts.iter().map(|(a, allowed)| (a, *allowed)).chain(upgrades).peekable();
-        if accounts.peek().is_none() && self.today.events.is_empty() {
+        let accounts = &self.today.calendar_accounts;
+        if accounts.is_empty() && self.today.events.is_empty() && self.can_connect_calendar() {
             controls = controls.child(button(&t, "Show your Google Calendar", None).on_click(cx.listener(|this, _, window, cx| this.add_account(window, cx))));
         }
-        for (ix, (account, allowed)) in accounts.enumerate() {
+        for (ix, (account, allowed)) in accounts.iter().enumerate() {
             let id = account.id.clone();
             let state = self.today.calendar_sync.get(&id);
             let signing_in = state == Some(&SyncState::SigningIn);
@@ -71,7 +76,7 @@ impl MainWindow {
         let has_calendar = (self.demo && self.live.is_none()) || self.today.calendar_accounts.iter().any(|(_, allowed)| *allowed);
         let mut agenda = div().debug_selector(|| "today-agenda".into()).w_full().flex().flex_col().gap(px(12.))
             .child(home::heading(&t, "Schedule"));
-        if !has_calendar {
+        if !has_calendar && self.can_connect_calendar() {
             let account = self.today.calendar_accounts.first().map(|(a, _)| a.id.clone());
             return agenda.child(pressable(div().id("home-calendar-consent"), &t, false)
                 .debug_selector(|| "Show your Google Calendar".into()).flex().items_center().gap(px(8.)).min_h(px(32.)).text_color(t.ink2)

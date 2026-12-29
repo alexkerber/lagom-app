@@ -197,7 +197,7 @@ impl MainWindow {
         match live.store.with_short_lock_wait(|store| change.apply(store)) {
             Ok(created) => {
                 let sync = live.store.accounts().unwrap_or_default().iter().any(|a|
-                    a.auth == lagom_core::account::Auth::OAuth(lagom_core::oauth::Provider::Google)
+                    a.google()
                     && live.store.account_scopes(&a.id).is_ok_and(|s| lagom_core::oauth::tasks_allowed(&s)));
                 if sync { let _ = live.bridge.send(crate::sync::Cmd::TasksEdited); }
                 self.reload_tasks(cx);
@@ -772,7 +772,7 @@ impl MainWindow {
         });
         div().relative().flex_1().min_w(px(0.)).flex().flex_col().gap(px(16.))
             .child(page_header(self.header_lead, page_title("To-do"), None).children(self.new_task_button(cx)))
-                .when(matches!(self.page, Page::Todo), |d| d.children(self.today.calendar_accounts.iter().filter_map(|(account, _)| {
+                .when(matches!(self.page, Page::Todo), |d| d.children(self.today.calendar_accounts.iter().filter_map(|(account, calendar)| {
                     let state = self.today.task_sync.get(&account.id);
                     let text = task_sync_label(self.today.task_access.contains(&account.id), state)?;
                     let id = account.id.clone();
@@ -782,7 +782,7 @@ impl MainWindow {
                         .child(icon(if matches!(state, Some(crate::sync::SyncState::Failed(_))) { "icons/cloud-off.svg" } else { "icons/cloud.svg" }, t.ink2, 16.))
                         .child(mono(account.label_with_email(), t.ink2))
                         .when(allowed, |d| d.child(mono(text.to_owned(), t.ink2)))
-                        .when(!allowed, |d| d.child(button(&t, if signing_in { "Cancel sign-in" } else { "Allow Google Tasks access" }, None)
+                        .when(!allowed, |d| d.child(button(&t, if signing_in { "Cancel sign-in" } else if account.google_hosted_password() && !calendar { "Sign in with Google" } else { "Allow Google Tasks access" }, None)
                             .debug_selector({ let id = id.clone(); move || format!("allow-tasks-{id}") })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let cmd = if signing_in { crate::sync::Cmd::CancelSignIn } else { crate::sync::Cmd::AllowCalendar(id.clone()) };
@@ -792,7 +792,10 @@ impl MainWindow {
                                     } else { this.worker_gone(cx); }
                                 }
                                 cx.notify();
-                            })))))
+                            }))))
+                        // A failed sign-in reports to the calendar state: say why the button is back.
+                        .when_some(self.today.calendar_sync.get(&account.id).and_then(|s| match s { crate::sync::SyncState::Failed(e) if !allowed => Some(e.clone()), _ => None }),
+                            |d, error| d.child(mono(error, t.ink2).debug_selector(|| "tasks-sign-in-error".into()))))
                 })))
             .child(groups)
             .child(self.task_hint(window))

@@ -14,7 +14,7 @@ pub async fn fetch_calendar(account: &Account, start: i64, end: i64) -> Result<V
     // shortcut: refetch window, move to syncToken/delta when request counts matter.
     tokio::time::timeout(Duration::from_secs(90), fetch_with(
         "https://www.googleapis.com/calendar/v3/", start, end,
-        |rejected| async move { oauth::access_token(account, rejected.as_deref()).await },
+        |rejected| async move { oauth::google_token(account, rejected.as_deref()).await },
     )).await.map_err(|_| Error::Network("calendar sync timed out"))?
 }
 
@@ -24,7 +24,7 @@ pub fn calendar_window(now: i64) -> (i64, i64) { (now - 7 * 86400, now + 60 * 86
 /// Fetches and caches the calendar window of an account that allows calendar access; others are left alone.
 pub async fn sync_calendar(store: &Store, account: &Account, now: i64) -> Result<()> {
     tokio::time::timeout(Duration::from_secs(90), sync_calendar_with(store, &account.id, now,
-        "https://www.googleapis.com/calendar/v3/", |rejected| async move { oauth::access_token(account, rejected.as_deref()).await },
+        "https://www.googleapis.com/calendar/v3/", |rejected| async move { oauth::google_token(account, rejected.as_deref()).await },
     )).await.map_err(|_| Error::Network("calendar sync timed out"))?
 }
 

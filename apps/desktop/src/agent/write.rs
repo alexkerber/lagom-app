@@ -4,7 +4,7 @@ use super::{
 };
 use crate::sync::{Bridge, Cmd};
 use lagom_core::{
-    account::{Account, Auth},
+    account::Account,
     agent::{
         audit::Failure,
         id::{AuditTarget, MessageId, ObjectId, ResolvedMessage},
@@ -306,7 +306,7 @@ pub fn calendar_allowed(store: &Store, account: &Account, calendar: &str) -> Res
         .into_iter()
         .find(|c| c.remote_id == calendar)
         .ok_or(Code::NotFound)?;
-    if account.auth != Auth::OAuth(oauth::Provider::Google) {
+    if !account.google() {
         return Err(Code::Unsupported.into());
     }
     if !c.writable || !oauth::calendar_writable(&store.account_scopes(&account.id).map_err(error)?) {
@@ -326,6 +326,8 @@ fn event_snapshot(store: &Store, r: &Request, account: &Account) -> Result<Snaps
     };
     let name = calendar_allowed(store, account, &calendar)?;
     let old = if let Some(id) = id {
+        // A refresh on this thread must not replace a newer grant or bring back a removed one.
+        oauth::configure_refresh_store(store.path());
         let fetched = tokio::runtime::Handle::current().block_on(fetch_event(account, &calendar, &id));
         if matches!(fetched, Err(Error::CalendarConsent)) {
             Store::agent_writer(store.path())?

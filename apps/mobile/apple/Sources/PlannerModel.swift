@@ -96,7 +96,7 @@ final class PlannerModel {
             do {
                 // One alert, set after the last account: text that changes under an open alert may not show.
                 var failures: [String] = []
-                for account in try await core.accounts() where account.kind == "Google account" {
+                for account in try await core.accounts() where account.kind == "Google account" || account.googleHostedPassword {
                     guard !Task.isCancelled else { return }
                     do { try await core.syncGoogle(accountId: account.id) }
                     catch { failures.append("Google Calendar and Tasks for \(account.email): \(error.localizedDescription)") }

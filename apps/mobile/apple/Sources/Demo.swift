@@ -67,8 +67,8 @@ enum Storage {
         #endif
     }
 
-    /// DEBUG `-LagomDemo -LagomMockSignIn ok|cancel|error`: the intro on an empty store, and "Continue with Google"
-    /// without its page (Microsoft stays real): ok adds the demo's accounts, cancel is a closed page, error a failed exchange.
+    /// DEBUG `-LagomDemo -LagomMockSignIn ok|cancel|error`: the intro on an empty store, and "Continue with Microsoft"
+    /// without its page: ok adds the demo's accounts, cancel is a closed page, error a failed exchange.
     static var mockSignIn: String? {
         #if DEBUG
         demo ? UserDefaults.standard.string(forKey: "LagomMockSignIn") : nil
