@@ -58,7 +58,7 @@ fn discovery_and_unconfigured_sign_in() {
     let db = temp.path().join("discovery.db");
     assert_eq!(
         run(&db, &["discover", "alice@gmail.com"]),
-        "App password: Gmail\n"
+        "App password: Gmail\nIMAP: imap.gmail.com:993\nSMTP: smtp.gmail.com:587\n"
     );
     assert_eq!(
         run(&db, &["discover", "alice@hotmail.co.uk"]),
