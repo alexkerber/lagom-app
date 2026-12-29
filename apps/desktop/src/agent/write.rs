@@ -326,6 +326,8 @@ fn event_snapshot(store: &Store, r: &Request, account: &Account) -> Result<Snaps
     };
     let name = calendar_allowed(store, account, &calendar)?;
     let old = if let Some(id) = id {
+        // A refresh on this thread must not replace a newer grant or bring back a removed one.
+        oauth::configure_refresh_store(store.path());
         let fetched = tokio::runtime::Handle::current().block_on(fetch_event(account, &calendar, &id));
         if matches!(fetched, Err(Error::CalendarConsent)) {
             Store::agent_writer(store.path())?

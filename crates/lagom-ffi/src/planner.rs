@@ -122,6 +122,7 @@ fn create_cached(stores: &Stores, s: &Store, account_id: &str, calendar: &str,
     let created = match network(create) {
         // Google refused the write scope: drop it, as the Mac does, so New event hides and Calendar offers access again.
         Err(lagom_core::Error::CalendarConsent) => { s.drop_calendar_scopes(account_id)?; return Err(lagom_core::Error::CalendarConsent); }
+        Err(lagom_core::Error::ReauthRequired) => { s.drop_google_grant(account_id)?; return Err(lagom_core::Error::ReauthRequired); }
         other => other?,
     };
     // Google has the event: a failed cache write must not read as a failed save, or a retry makes a second one.
@@ -551,6 +552,14 @@ mod tests {
         drop(s);
         assert!(!core.calendar_access_needed().await.unwrap().iter().any(|a| a.id == app.id));
         assert_eq!(core.event_calendars().await.unwrap().iter().map(|c| c.account.as_str()).collect::<Vec<_>>(), [app.id.as_str()]);
+        // Google refuses the grant when an event is saved: access is offered again at once.
+        let (stores, id) = (core.stores.clone(), app.id.clone());
+        let refused = tokio::task::spawn_blocking(move || {
+            let s = Store::open(&stores.path).unwrap();
+            create_cached(&stores, &s, &id, "primary", async { Err(lagom_core::Error::ReauthRequired) })
+        }).await.unwrap();
+        assert!(matches!(refused, Err(lagom_core::Error::ReauthRequired)));
+        assert!(core.calendar_access_needed().await.unwrap().iter().any(|a| a.id == app.id));
     }
 
     #[tokio::test]
