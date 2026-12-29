@@ -513,16 +513,16 @@ impl Store {
     }
 
     /// After `ReauthRequired` for an app-password account: the app offers Calendar and Tasks again, and mail
-    /// keeps working. A live token means that a newer grant replaced the refused one, so it stays.
+    /// keeps working. A token straight from a sign-in means that a newer grant replaced the refused one, so it stays.
     /// False when the account's mail signs in with Google too.
     pub fn drop_google_grant(&self, id: &str) -> Result<bool> {
         let tx = self.write_transaction()?;
         let Some(account) = self.accounts()?.into_iter().find(|a| a.id == id && a.google_hosted_password()) else { return Ok(false) };
-        if crate::oauth::token_cached(account.google_login().secret_key()) { return Ok(true); }
+        if crate::oauth::newly_signed_in(account.google_login().secret_key()) { return Ok(true); }
         self.set_account_scopes(id, "")?;
-        // A refused token is worthless; the next grant or the account's removal takes the entry.
-        if let Err(error) = account.delete_secret(account.google_login().credential_key.as_deref()) { eprintln!("lagom: Google grant cleanup: {error}"); }
         tx.commit()?;
+        // A refused token is worthless; the next grant or the account's removal takes a leftover entry.
+        if let Err(error) = account.delete_secret(account.google_login().credential_key.as_deref()) { eprintln!("lagom: Google grant cleanup: {error}"); }
         Ok(true)
     }
 
@@ -544,15 +544,15 @@ impl Store {
     }
 
     /// SQLite's write lock also covers keychain writes during replacement and removal.
-    pub fn persist_rotated_token(path: &Path, account: &Account, token: &str) -> Result<()> {
+    pub fn persist_rotated_token(path: &Path, account: &Account, old: &str, token: &str) -> Result<()> {
         let db = open_connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let store = Self { db };
         let tx = store.write_transaction()?;
         let current = store.accounts()?.into_iter().find(|a| a.id == account.id);
-        // The calendar grant of an app-password account has its own key; without scopes it was dropped.
-        let holds = |a: Account| a.credential_key == account.credential_key
-            || (a.google_login().credential_key == account.credential_key && store.account_scopes(&a.id).is_ok_and(|s| !s.is_empty()));
-        if current.is_some_and(holds) { account.set_password(token)?; }
+        // The calendar grant of an app-password account has its own key, which a new grant reuses: a late
+        // refresh of an older grant must not replace the newer token.
+        let holds = |a: Account| a.credential_key == account.credential_key || a.google_login().credential_key == account.credential_key;
+        if current.is_some_and(holds) && account.password().is_ok_and(|p| p.as_str() == old) { account.set_password(token)?; }
         Ok(tx.commit()?)
     }
 

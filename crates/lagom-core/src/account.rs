@@ -219,6 +219,10 @@ impl Account {
             .map(Zeroizing::new)
             .map_err(|_| Error::Secret)
     }
+    /// The keychain answers and holds no such secret; a locked or failing keychain is not "missing".
+    pub(crate) fn password_missing(&self) -> bool {
+        Self::secret_entry(&self.id, self.credential_key.as_deref()).is_ok_and(|e| matches!(e.get_password(), Err(keyring::Error::NoEntry)))
+    }
     /// Ok when the secret is gone, also when it was never there.
     pub fn delete_password(&self) -> Result<()> {
         if self.credential_key.is_some() { self.delete_secret(None)?; }

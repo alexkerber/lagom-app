@@ -2039,7 +2039,7 @@ fn browser_sign_in_replaces_the_credential_and_keeps_the_account() {
     assert!(old.password().is_err());
     assert!(store.save_browser_sign_in(browser(&saved, email, "two"), Some(&saved.id)).is_err());
     let renewed = store.save_browser_sign_in(browser(&saved, email, "one"), Some(&saved.id)).unwrap();
-    Store::persist_rotated_token(store.path(), &saved, "stale").unwrap();
+    Store::persist_rotated_token(store.path(), &saved, "replacement", "stale").unwrap();
     assert!(saved.password().is_err());
     assert_eq!(renewed.provider_subject.as_deref(), Some("one"));
     let accounts = store.accounts().unwrap();
@@ -2059,7 +2059,7 @@ fn browser_sign_in_replaces_the_credential_and_keeps_the_account() {
     orphan.set_password("leftover").unwrap();
     store.remove_credentials_and_account(&a.id, Account::delete_password).unwrap();
     assert!(matches!(store.save_browser_sign_in(browser(a, email, "one"), Some(&a.id)), Err(lagom_core::Error::NotFound)));
-    Store::persist_rotated_token(store.path(), a, "removed").unwrap();
+    Store::persist_rotated_token(store.path(), a, "replacement", "removed").unwrap();
     assert!(orphan.password().is_err());
     assert!(old.password().is_err());
     assert!(a.password().is_err());
@@ -2081,7 +2081,7 @@ fn rotated_token_waits_for_credential_replacement() {
         let account = &account;
         scope.spawn(move || {
             started.send(()).unwrap();
-            Store::persist_rotated_token(&path, account, "stale").unwrap();
+            Store::persist_rotated_token(&path, account, "fixture", "stale").unwrap();
             finished.send(()).unwrap();
         });
         ready.recv().unwrap();

@@ -359,13 +359,8 @@ async fn main() -> Result<()> {
             println!("Signed in {} ({})", clean(&account.email), account.id);
         }
         Command::Discover { email } => match discover(&email).await {
-            Discovery::OAuth(provider) => println!(
-                "OAuth: {}",
-                match provider {
-                    Provider::Google => "google",
-                    Provider::Microsoft => "microsoft",
-                }
-            ),
+            Discovery::OAuth(Provider::Google) => println!("App password: Gmail"),
+            Discovery::OAuth(Provider::Microsoft) => println!("OAuth: microsoft"),
             Discovery::Password { preset, help_url } => {
                 println!(
                     "Password: {}\nIMAP: {}:{} {:?} ({})\nSMTP: {}:{} {:?} ({})",

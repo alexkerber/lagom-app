@@ -80,6 +80,7 @@ Folders, open questions. The code has a default for each:
 
 - [ ] One app on every platform: compare Mac, iPhone, iPad and Android per screen against `DESIGN_PROMPT.md`, rank the gaps and fix them in that order. Same pages, titles, order of actions and words; each platform's own controls. `docs/mobile-parity.md` has the feature table.
 - [ ] Store builds have no Google client ID, so they hide Google sign-in until Google's verification is done.
+- [ ] iOS and Android: an account that signs in with a provider has no "Sign in again" when the provider refuses its token. The only way is to remove the account and add it again.
 - [ ] iOS and Android: the HTML signature shows as text in Compose. Desktop has a preview.
 
 ## AI agents

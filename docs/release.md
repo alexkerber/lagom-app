@@ -50,7 +50,8 @@ branches. Not verified on `main` when this page was written.
 
 ### Before you tag
 
-- Sign in with Google, Microsoft and one plain IMAP account on a release build.
+- On a release build, add Gmail with an app password, a Microsoft account and one plain IMAP account.
+- Sign in with Google from Calendar on the Gmail account. Check that Calendar and To-do fill and that mail still syncs.
 - Send, reply, archive and search on each account.
 - Check that a notification appears for new mail.
 - Read `TODO.md` for open items that block the release.

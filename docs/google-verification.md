@@ -1,7 +1,8 @@
 # Google OAuth verification: answers
 
-These are lagom's answers for Google's OAuth app verification. lagom asks for sensitive scopes only:
-Calendar and Tasks. It does not ask for Gmail scopes. A person copies them into the verification form. Paths are relative to the repository root.
+These are lagom's answers for Google's OAuth app verification. New sign-ins ask for
+sensitive scopes only: Calendar and Tasks. Section 2 has the one exception. A person copies the
+answers into the verification form. Paths are relative to the repository root.
 
 Sources for the requirements:
 
@@ -76,7 +77,7 @@ after the scope leaves the Cloud Console.
 
 - Feature: know which Google account signed in. lagom refuses the grant when the address is not the
   address of the mail account.
-- Code: `crates/lagom-core/src/oauth.rs:320-335`.
+- Code: `complete_sign_in` in `crates/lagom-core/src/oauth.rs`.
 
 ### The full Calendar scope
 
@@ -84,7 +85,7 @@ No sign-in requests `https://www.googleapis.com/auth/calendar`. On desktop, a la
 the other scopes the account holds, but drops every older Calendar scope and asks for the two narrow
 ones above (`keep_held_scopes` in `crates/lagom-core/src/oauth.rs`). Mobile asks for the default scopes only. An account that holds the full
 Calendar scope from an older grant keeps working until that later sign-in:
-`calendar_allowed` still accepts it (`crates/lagom-core/src/oauth.rs:129-135`).
+`calendar_allowed` still accepts it (`crates/lagom-core/src/oauth.rs`).
 
 Not verified: whether Google classes the Calendar and Tasks scopes above as sensitive. The
 restricted scope list (support.google.com/cloud/answer/13464325) names Gmail scopes but not these.
@@ -100,7 +101,7 @@ restricted scope list (support.google.com/cloud/answer/13464325) names Gmail sco
 - Passwords and OAuth refresh tokens go in the system's secure storage through the `keyring`
   crate (`crates/lagom-core/Cargo.toml:18`, `crates/lagom-core/src/account.rs:160-201`): Keychain on
   macOS and iOS, Credential Manager on Windows, Secret Service on Linux. Access tokens stay in
-  process memory only (`crates/lagom-core/src/oauth.rs:591-620`). On iOS the keychain item is
+  process memory only (`caches` in `crates/lagom-core/src/oauth.rs`). On iOS the keychain item is
   `WhenUnlockedThisDeviceOnly` (`crates/lagom-core/src/account/ios_keychain.rs`). On Android a key in
   the Android Keystore protects the secret
   (`apps/mobile/android/app/src/main/java/app/lagommail/android/SecretStorage.kt:40-42`).
@@ -238,20 +239,23 @@ Limits that stay (`docs/ai-agents.md` section 1):
 
 Google asks for a yearly security assessment when an app uses restricted scopes. On 2026-12-23 Google
 asked for level AL1 by 2027-03-22, and on 2026-12-28 it answered that a local client has no exemption.
-lagom therefore dropped the only restricted scope, `https://mail.google.com/`.
+New sign-ins therefore no longer ask for the only restricted scope, `https://mail.google.com/`.
 
 What is left to do in Google's systems:
 
-1. Remove `https://mail.google.com/` from Data Access in the Cloud Console.
-2. Submit the sensitive scopes with the texts and the video in section 6.
-3. Tell the review team that lagom no longer uses the restricted scope, so the assessment request can
-   close.
+1. Move the accounts that still sign in with Google for mail to an app password, and remove
+   `google_scope` from the code. Until then the app can still ask for the restricted scope, so
+   the statement in step 4 is not true.
+2. Remove `https://mail.google.com/` from Data Access in the Cloud Console.
+3. Submit the sensitive scopes with the texts and the video in section 6.
+4. Tell the review team that lagom no longer uses the restricted scope, and ask them to confirm that
+   the assessment request is closed. Until they confirm, the date 2027-03-22 stands.
 
 Not verified: how Google handles an open assessment request after the scope is removed.
 
 ## 6. Texts for the submission
 
-Google asks for three things: a justification that describes the user-facing features, scopes that match the Cloud Console, and a demo video. The Cloud Console must list the same six scopes the code requests (`crates/lagom-core/src/oauth.rs`, `Provider::config`): `openid`, `email`, `profile`, `calendar.events`, `calendar.calendarlist.readonly` and `tasks`.
+Google asks for three things: a justification that describes the user-facing features, scopes that match the Cloud Console, and a demo video. The Cloud Console must list the same six scopes that a new sign-in requests (`crates/lagom-core/src/oauth.rs`, `Provider::config`): `openid`, `email`, `profile`, `calendar.events`, `calendar.calendarlist.readonly` and `tasks`.
 
 The texts below go into Data Access together with the new video link. Saving Data Access updates the verification request at once, so save only when the video is ready.
 

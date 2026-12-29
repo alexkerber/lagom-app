@@ -18,6 +18,8 @@ impl MainWindow {
             let events = live.store.today_events(&day.to_string(), day_start(day, &chrono::Local), day_start(day.succ_opt().unwrap(), &chrono::Local))?;
             let accounts = live.store.accounts()?.into_iter().filter(Account::google)
                 .map(|account| live.store.account_scopes(&account.id).map(|scopes| (account, oauth::calendar_allowed(&scopes))))
+                // A build without Google sign-in must not offer it to Gmail with an app password.
+                .filter(|row| !matches!(row, Ok((account, false)) if account.google_hosted_password() && !oauth::available(oauth::Provider::Google)))
                 .collect::<lagom_core::Result<Vec<_>>>()?;
             Ok((events, accounts))
         })();

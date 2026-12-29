@@ -606,6 +606,8 @@ async fn exchange(config: &Config, fields: &[(&str, &str)]) -> Result<Token> {
 struct Cached {
     token: Zeroizing<String>,
     expires: Instant,
+    /// Straight from a sign-in, not yet from a refresh.
+    signed_in: bool,
 }
 impl Cached {
     fn from_token(token: &mut Token) -> Self {
@@ -613,6 +615,7 @@ impl Cached {
             token: Zeroizing::new(std::mem::take(&mut token.access_token)),
             expires: Instant::now()
                 + Duration::from_secs(token.expires_in.min(86400).saturating_sub(30)),
+            signed_in: false,
         }
     }
 }
@@ -621,6 +624,7 @@ impl SignedIn {
         let cached = Cached {
             token: std::mem::take(&mut self.access_token),
             expires: Instant::now() + Duration::from_secs(self.expires_in.min(86400).saturating_sub(30)),
+            signed_in: true,
         };
         caches().lock().unwrap_or_else(|e| e.into_inner()).insert(account.secret_key().into(),
             Arc::new(tokio::sync::Mutex::new(Some(cached))));
@@ -639,9 +643,9 @@ fn cache(id: &str) -> TokenCache {
         .or_default()
         .clone()
 }
-/// A token still in use, or one being refreshed right now. A refused refresh leaves neither.
-pub(crate) fn token_cached(id: &str) -> bool {
-    cache(id).try_lock().map_or(true, |c| c.as_ref().is_some_and(|c| c.expires > Instant::now()))
+/// The token of a sign-in that no request has refused yet, or one being refreshed right now.
+pub(crate) fn newly_signed_in(id: &str) -> bool {
+    cache(id).try_lock().map_or(true, |c| c.as_ref().is_some_and(|c| c.signed_in && c.expires > Instant::now()))
 }
 pub(crate) fn forget(id: &str) {
     caches()
@@ -656,7 +660,12 @@ pub fn configure_refresh_store(path: &std::path::Path) {
 }
 /// The token for Google Calendar and Tasks.
 pub(crate) async fn google_token(account: &Account, rejected: Option<&str>) -> Result<Zeroizing<String>> {
-    access_token(&account.google_login(), rejected).await
+    let login = account.google_login();
+    match access_token(&login, rejected).await {
+        // Its mail does not need this secret, so a lost one only asks for a new grant.
+        Err(Error::Secret) if account.google_hosted_password() && login.password_missing() => Err(Error::ReauthRequired),
+        result => result,
+    }
 }
 /// `rejected` is the token refused by the server. Concurrent IMAP/SMTP retries share one refresh.
 pub(crate) async fn access_token(account: &Account, rejected: Option<&str>) -> Result<Zeroizing<String>> {
@@ -682,8 +691,8 @@ async fn access_token_with(
         return Ok(c.token.clone());
     }
     *cached = None;
-    let refresh = account.password()?;
-    let mut fields = vec![("grant_type", "refresh_token"), ("refresh_token", refresh.as_str())];
+    let old = account.password()?;
+    let mut fields = vec![("grant_type", "refresh_token"), ("refresh_token", old.as_str())];
     // Google refreshes keep the grant; mail must not narrow a calendar-enabled token.
     if account.auth != Auth::OAuth(Provider::Google) { fields.push(("scope", config.scope.as_str())); }
     let mut token = exchange(config, &fields).await?;
@@ -692,7 +701,7 @@ async fn access_token_with(
     }
     if let Some(refresh) = token.refresh_token.as_deref().filter(|s| !s.is_empty()) {
         REFRESH_STORE.with_borrow(|store| match store {
-            Some(path) => crate::store::Store::persist_rotated_token(path, account, refresh),
+            Some(path) => crate::store::Store::persist_rotated_token(path, account, &old, refresh),
             None => account.set_password(refresh),
         })?;
     }

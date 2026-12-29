@@ -672,22 +672,28 @@ async fn an_app_password_accounts_grant_can_be_replaced_dropped_and_removed() {
     assert_eq!(store.account_scopes(&account.id).unwrap(), GOOGLE_CALENDAR_SCOPES);
     assert!(grant(saved.clone(), token("two", "swapped", GOOGLE_CALENDAR_SCOPES)).await.is_err(), "another Google account");
     let login = saved.google_login();
-    let rotate = |refresh| crate::store::Store::persist_rotated_token(store.path(), &login, refresh).unwrap();
-    rotate("rotated");
+    let rotate = |old, refresh| crate::store::Store::persist_rotated_token(store.path(), &login, old, refresh).unwrap();
+    rotate("first", "rotated");
+    rotate("first", "late");
     assert_eq!(&*login.password().unwrap(), "rotated");
 
-    // A late refusal of an older grant leaves the live one; a refused refresh empties the cache first.
+    // A late refusal of an older grant leaves a new one alone. A refused refresh empties the cache, and a
+    // refreshed token that Google refuses too is no reason to keep the grant.
     assert!(store.drop_google_grant(&account.id).unwrap());
     assert_eq!(store.account_scopes(&account.id).unwrap(), GOOGLE_CALENDAR_SCOPES);
-    forget(login.secret_key());
+    cache(login.secret_key()).lock().await.as_mut().unwrap().signed_in = false;
     assert!(store.drop_google_grant(&account.id).unwrap());
     assert_eq!(store.account_scopes(&account.id).unwrap(), "");
-    rotate("late");
+    rotate("rotated", "late");
     assert!(login.password().is_err(), "a late refresh does not bring the dropped grant back");
     assert_eq!(&*saved.password().unwrap(), "app-password");
 
     store.save_browser_sign_in(grant(saved.clone(), token("one", "again", GOOGLE_TASKS_SCOPE)).await.unwrap(), Some(&account.id)).unwrap();
     assert_eq!(&*login.password().unwrap(), "again");
+    assert!(!login.password_missing());
+    login.delete_secret(login.credential_key.as_deref()).unwrap();
+    assert!(login.password_missing(), "a lost secret asks for a new grant");
+    login.set_password("again").unwrap();
     store.remove_credentials_and_account(&account.id, Account::delete_password).unwrap();
     assert!(login.password().is_err() && saved.password().is_err(), "removal deletes both secrets");
 
