@@ -279,7 +279,7 @@ pub struct Pending {
     existing: Option<Account>,
 }
 impl Pending {
-    /// The account a calendar grant adds access to; `None` for a new sign-in.
+    /// The account that signs in again or adds Calendar; `None` for a new sign-in.
     pub fn account(&self) -> Option<&Account> { self.existing.as_ref() }
     /// The URL scheme the system browser session hands back to the app.
     pub fn scheme(&self) -> String {
@@ -328,6 +328,13 @@ pub fn begin_calendar_access(account: &Account) -> Result<(String, Pending)> {
     let (mut config, redirect) = mobile_config(Provider::Google)?;
     config.scope = google_scope(&config, account);
     begin_with(Provider::Google, config, redirect, Some(account.clone()))
+}
+/// As desktop's "Sign in again": the account's own provider replaces its refused token.
+pub fn begin_again(account: &Account) -> Result<(String, Pending)> {
+    let Auth::OAuth(provider) = account.auth else { return Err(Error::Invalid("not an OAuth account")) };
+    if provider == Provider::Google { return begin_calendar_access(account); }
+    let (config, redirect) = mobile_config(provider)?;
+    begin_with(provider, config, redirect, Some(account.clone()))
 }
 fn begin_with(provider: Provider, config: Config, redirect: String, existing: Option<Account>) -> Result<(String, Pending)> {
     let pending = Pending { provider, config, redirect, state: random(), verifier: Zeroizing::new(random()), existing };

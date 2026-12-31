@@ -209,6 +209,16 @@ internal fun MailModel.startSignIn(context: Context, provider: SignInProvider) {
     }
 }
 
+/** Replaces a provider account's refused token; the redirect ends in [MailModel.finishSignIn], as every sign-in. */
+internal fun MailModel.startSignInAgain(context: Context, account: String) {
+    perform {
+        require(!review) { REVIEW_ONLY }
+        val start = requireNotNull(core).beginSignInAgain(account)
+        signInForm = null
+        openSignIn(context, start.url)
+    }
+}
+
 /** Choose your mail: Microsoft signs in on its own page; every other kind opens the address form.
  *  The intro's Choose step and Add account show the same list. */
 @Composable internal fun ChooseMailList(model: MailModel, providers: List<Pair<SignInProvider, String>>, other: () -> Unit) {

@@ -66,7 +66,7 @@ import app.lagommail.core.MailAccount
             horizontalAlignment = Alignment.CenterHorizontally) {
             // The Mac's 600 dp column, centred on a tablet.
             Column(Modifier.widthIn(max = 600.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(32.dp)) {
-                if (index >= 0) AccountPage(model.accounts[index], accountAccent(index), { nickname ->
+                if (index >= 0) AccountPage(model, model.accounts[index], accountAccent(index), { nickname ->
                     editingNickname = nickname
                     naming = open
                 }, { signing = it.id }, { removing = it })
@@ -130,8 +130,9 @@ internal fun accountKind(account: MailAccount): String =
         account.displayName.takeIf { it != account.email && it != account.label }, account.kind)
         .filter { it.isNotEmpty() }.joinToString(" · ")
 
-@Composable private fun AccountPage(account: MailAccount, color: Color, name: (Boolean) -> Unit, sign: (MailAccount) -> Unit,
+@Composable private fun AccountPage(model: MailModel, account: MailAccount, color: Color, name: (Boolean) -> Unit, sign: (MailAccount) -> Unit,
     remove: (MailAccount) -> Unit) {
+    val context = LocalContext.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Avatar(account, color, 48)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -147,6 +148,10 @@ internal fun accountKind(account: MailAccount): String =
         SettingsRow("Your name", detail = if (named) account.displayName else "Shown to the people you write to.") { name(false) }
         Hairline(16)
         SettingsRow("Signature", detail = "Added to new mail, replies and forwards.") { sign(account) }
+    }
+    if (account.canSignInAgain) Rows {
+        SettingsRow(if (model.signingIn) "Connecting…" else "Sign in again", detail = "Use this when ${account.kind.removeSuffix(" account")} no longer accepts the saved sign-in.",
+            chevron = false, enabled = !model.signingIn) { model.startSignInAgain(context, account.id) }
     }
     Column {
         Rows { SettingsRow("Remove account", chevron = false,
