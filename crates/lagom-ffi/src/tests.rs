@@ -1383,6 +1383,34 @@ async fn a_send_stopped_by_the_old_token_goes_out_after_the_new_sign_in() {
 }
 
 #[tokio::test]
+async fn a_running_sync_does_not_report_the_token_that_a_sign_in_replaced() {
+    use lagom_core::{account::Auth, oauth::{Provider, SignedIn}};
+    let (_dir, core) = fixture();
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = {
+        let s = core.stores.local.lock().unwrap();
+        let mut a = fixture_account(&s, "again@example.test", 1);
+        a.auth = Auth::OAuth(Provider::Microsoft);
+        s.save_account(&a).unwrap();
+        a.delete_password().unwrap();
+        fixture_account(&s, "next@example.test", server.local_addr().unwrap().port());
+        a
+    };
+    let signed = SignedIn { email: a.email.clone(), display_name: String::new(), account: Account { provider_subject: Some("subject".into()), ..a.clone() },
+        scopes: String::new(), refresh_token: Zeroizing::new("renewed".into()), access_token: Zeroizing::new("access".into()), expires_in: 3600 };
+    let (synced, ()) = tokio::time::timeout(HANG, async {
+        tokio::join!(core.sync_all(), async {
+            // The first account has failed when the next one connects.
+            let (socket, _) = server.accept().await.unwrap();
+            core.install_sign_in(signed, Some(a.id.clone())).await.unwrap();
+            drop((socket, server));
+        })
+    }).await.unwrap();
+    let MailError::Failed { reason } = synced.unwrap_err() else { panic!("the second account's own error stays") };
+    assert!(reason.contains("next@example.test") && !reason.contains("again@example.test"), "{reason}");
+}
+
+#[tokio::test]
 async fn unsubscribe_offer_and_a_web_page_is_never_fetched() {
     use lagom_core::unsubscribe::parse;
     let (_dir, core) = fixture();

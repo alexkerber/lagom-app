@@ -633,16 +633,20 @@ impl LagomCore {
     }
     pub async fn sync_all_with_progress(&self, progress: Option<Box<dyn SyncProgress>>) -> Result<()> {
         self.run_sync(move |stores| {
-            let mut first_error = None;
+            let mut errors = Vec::new();
             let accounts = stores.folder_lock().accounts()?;
             for a in accounts {
                 // Re-read: a Calendar grant may have replaced this account's credential since the list was read.
                 let Ok(a) = account(&stores.folder_lock(), &a.id) else { continue };
-                if let Err(error) = sync_with_google(stores, &a, progress.as_deref()) {
-                    first_error.get_or_insert(lagom_core::Error::Folder { folder: a.email, source: Box::new(error) });
-                }
+                if let Err(error) = sync_with_google(stores, &a, progress.as_deref()) { errors.push((a, error)); }
             }
-            match first_error { Some(error) => Err(error), None => Ok(()) }
+            if errors.is_empty() { return Ok(()); }
+            // A sign-in meanwhile replaced the credential that failed: the sync after it reports the new one.
+            let current = stores.folder_lock().accounts()?;
+            match errors.into_iter().find(|(a, _)| current.iter().any(|c| c.id == a.id && c.credential_key == a.credential_key)) {
+                Some((a, error)) => Err(lagom_core::Error::Folder { folder: a.email, source: Box::new(error) }),
+                None => Ok(()),
+            }
         }).await
     }
     // UniFFI's Swift async bridge does not forward Task cancellation; the flag stops before the next account.
