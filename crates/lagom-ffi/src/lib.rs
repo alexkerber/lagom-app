@@ -456,7 +456,9 @@ fn sync_account(stores: &Stores, a: &Account, progress: Option<&dyn SyncProgress
         let reason = match e { lagom_core::Error::NotFound => "It is no longer here.".into(), e => e.to_string() };
         progress.planner_failed(format!("Google Calendar and Tasks for {}: {reason}", a.email));
     }
-    sync_folders(stores, a, progress).and(sent)
+    let synced = sync_folders(stores, a, progress);
+    // The send error first: Android's send job tries again on it, also when a sign-in settles the other one.
+    sent.and(synced)
 }
 
 /// Send queued mail first, then refresh the planner before the potentially long IMAP backfill.
