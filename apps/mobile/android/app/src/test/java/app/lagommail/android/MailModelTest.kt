@@ -1690,6 +1690,7 @@ internal class FakeCore : LagomCoreInterface {
     override suspend fun addAccountManual(email: String, password: String, imap: MailServer, smtp: MailServer) = error("unused fixture operation")
     override fun beginSignIn(provider: SignInProvider) = error("unused fixture operation")
     override fun beginCalendarAccess(accountId: String) = error("unused fixture operation")
+    override fun beginSignInAgain(accountId: String) = error("unused fixture operation")
     var calendarGrant = false
     var redirects = listOf<String>()
     override suspend fun finishSignIn(callbackUrl: String): SignInResult {

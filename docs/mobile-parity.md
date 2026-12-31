@@ -46,6 +46,7 @@ Values: **yes**, **partial** (the note says what is missing) or **no**.
 | mailto links and shares           | yes, `main_window.rs` compose `link`                                                          | yes, `RootView.swift:62`                                                                                                                                      | yes, `MainActivity.kt:128`                                                                           |
 | Account name ("Your name")        | yes, `main_window/live.rs:1433`                                                               | yes (round 2), account menu, `LagomApp.swift:215`; FFI `set_account_name` `lib.rs:300`                                                                        | yes (round 2), `Forms.kt:294`                                                                        |
 | Nickname (shown in lagom only)    | yes, `main_window/live.rs` `save_nickname`                                                    | yes, account page, `SettingsView.swift`; FFI `set_account_nickname`                                                                                           | yes, `Settings.kt`, `Forms.kt`                                                                       |
+| Sign in again after a refused token | yes, account page, `settings.rs`; `oauth.rs` `reauthenticate` | yes, account page, `SettingsView.swift`; FFI `begin_sign_in_again` | yes, account page, `Settings.kt`; `Onboarding.kt` `startSignInAgain` |
 
 ## Calendar and todo
 

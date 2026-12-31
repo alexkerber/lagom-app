@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 import UIKit
 
@@ -6,6 +7,7 @@ import UIKit
 /// sidebar; on a phone a sheet from the mailbox menu's last item. It lists no keys: iPadOS shows them while ⌘ is held.
 struct SettingsView: View {
     let model: MailModel
+    let planner: PlannerModel
     /// A phone's sheet, with the sheets' Close at the top left.
     var sheet = false
     /// The account whose page is open; nil shows the list.
@@ -16,6 +18,9 @@ struct SettingsView: View {
     @State private var naming: MailAccount?
     @State private var editingNickname = false
     @State private var newName = ""
+    @State private var signingIn = false
+    @State private var signInError: String?
+    @Environment(\.webAuthenticationSession) private var browser
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
 
@@ -42,7 +47,7 @@ struct SettingsView: View {
         .foregroundStyle(Theme.ink)
         // The two-finger scrub goes back a page first, as a navigation push would.
         .accessibilityAction(.escape) { if open != nil { open = nil } else if sheet { dismiss() } }
-        .onChange(of: open) { _, _ in AccessibilityNotification.ScreenChanged().post() }
+        .onChange(of: open) { _, _ in signInError = nil; AccessibilityNotification.ScreenChanged().post() }
         // A removed account's page closes.
         .onChange(of: model.accounts.map(\.id)) { _, ids in if let id = open, !ids.contains(id) { open = nil } }
         .onChange(of: model.accounts.first?.id, initial: true) { _, id in if Storage.settingsScreen == "account" && open == nil { open = id } }
@@ -127,12 +132,37 @@ struct SettingsView: View {
             hairline(inset: 16)
             row(title: "Signature", detail: "Added to new mail, replies and forwards.") { signing = account }
         }
+        if account.canSignInAgain {
+            group(nil) {
+                row(title: signingIn ? "Connecting…" : "Sign in again", detail: "Use this when \(account.kind.replacingOccurrences(of: " account", with: "")) no longer accepts the saved sign-in.",
+                    chevron: false) { Task { await signInAgain(account) } }
+                    .disabled(signingIn)
+            } footer: {
+                if let signInError { Text(signInError).lagomFont(.small).foregroundStyle(Theme.danger).padding(.top, 8) }
+            }
+        }
         group(nil, note: nil) {
             row(title: "Remove account", chevron: false, tint: Theme.danger) { removing = account }
                 .modifier(RemoveAccountDialog(model: model, removing: $removing))
         } footer: {
             Text("Removes the account and its saved mail from this \(UIDevice.current.model). Your mail stays with your provider.")
                 .lagomFont(.small).foregroundStyle(Theme.secondary).padding(.top, 8)
+        }
+    }
+
+    private func signInAgain(_ account: MailAccount) async {
+        // The Calendar grant's flag: it holds back the foreground sync, which would report the old token.
+        guard !signingIn, !model.grantingCalendar else { return }
+        signingIn = true
+        model.grantingCalendar = true
+        signInError = nil
+        defer { signingIn = false; model.grantingCalendar = false }
+        do {
+            // Also after a closed page: the flag held back the foreground sync.
+            await planner.syncAfterSignIn(try await model.signInAgain(account.id, browser: browser), mail: model)
+        } catch {
+            if open == account.id { signInError = error.localizedDescription }
+            Task { await model.sync() }
         }
     }
 

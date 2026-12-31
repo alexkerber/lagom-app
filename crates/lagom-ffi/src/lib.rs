@@ -39,6 +39,8 @@ fn network<T>(future: impl Future<Output = lagom_core::Result<T>>) -> lagom_core
 pub struct MailAccount { pub id: String, pub email: String, pub display_name: String,
     /// How it signs in, in Settings' words ("Email and password", "Google account").
     #[uniffi(default = "")] pub kind: String, #[uniffi(default = false)] pub google_hosted_password: bool,
+    /// Signs in with a provider that this build can open, so Settings offers "Sign in again".
+    #[uniffi(default = false)] pub can_sign_in_again: bool,
     #[uniffi(default = None)] pub nickname: Option<String>,
     #[uniffi(default = "")] pub label: String,
     #[uniffi(default = "")] pub short_label: String,
@@ -49,7 +51,8 @@ impl From<Account> for MailAccount {
 impl MailAccount {
     /// `all` decides the short label, so two accounts never show the same one.
     fn new(a: Account, all: &[Account]) -> Self {
-        Self { google_hosted_password: a.google_hosted_password(), kind: a.auth.kind().into(),
+        Self { google_hosted_password: a.google_hosted_password(),
+            can_sign_in_again: matches!(a.auth, lagom_core::account::Auth::OAuth(p) if lagom_core::oauth::mobile_available(p)), kind: a.auth.kind().into(),
             label: a.label().into(), short_label: a.short_label(all), label_with_email: a.label_with_email(), nickname: a.nickname().map(str::to_owned),
             id: a.id, email: a.email, display_name: a.display_name }
     }
@@ -245,12 +248,21 @@ struct Stores { path: std::path::PathBuf, local: Mutex<Store>,
     unsaved_events: Mutex<Vec<(String, String, lagom_core::calendar::Event)>> }
 
 impl LagomCore {
+    fn begin_for(&self, account_id: &str, begin: fn(&Account) -> lagom_core::Result<(String, lagom_core::oauth::Pending)>) -> Result<SignInStart> {
+        let a = account(&self.stores.local.lock().unwrap_or_else(std::sync::PoisonError::into_inner), account_id)?;
+        let (url, pending) = begin(&a)?;
+        let start = SignInStart { url, callback_scheme: pending.scheme() };
+        *self.stores.sign_in.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(pending);
+        Ok(start)
+    }
     async fn install_sign_in(&self, signed: lagom_core::oauth::SignedIn, grant: Option<String>) -> Result<SignInResult> {
         let calendar_grant = signed.account.google()
             && (lagom_core::oauth::calendar_allowed(&signed.scopes) || lagom_core::oauth::tasks_allowed(&signed.scopes));
         let account = if let Some(target) = grant {
             self.run_stores(move |stores| {
                 let _removal = stores.removal.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+                // A new mail token: a running send stops on the old one first, so the sign-in below resumes it.
+                let _sending = matches!(signed.account.auth, lagom_core::account::Auth::OAuth(_)).then(|| stores.folder_lock());
                 let _calendar = stores.calendar.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 Store::open(&stores.path)?.save_browser_sign_in(signed, Some(&target))
             }).await?
@@ -444,7 +456,9 @@ fn sync_account(stores: &Stores, a: &Account, progress: Option<&dyn SyncProgress
         let reason = match e { lagom_core::Error::NotFound => "It is no longer here.".into(), e => e.to_string() };
         progress.planner_failed(format!("Google Calendar and Tasks for {}: {reason}", a.email));
     }
-    sync_folders(stores, a, progress).and(sent)
+    let synced = sync_folders(stores, a, progress);
+    // The send error first: Android's send job tries again on it, also when a sign-in settles the other one.
+    sent.and(synced)
 }
 
 /// Send queued mail first, then refresh the planner before the potentially long IMAP backfill.
@@ -561,11 +575,11 @@ impl LagomCore {
     }
     /// Starts the browser sign-in that adds Google Calendar and Tasks to a Google account. `finish_sign_in` ends it.
     pub fn begin_calendar_access(&self, account_id: String) -> Result<SignInStart> {
-        let a = account(&self.stores.local.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &account_id)?;
-        let (url, pending) = lagom_core::oauth::begin_calendar_access(&a)?;
-        let start = SignInStart { url, callback_scheme: pending.scheme() };
-        *self.stores.sign_in.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(pending);
-        Ok(start)
+        self.begin_for(&account_id, lagom_core::oauth::begin_calendar_access)
+    }
+    /// Starts the browser sign-in that replaces a provider account's refused token. `finish_sign_in` ends it.
+    pub fn begin_sign_in_again(&self, account_id: String) -> Result<SignInStart> {
+        self.begin_for(&account_id, lagom_core::oauth::begin_again)
     }
     /// `callback_url` is the redirect the browser handed back. Only the pending sign-in's own redirect
     /// (its URI and state) is taken; anything else is refused and leaves the sign-in pending.
@@ -621,16 +635,20 @@ impl LagomCore {
     }
     pub async fn sync_all_with_progress(&self, progress: Option<Box<dyn SyncProgress>>) -> Result<()> {
         self.run_sync(move |stores| {
-            let mut first_error = None;
+            let mut errors = Vec::new();
             let accounts = stores.folder_lock().accounts()?;
             for a in accounts {
                 // Re-read: a Calendar grant may have replaced this account's credential since the list was read.
                 let Ok(a) = account(&stores.folder_lock(), &a.id) else { continue };
-                if let Err(error) = sync_with_google(stores, &a, progress.as_deref()) {
-                    first_error.get_or_insert(lagom_core::Error::Folder { folder: a.email, source: Box::new(error) });
-                }
+                if let Err(error) = sync_with_google(stores, &a, progress.as_deref()) { errors.push((a, error)); }
             }
-            match first_error { Some(error) => Err(error), None => Ok(()) }
+            if errors.is_empty() { return Ok(()); }
+            // A sign-in meanwhile replaced the credential that was refused: the sync after it reports the new one.
+            let current = stores.folder_lock().accounts()?;
+            match errors.into_iter().find(|(a, error)| !error.is_account_wide() || current.iter().any(|c| c.id == a.id && c.credential_key == a.credential_key)) {
+                Some((a, error)) => Err(lagom_core::Error::Folder { folder: a.email, source: Box::new(error) }),
+                None => Ok(()),
+            }
         }).await
     }
     // UniFFI's Swift async bridge does not forward Task cancellation; the flag stops before the next account.

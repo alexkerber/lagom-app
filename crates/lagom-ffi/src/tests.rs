@@ -1324,6 +1324,105 @@ async fn browser_sign_in_takes_only_its_own_redirect_once() {
 }
 
 #[tokio::test]
+async fn a_provider_account_signs_in_again_as_itself() {
+    use lagom_core::{account::Auth, oauth::{Provider, SignedIn}};
+    let (_dir, core) = fixture();
+    configure_sign_in("com.example.app".into(), String::new(), "fixture-client".into());
+    let (microsoft, google, password) = {
+        let s = core.stores.local.lock().unwrap();
+        let mut microsoft = fixture_account(&s, "again@example.test", 1);
+        microsoft.auth = Auth::OAuth(Provider::Microsoft);
+        s.save_account(&microsoft).unwrap();
+        let mut google = fixture_account(&s, "google@example.test", 1);
+        google.auth = Auth::OAuth(Provider::Google);
+        s.save_account(&google).unwrap();
+        (microsoft, google, fixture_account(&s, "password@example.test", 1))
+    };
+    let offered: Vec<_> = core.accounts().await.unwrap().into_iter().filter(|a| a.can_sign_in_again).map(|a| a.id).collect();
+    assert_eq!(offered, [microsoft.id.clone()], "only a provider that this build can open");
+    assert!(core.begin_sign_in_again(google.id).is_err() && core.begin_sign_in_again(password.id).is_err());
+    let start = core.begin_sign_in_again(microsoft.id.clone()).unwrap();
+    assert!(start.url.contains("login_hint=again%40example.test") && start.url.contains("client_id=fixture-client"));
+    assert_eq!(core.stores.sign_in.lock().unwrap().as_ref().unwrap().account().map(|a| a.id.clone()), Some(microsoft.id.clone()));
+    let signed = |email: &str, refresh: &str| SignedIn { email: email.into(), display_name: String::new(),
+        account: Account { provider_subject: Some("subject".into()), ..microsoft.clone() }, scopes: String::new(),
+        refresh_token: Zeroizing::new(refresh.into()), access_token: Zeroizing::new("access".into()), expires_in: 3600 };
+    let saved = || account(&core.stores.local.lock().unwrap(), &microsoft.id).unwrap().password().map(|p| p.to_string());
+    let before = saved().ok();
+    assert!(core.install_sign_in(signed("other@example.test", "stranger"), Some(microsoft.id.clone())).await.is_err());
+    assert_eq!(saved().ok(), before, "another person's sign-in changes nothing");
+    let result = core.install_sign_in(signed("again@example.test", "renewed"), Some(microsoft.id.clone())).await.unwrap();
+    assert!(result.account.id == microsoft.id && !result.calendar_grant);
+    assert_eq!(saved().unwrap(), "renewed");
+    assert_eq!(core.accounts().await.unwrap().len(), 3, "the account is replaced, not added again");
+}
+
+#[tokio::test]
+async fn a_send_stopped_by_the_old_token_goes_out_after_the_new_sign_in() {
+    use lagom_core::{account::Auth, oauth::{Provider, SignedIn}};
+    let (_dir, core) = fixture();
+    let a = {
+        let s = core.stores.local.lock().unwrap();
+        let mut a = fixture_account(&s, "again@example.test", 1);
+        a.auth = Auth::OAuth(Provider::Microsoft);
+        s.save_account(&a).unwrap();
+        a
+    };
+    let id = core.send(a.id.clone(), vec!["to@example.test".into()], vec![], "Hello".into(), "Hi".into(), None, vec![]).await.unwrap();
+    let later = i64::MAX / 4;
+    let signed = SignedIn { email: a.email.clone(), display_name: String::new(), account: Account { provider_subject: Some("subject".into()), ..a.clone() },
+        scopes: String::new(), refresh_token: Zeroizing::new("renewed".into()), access_token: Zeroizing::new("access".into()), expires_in: 3600 };
+    let sending = core.stores.network.lock().await;
+    assert!(sending.claim_send(&id, later).unwrap());
+    let mut install = std::pin::pin!(core.install_sign_in(signed, Some(a.id.clone())));
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(100), &mut install).await.is_err(), "the running send ends first");
+    sending.send_failed(&id, &lagom_core::Error::ReauthRequired, 0).unwrap();
+    drop(sending);
+    tokio::time::timeout(HANG, install).await.unwrap().unwrap();
+    assert_eq!(core.stores.local.lock().unwrap().due_outbox(&a.id, later).unwrap(), [id]);
+}
+
+/// Two accounts sync; the first has failed and signs in again while the second connects. Returns the reported error.
+async fn error_after_a_sign_in_during_sync(refused: bool) -> String {
+    use lagom_core::{account::Auth, oauth::{Provider, SignedIn}};
+    configure_sign_in("com.example.app".into(), String::new(), "fixture-client".into());
+    let (_dir, core) = fixture();
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let id = {
+        let s = core.stores.local.lock().unwrap();
+        let mut a = fixture_account(&s, "again@example.test", 1);
+        a.auth = Auth::OAuth(Provider::Microsoft);
+        s.save_account(&a).unwrap();
+        fixture_account(&s, "next@example.test", server.local_addr().unwrap().port());
+        a.id
+    };
+    let signed = || {
+        let a = account(&core.stores.local.lock().unwrap(), &id).unwrap();
+        SignedIn { email: a.email.clone(), display_name: String::new(), account: Account { provider_subject: Some("subject".into()), ..a },
+            scopes: String::new(), refresh_token: Zeroizing::new("renewed".into()), access_token: Zeroizing::new("access".into()), expires_in: 3600 }
+    };
+    if refused { account(&core.stores.local.lock().unwrap(), &id).unwrap().delete_password().unwrap(); }
+    // The cached access token keeps the sync away from the provider, so the closed port is what fails.
+    else { core.install_sign_in(signed(), Some(id.clone())).await.unwrap(); }
+    let (synced, ()) = tokio::time::timeout(HANG, async {
+        tokio::join!(core.sync_all(), async {
+            let (socket, _) = server.accept().await.unwrap();
+            core.install_sign_in(signed(), Some(id.clone())).await.unwrap();
+            drop((socket, server));
+        })
+    }).await.unwrap();
+    synced.unwrap_err().to_string()
+}
+#[tokio::test]
+async fn a_sign_in_during_sync_drops_only_the_refused_credentials_error() {
+    let reason = error_after_a_sign_in_during_sync(true).await;
+    assert!(reason.contains("next@example.test"), "{reason}");
+    // An unreachable server has nothing to do with the sign-in: Android's send job must still try again.
+    let reason = error_after_a_sign_in_during_sync(false).await;
+    assert_eq!(reason, "again@example.test: could not reach your mail provider");
+}
+
+#[tokio::test]
 async fn unsubscribe_offer_and_a_web_page_is_never_fetched() {
     use lagom_core::unsubscribe::parse;
     let (_dir, core) = fixture();

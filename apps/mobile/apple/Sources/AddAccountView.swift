@@ -169,6 +169,13 @@ extension MailModel {
         return try await authenticate(core.beginCalendarAccess(accountId: account), browser: browser, exchanging: exchanging, reload: false)
     }
 
+    /// Replaces a provider account's refused token on the provider's own page; nil when the user closed it.
+    func signInAgain(_ account: String, browser: WebAuthenticationSession) async throws -> SignInResult? {
+        guard let core else { return nil }
+        if Storage.review { throw MailError.Failed(reason: Storage.reviewOnly) }
+        return try await authenticate(core.beginSignInAgain(accountId: account), browser: browser, exchanging: {})
+    }
+
     /// `Storage.mockSignIn`: page and exchange take two seconds; ok seeds the demo's
     /// Google accounts (mail scopes only, so Calendar offers its grant).
     private func mockSignIn(_ outcome: String, exchanging: () -> Void) async throws -> SignInResult? {

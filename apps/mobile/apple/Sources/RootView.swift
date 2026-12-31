@@ -95,7 +95,7 @@ struct RootView: View {
         .foregroundStyle(Theme.ink)
         .sheet(isPresented: $addAccount) { AddAccountView(model: model).duoRail() }
         // At the root, so Today's button and the mailbox menu open the same sheet.
-        .sheet(isPresented: $settingsOpen) { SettingsView(model: model, sheet: true).duoRail() }
+        .sheet(isPresented: $settingsOpen) { SettingsView(model: model, planner: planner, sheet: true).duoRail() }
         .modifier(RemoveAccountDialog(model: model, removing: $removing))
         // One reload per scope, even when the mailbox and the account change together.
         .task(id: "\(model.mailbox.rawValue)/\(model.folder?.id ?? 0)/\(model.accountID ?? "")/\(model.searchText)/\(model.core == nil)/\(model.notificationRevision)") {
@@ -194,7 +194,7 @@ struct RootView: View {
         case .mail: MailView(model: model, planner: planner, settingsOpen: $settingsOpen)
         case .calendar: CalendarView(planner: planner, model: model, openMail: { self.section = .mail })
         case .todo: TodoView(planner: planner, model: model, openMail: openMail)
-        case .settings: SettingsView(model: model)
+        case .settings: SettingsView(model: model, planner: planner)
         }
     }
 }
