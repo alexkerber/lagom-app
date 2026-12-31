@@ -151,13 +151,19 @@ struct SettingsView: View {
     }
 
     private func signInAgain(_ account: MailAccount) async {
-        guard !signingIn else { return }
+        // The Calendar grant's flag: it holds back the foreground sync, which would report the old token.
+        guard !signingIn, !model.grantingCalendar else { return }
         signingIn = true
+        model.grantingCalendar = true
         signInError = nil
-        defer { signingIn = false }
+        defer { signingIn = false; model.grantingCalendar = false }
         do {
-            if let result = try await model.signInAgain(account.id, browser: browser, exchanging: {}) { await planner.syncAfterSignIn(result, mail: model) }
-        } catch { if open == account.id { signInError = error.localizedDescription } }
+            // Also after a closed page: the flag held back the foreground sync.
+            await planner.syncAfterSignIn(try await model.signInAgain(account.id, browser: browser), mail: model)
+        } catch {
+            if open == account.id { signInError = error.localizedDescription }
+            Task { await model.sync() }
+        }
     }
 
     /// A titled group: a mono label, an optional line, then its rows in one hairline frame.

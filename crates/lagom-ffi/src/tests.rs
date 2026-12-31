@@ -1358,6 +1358,31 @@ async fn a_provider_account_signs_in_again_as_itself() {
 }
 
 #[tokio::test]
+async fn a_send_stopped_by_the_old_token_goes_out_after_the_new_sign_in() {
+    use lagom_core::{account::Auth, oauth::{Provider, SignedIn}};
+    let (_dir, core) = fixture();
+    let a = {
+        let s = core.stores.local.lock().unwrap();
+        let mut a = fixture_account(&s, "again@example.test", 1);
+        a.auth = Auth::OAuth(Provider::Microsoft);
+        s.save_account(&a).unwrap();
+        a
+    };
+    let id = core.send(a.id.clone(), vec!["to@example.test".into()], vec![], "Hello".into(), "Hi".into(), None, vec![]).await.unwrap();
+    let later = i64::MAX / 4;
+    let signed = SignedIn { email: a.email.clone(), display_name: String::new(), account: Account { provider_subject: Some("subject".into()), ..a.clone() },
+        scopes: String::new(), refresh_token: Zeroizing::new("renewed".into()), access_token: Zeroizing::new("access".into()), expires_in: 3600 };
+    let sending = core.stores.network.lock().await;
+    assert!(sending.claim_send(&id, later).unwrap());
+    let mut install = std::pin::pin!(core.install_sign_in(signed, Some(a.id.clone())));
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(100), &mut install).await.is_err(), "the running send ends first");
+    sending.send_failed(&id, &lagom_core::Error::ReauthRequired, 0).unwrap();
+    drop(sending);
+    tokio::time::timeout(HANG, install).await.unwrap().unwrap();
+    assert_eq!(core.stores.local.lock().unwrap().due_outbox(&a.id, later).unwrap(), [id]);
+}
+
+#[tokio::test]
 async fn unsubscribe_offer_and_a_web_page_is_never_fetched() {
     use lagom_core::unsubscribe::parse;
     let (_dir, core) = fixture();

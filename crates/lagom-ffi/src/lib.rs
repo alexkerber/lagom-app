@@ -261,6 +261,8 @@ impl LagomCore {
         let account = if let Some(target) = grant {
             self.run_stores(move |stores| {
                 let _removal = stores.removal.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+                // A new mail token: a running send stops on the old one first, so the sign-in below resumes it.
+                let _sending = matches!(signed.account.auth, lagom_core::account::Auth::OAuth(_)).then(|| stores.folder_lock());
                 let _calendar = stores.calendar.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 Store::open(&stores.path)?.save_browser_sign_in(signed, Some(&target))
             }).await?

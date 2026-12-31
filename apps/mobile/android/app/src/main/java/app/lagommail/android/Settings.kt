@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lagommail.core.MailAccount
+import kotlinx.coroutines.delay
 
 /** The Mac's Settings page: Accounts, a row per account that
  *  opens its page (Nickname, Your name, Signature, Remove account), then General and About. From the mailbox menu's last item;
@@ -133,6 +134,9 @@ internal fun accountKind(account: MailAccount): String =
 @Composable private fun AccountPage(model: MailModel, account: MailAccount, color: Color, name: (Boolean) -> Unit, sign: (MailAccount) -> Unit,
     remove: (MailAccount) -> Unit) {
     val context = LocalContext.current
+    // A second tap while the browser opens would replace the pending sign-in and fail the first redirect.
+    var opening by remember { mutableStateOf(false) }
+    LaunchedEffect(opening) { if (opening) { delay(2_000); opening = false } }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Avatar(account, color, 48)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -151,7 +155,7 @@ internal fun accountKind(account: MailAccount): String =
     }
     if (account.canSignInAgain) Rows {
         SettingsRow(if (model.signingIn) "Connecting…" else "Sign in again", detail = "Use this when ${account.kind.removeSuffix(" account")} no longer accepts the saved sign-in.",
-            chevron = false, enabled = !model.signingIn) { model.startSignInAgain(context, account.id) }
+            chevron = false, enabled = !model.signingIn && !opening) { opening = true; model.startSignInAgain(context, account.id) }
     }
     Column {
         Rows { SettingsRow("Remove account", chevron = false,

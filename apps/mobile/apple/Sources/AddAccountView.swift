@@ -170,10 +170,10 @@ extension MailModel {
     }
 
     /// Replaces a provider account's refused token on the provider's own page; nil when the user closed it.
-    func signInAgain(_ account: String, browser: WebAuthenticationSession, exchanging: () -> Void) async throws -> SignInResult? {
+    func signInAgain(_ account: String, browser: WebAuthenticationSession) async throws -> SignInResult? {
         guard let core else { return nil }
         if Storage.review { throw MailError.Failed(reason: Storage.reviewOnly) }
-        return try await authenticate(core.beginSignInAgain(accountId: account), browser: browser, exchanging: exchanging)
+        return try await authenticate(core.beginSignInAgain(accountId: account), browser: browser, exchanging: {})
     }
 
     /// `Storage.mockSignIn`: page and exchange take two seconds; ok seeds the demo's
