@@ -1385,6 +1385,7 @@ async fn a_send_stopped_by_the_old_token_goes_out_after_the_new_sign_in() {
 /// Two accounts sync; the first has failed and signs in again while the second connects. Returns the reported error.
 async fn error_after_a_sign_in_during_sync(refused: bool) -> String {
     use lagom_core::{account::Auth, oauth::{Provider, SignedIn}};
+    configure_sign_in("com.example.app".into(), String::new(), "fixture-client".into());
     let (_dir, core) = fixture();
     let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let id = {
@@ -1418,7 +1419,7 @@ async fn a_sign_in_during_sync_drops_only_the_refused_credentials_error() {
     assert!(reason.contains("next@example.test"), "{reason}");
     // An unreachable server has nothing to do with the sign-in: Android's send job must still try again.
     let reason = error_after_a_sign_in_during_sync(false).await;
-    assert!(reason.contains("again@example.test"), "{reason}");
+    assert_eq!(reason, "again@example.test: could not reach your mail provider");
 }
 
 #[tokio::test]
