@@ -641,9 +641,9 @@ impl LagomCore {
                 if let Err(error) = sync_with_google(stores, &a, progress.as_deref()) { errors.push((a, error)); }
             }
             if errors.is_empty() { return Ok(()); }
-            // A sign-in meanwhile replaced the credential that failed: the sync after it reports the new one.
+            // A sign-in meanwhile replaced the credential that was refused: the sync after it reports the new one.
             let current = stores.folder_lock().accounts()?;
-            match errors.into_iter().find(|(a, _)| current.iter().any(|c| c.id == a.id && c.credential_key == a.credential_key)) {
+            match errors.into_iter().find(|(a, error)| !error.is_account_wide() || current.iter().any(|c| c.id == a.id && c.credential_key == a.credential_key)) {
                 Some((a, error)) => Err(lagom_core::Error::Folder { folder: a.email, source: Box::new(error) }),
                 None => Ok(()),
             }

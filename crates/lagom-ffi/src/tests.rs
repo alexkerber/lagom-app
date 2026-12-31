@@ -1382,32 +1382,43 @@ async fn a_send_stopped_by_the_old_token_goes_out_after_the_new_sign_in() {
     assert_eq!(core.stores.local.lock().unwrap().due_outbox(&a.id, later).unwrap(), [id]);
 }
 
-#[tokio::test]
-async fn a_running_sync_does_not_report_the_token_that_a_sign_in_replaced() {
+/// Two accounts sync; the first has failed and signs in again while the second connects. Returns the reported error.
+async fn error_after_a_sign_in_during_sync(refused: bool) -> String {
     use lagom_core::{account::Auth, oauth::{Provider, SignedIn}};
     let (_dir, core) = fixture();
     let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let a = {
+    let id = {
         let s = core.stores.local.lock().unwrap();
         let mut a = fixture_account(&s, "again@example.test", 1);
         a.auth = Auth::OAuth(Provider::Microsoft);
         s.save_account(&a).unwrap();
-        a.delete_password().unwrap();
         fixture_account(&s, "next@example.test", server.local_addr().unwrap().port());
-        a
+        a.id
     };
-    let signed = SignedIn { email: a.email.clone(), display_name: String::new(), account: Account { provider_subject: Some("subject".into()), ..a.clone() },
-        scopes: String::new(), refresh_token: Zeroizing::new("renewed".into()), access_token: Zeroizing::new("access".into()), expires_in: 3600 };
+    let signed = || {
+        let a = account(&core.stores.local.lock().unwrap(), &id).unwrap();
+        SignedIn { email: a.email.clone(), display_name: String::new(), account: Account { provider_subject: Some("subject".into()), ..a },
+            scopes: String::new(), refresh_token: Zeroizing::new("renewed".into()), access_token: Zeroizing::new("access".into()), expires_in: 3600 }
+    };
+    if refused { account(&core.stores.local.lock().unwrap(), &id).unwrap().delete_password().unwrap(); }
+    // The cached access token keeps the sync away from the provider, so the closed port is what fails.
+    else { core.install_sign_in(signed(), Some(id.clone())).await.unwrap(); }
     let (synced, ()) = tokio::time::timeout(HANG, async {
         tokio::join!(core.sync_all(), async {
-            // The first account has failed when the next one connects.
             let (socket, _) = server.accept().await.unwrap();
-            core.install_sign_in(signed, Some(a.id.clone())).await.unwrap();
+            core.install_sign_in(signed(), Some(id.clone())).await.unwrap();
             drop((socket, server));
         })
     }).await.unwrap();
-    let MailError::Failed { reason } = synced.unwrap_err() else { panic!("the second account's own error stays") };
-    assert!(reason.contains("next@example.test") && !reason.contains("again@example.test"), "{reason}");
+    synced.unwrap_err().to_string()
+}
+#[tokio::test]
+async fn a_sign_in_during_sync_drops_only_the_refused_credentials_error() {
+    let reason = error_after_a_sign_in_during_sync(true).await;
+    assert!(reason.contains("next@example.test"), "{reason}");
+    // An unreachable server has nothing to do with the sign-in: Android's send job must still try again.
+    let reason = error_after_a_sign_in_during_sync(false).await;
+    assert!(reason.contains("again@example.test"), "{reason}");
 }
 
 #[tokio::test]
